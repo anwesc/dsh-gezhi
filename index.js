@@ -458,7 +458,16 @@ export function apply(ctx, inlineConfig = {}) {
     }
   }
 
-  /** 最近一次写记忆的时间（页或观察），用来判断模型有没有记的习惯 */
+  /** 最近一次写观察的时间：偏好 / 习惯类提醒只看它 */
+  function latestObserveAt(state) {
+    let latest = 0
+    for (const item of Object.values(state.observations ?? {})) {
+      const at = Date.parse(item.updatedAt ?? item.at ?? '')
+      if (Number.isFinite(at) && at > latest) latest = at
+    }
+    return latest || null
+  }
+
   function latestWriteAt(state) {
     let latest = 0
     for (const page of Object.values(state.pages ?? {})) {
@@ -516,6 +525,7 @@ export function apply(ctx, inlineConfig = {}) {
       lastNudgeAt,
       nudgedKeys,
       lastWriteAt: latestWriteAt(state),
+      lastObserveAt: latestObserveAt(state),
       now,
       config: cfg.memory,
       count: nudgeCount,
@@ -570,7 +580,7 @@ export function apply(ctx, inlineConfig = {}) {
         const { state } = refresh()
         const now = Date.now()
         const index = memoryIndex(state, now, lastCue, { ...cfg.memory, subject: 'self' })
-        const nudge = pendingNudge ? nudgeLine(pendingNudge.label) : ''
+        const nudge = pendingNudge ? nudgeLine(pendingNudge) : ''
         pendingNudge = null
         const reminder = foldReminder(state, now)
         const recall = recallLines(messageIndexNow(), lastCue, cfg.memory, {

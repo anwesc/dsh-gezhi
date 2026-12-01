@@ -4,14 +4,15 @@ import { AUTO, AUTO_KEYS, REMIND, SIGNALS, autoDraft, detectMemorySignal, hasSen
 
 const NOW = 1_800_000_000_000
 
-test('remind: 识别「以后 / 偏好 / 边界 / 记住」四类信号', () => {
+test('remind: 识别「以后 / 偏好 / 习惯 / 边界 / 记住」五类信号', () => {
   assert.equal(detectMemorySignal('以后周末别排活').key, 'future-rule')
   assert.equal(detectMemorySignal('我不喜欢太长的回复').key, 'preference')
   assert.equal(detectMemorySignal('别再提醒我喝水了').key, 'boundary')
   assert.equal(detectMemorySignal('记住这个仓库叫 dsh-leinao').key, 'remember')
   assert.equal(detectMemorySignal('今天天气不错'), null)
   assert.equal(detectMemorySignal(''), null)
-  assert.equal(SIGNALS.length, 4)
+  assert.equal(detectMemorySignal('我平时晚上写代码').key, 'habit')
+  assert.equal(SIGNALS.length, 5)
 })
 
 test('remind: 同类信号只提一次，冷却期不提', () => {
@@ -61,4 +62,15 @@ test('remind: 敏感信息不自动写进 journal', () => {
 
   const signal = detectMemorySignal('以后用 sk-abcdefgh12345678 这个 key')
   assert.equal(autoDraft(signal, '以后用 sk-abcdefgh12345678 这个 key'), null)
+})
+
+
+test('remind: 偏好类只看最近写过观察，写过页不压提醒', () => {
+  const base = { now: NOW, config: {}, nudgedKeys: new Set() }
+  // 24 小时内刚写过一条页：非偏好类不再提
+  assert.equal(shouldNudge({ ...base, signalKey: 'boundary', lastWriteAt: NOW - 60_000 }), false)
+  // 偏好类不受「刚写过页」影响，照样提
+  assert.equal(shouldNudge({ ...base, signalKey: 'preference', lastWriteAt: NOW - 60_000 }), true)
+  // 偏好类看的是最近写过观察
+  assert.equal(shouldNudge({ ...base, signalKey: 'preference', lastObserveAt: NOW - 60_000 }), false)
 })

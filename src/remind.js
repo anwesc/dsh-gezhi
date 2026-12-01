@@ -21,6 +21,7 @@ export const REMIND = {
 export const SIGNALS = [
   { key: 'future-rule', label: '「以后 / 下次 / 每次都」这类约定', re: /以后|下次|每次|今后|从今/ },
   { key: 'preference', label: '你的偏好', re: /我(比较|更)?喜欢|我不喜欢|我习惯|我讨厌|我偏好|我更想/ },
+  { key: 'habit', label: '你的习惯', re: /我一般|我通常|我平时|习惯了|每次都|从来不|老是|总是|早点睡|晚点睡|别写太长|写短点|太长了/ },
   { key: 'boundary', label: '「别再 / 不要」这类边界', re: /别再|不要再|不用再|别总|不许|不要总/ },
   { key: 'remember', label: '你说要记住的事', re: /记住|记一下|记得|别忘了/ },
 ]
@@ -44,12 +45,13 @@ export function detectMemorySignal(text) {
  * @param {number} [input.lastNudgeAt] 上次提醒时间
  * @param {Set<string>|string[]} [input.nudgedKeys] 本会话已提过的信号
  * @param {number|null} [input.lastWriteAt] 最近一次写记忆的时间
+ * @param {number|null} [input.lastObserveAt] 最近一次写观察的时间（偏好 / 习惯类信号只看它）
  * @param {number} input.now
  * @param {object} [input.config] memory 段配置
  * @param {number} [input.count] 本会话已提醒次数
  * @returns {boolean}
  */
-export function shouldNudge({ signalKey, lastNudgeAt = 0, nudgedKeys, lastWriteAt = null, now = Date.now(), config = {}, count = 0 }) {
+export function shouldNudge({ signalKey, lastNudgeAt = 0, nudgedKeys, lastWriteAt = null, lastObserveAt = null, now = Date.now(), config = {}, count = 0 }) {
   if (config.nudgeEnabled === false) return false
   const seen = nudgedKeys instanceof Set ? nudgedKeys : new Set(nudgedKeys ?? [])
   if (seen.has(signalKey)) return false
@@ -58,7 +60,10 @@ export function shouldNudge({ signalKey, lastNudgeAt = 0, nudgedKeys, lastWriteA
   if (lastNudgeAt && now - lastNudgeAt < cooldownMs) return false
 
   const recentMs = Math.max(0, Number(config.nudgeRecentWriteHours ?? REMIND.recentWriteHours)) * 3_600_000
-  if (lastWriteAt && recentMs > 0 && now - lastWriteAt < recentMs) return false
+  // 偏好 / 习惯本来就不该靠写页来证明：只看最近写过观察，免得天天写页把提醒永远压掉
+  const observeOnly = signalKey === 'preference' || signalKey === 'habit'
+  const lastRelevantWrite = signalKey === 'preference' || signalKey === 'habit' ? lastObserveAt : lastWriteAt
+  if (lastRelevantWrite && recentMs > 0 && now - lastRelevantWrite < recentMs) return false
 
   const max = Math.max(0, Number(config.nudgeMaxPerSession ?? REMIND.maxPerSession))
   if (max > 0 && count >= max) return false
@@ -67,7 +72,12 @@ export function shouldNudge({ signalKey, lastNudgeAt = 0, nudgedKeys, lastWriteA
 }
 
 /** 注入里那行提醒；只给动作，不替模型判断 */
-export function nudgeLine(label) {
+export function nudgeLine(signal) {
+  const key = typeof signal === 'string' ? '' : (signal?.key ?? '')
+  const label = typeof signal === 'string' ? signal : (signal?.label ?? '')
+  if (key === 'preference' || key === 'habit') {
+    return `【记忆】这句像${label}，值得记就用 persona_observe 记一条（key + 一句话 + 原话 evidence）；只见过一次就把置信度放低。`
+  }
   return `【记忆】这句像${label}，值得长期记住就用 persona_remember 记一条页；如果只是闲聊，不用记。`
 }
 
@@ -87,6 +97,7 @@ export const AUTO = {
 export const AUTO_KEYS = {
   'future-rule': '约定',
   preference: '偏好',
+  habit: '习惯',
   boundary: '边界',
   remember: '要记住',
 }

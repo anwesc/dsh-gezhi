@@ -16,6 +16,7 @@ export const HEALTH = {
   foldWarn: 0.5,
   /** 被推翻的条目占比超过这个数，提醒清理 */
   invalidWarn: 0.2,
+  indexQueueWarn: 3, // 排队超过这么多才当病：索引本来就比页少，差一两条是常态
 }
 
 const DAY = 86400000
@@ -56,14 +57,17 @@ export function buildHealth(state, nowMs = Date.now(), options = {}) {
   const index = memoryIndex(state, nowMs, '', memory)
   // 行数刚好用满不算问题；有「同样够格」的页被挤掉才值得提醒。
   const indexHidden = Math.max(0, (index.candidates ?? index.lines.length) - index.lines.length)
+  const queueWarn = Math.max(1, Number(memory.indexQueueWarn ?? HEALTH.indexQueueWarn))
   checks.push({
     id: 'index',
     label: '索引预算',
-    ok: indexHidden === 0,
+    ok: indexHidden <= queueWarn,
     detail:
       indexHidden === 0
         ? `索引 ${index.lines.length}/${memory.indexMaxLines} 行，够格的都在里面。`
-        : `索引 ${index.lines.length}/${memory.indexMaxLines} 行已满，还有 ${indexHidden} 条够格的在排队：折叠旧的，或把上限调高。`,
+        : indexHidden <= queueWarn
+          ? `索引 ${index.lines.length}/${memory.indexMaxLines} 行，${indexHidden} 条在排队（正常，超过 ${queueWarn} 条才提醒）。`
+          : `索引 ${index.lines.length}/${memory.indexMaxLines} 行已满，${indexHidden} 条够格的在排队：折叠旧的，或把上限调高。`,
   })
 
   // 2) 关系：孤点太多说明记得散，召回时带不出上下文。
