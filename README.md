@@ -160,11 +160,10 @@ $DSH_HOME/leinao/                 ← 派生 / 本机私有不入库
 | `episode.gapMinutes` | `20` | 相邻两条消息隔这么久就封上一段 |
 | `distill.enabled` | `true` | 空闲时自动把冷记忆压成摘要 |
 | `distill.idleMinutes` | `10` | 安静多久才动手 |
-
-
-
-
 | `distill.maxPerDay` | `2` | 一天最多跑几次 |
+| `basis.enabled` | `true` | 挂了代码位置的记忆，定时核对还成不成立 |
+| `basis.checkMinutes` | `60` | 多久巡一次（0 = 不巡） |
+| `basis.maxReviews` | `1` | 一次最多让模型复核几条（0 = 只标记不复核） |
 
 环境变量：`DSH_LEINAO_DIR`（换数据目录）、`DSH_LEINAO_CONFIG`（换配置文件路径）。
 
@@ -248,7 +247,7 @@ DSH 设置里会多一张「类脑」卡片（`client/client.js`，由宿主模�
 分三层看：
 
 - **内容**：`page` 事件（标题 / 正文 / 一行摘要 / 标签 / 权重 / 关联页），append-only 进 journal，永远可追溯；另有不写长文的 `observation` 事件（key / 一句话 / 置信度 / 原话证据），同一个 key 再记就覆盖旧值；
-- **索引**：每轮只注入几行摘要，不是全文 —— 默认最多 8 行、560 字，按强度挑；
+- **索引**：每轮只注入几行摘要，不是全文 —— 默认最多 12 行、900 字，按强度挑；
 - **关系**：页与页可以用 `links` 互链（path 数组，最多 5 条）；一条被命中时，它的邻居会以半档分数跟着出现（强度低于 `hideBelow` 的不复活）。手写之外，**同标签的页会自动连成邻居**（每页最多 3 个，`memory.autoLinkNeighbors` 可调、`0` 关掉）—— 不写数据、重放时现算，图谱和索引看到的是同一份。整理页会继承被折叠页的链接，孤立页在 PROFILE 里有计数；
 - **强度**：渲染时按 `now` 现算，不落盘、不进事件（和心情衰减同一套哲学）—— 权重 1 的页 21 天半衰，被召回一次回一点。
 
@@ -289,6 +288,33 @@ DSH 设置里会多一张「类脑」卡片（`client/client.js`，由宿主模�
 - 健康体检多一项「失效比例」，超过 20% 会提醒：要么在原 path 上重写，要么 `persona_forget`。
 
 这是从 Graphiti 那儿学的：它给每条事实两个时间，`valid_at`（从什么时候成立）和 `invalid_at`（从什么时候不再成立）——**失效是时间点，不是一个分数**。我们只取后半条，没有做它那套双时间查询。
+
+### 依据核对
+
+失效靠模型在对话里发现，可它不可能记得自己写过什么。挂代码位置的那几条，得有人替它盯着。
+
+写入时顺手给一个「依据」（`persona_remember` 的 `basis`）：
+
+```
+basis: "src/memory.js#strengthOf"
+```
+
+**是路径加符号，不是行号** —— 行号每次改动都漂，存了只会一直误报。只给文件也行。
+
+插件隔一阵（默认一小时）巡一遍，只看三种情况：
+
+- 文件不在了 —— 只标记，**不判死**（换了台机器路径当然不存在）；
+- 文件还在但符号找不到 —— 多半改名或挪走；
+- 文件在 `basis` 之后被改过。
+
+后两种交给模型复核：给它原记忆 + 那一小段代码，只许回一行 `keep` / `update: 新路径#符号` / `drop: 为什么`。
+`update` 会自动换指针，`drop` 会直接标失效 —— 全程不用你动手。
+
+- 复核最多一次一条（`basis.maxReviews`），只写「状态变了」的事件，不写流水；
+- 查出来变了但还没复核的，在索引里按六折排序，先让位；
+- 关掉用 `basis.enabled: false`。
+
+一句话：**它自己发现过时的办法，是让机器去核对指针，再让它自己读代码下结论。**
 
 ## 工作记录
 
@@ -452,7 +478,7 @@ DSH 设置里会多一张「类脑」卡片（`client/client.js`，由宿主模�
 | `persona_shift` | 性格突变：单轴 ±0.05（要证据、有冷却） |
 | `persona_reset` | 重置心情 / 性格 / 全部（必须 `confirm: true`） |
 | `persona_export` | 导出：`view/EXPORT.md`、`view/USER.md`，再打一个整包 zip（含 journal，可换机） |
-| `persona_remember` | 记一条：标题、正文（可给路径 / 摘要 / 标签 / 权重 / 关联页 `links` / `subject` 选 self 或 user） |
+| `persona_remember` | 记一条：标题、正文（可给路径 / 摘要 / 标签 / 权重 / 关联页 `links` / `subject` 选 self 或 user / 依据 `basis`） |
 | `persona_observe` | 记一条对老大的观察（key / 一句话 / 原话 `evidence` / 置信度），进用户模型，不进人格记忆 |
 | `persona_recall` | 按关键词或路径翻记忆正文（可用 `subject` 只查一边） |
 | `persona_digest` | 把几条旧记忆压成一条整理页（折叠） |
@@ -484,6 +510,11 @@ cd ~/.leinao && git remote add origin git@github.com:you/leinao-data.git && git 
 - **v0.3**：跨端合并后的冲突体检、更多设备体验优化。
 
 ## 更新记录
+
+### v0.2.2 — 2026-12-01
+
+- **依据核对**（新）：`persona_remember` 可给 `basis`（`路径#符号`，不存行号）；插件定时核对文件在不在、符号还在不在、改没改过，变了就调模型判 `keep` / `update` / `drop`，自动换指针或标失效。
+- 配置 `basis.enabled` / `basis.checkMinutes` / `basis.maxReviews`。
 
 ### v0.2.1 — 2026-12-01
 

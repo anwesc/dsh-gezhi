@@ -74,6 +74,9 @@ export const EDITABLE = {
   // distill.minCandidates / maxPerRun 是内部参数：配置文件能写，设置页不给，避免把巩固调乱
 
   'distill.maxPerDay': { type: 'number', min: 0, max: 10 },
+  'basis.enabled': { type: 'boolean', restart: true },
+  'basis.checkMinutes': { type: 'number', min: 0, max: 1440 },
+  'basis.maxReviews': { type: 'number', min: 0, max: 5 },
 }
 
 const CONFIG_PATH = '/dsh-leinao/config'

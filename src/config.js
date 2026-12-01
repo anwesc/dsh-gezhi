@@ -123,6 +123,14 @@ export const DEFAULT_CONFIG = {
     /** 强度低于这个才算「冷」 */
     maxStrength: 0.5,
   },
+  /** 记忆的依据：挂代码位置的那几条，定时核对还成不成立 */
+  basis: {
+    enabled: true,
+    /** 多久巡一次（分钟） */
+    checkMinutes: 60,
+    /** 一次最多让模型复核几条（花钱的地方） */
+    maxReviews: 1,
+  },
   /** 情节层：把连续对话切成「一段事」，只存摘要（全文仍留在 message 事件里） */
   episode: {
     enabled: true,

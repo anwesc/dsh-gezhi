@@ -13,6 +13,7 @@ import { describeTraits } from './prompt.js'
 import { isVisible, memoryStats, normalizeLinks, normalizeTags, searchPages, subjectOf } from './memory.js'
 import { OBSERVATION, normalizeObservationKey, observationStats } from './observations.js'
 import { checkWrite, gateConfig } from './gate.js'
+import { basisLabel, parseBasis } from './basis.js'
 import { userCall } from './call.js'
 
 const SHIFT_MAX = SHIFT.maxDelta
@@ -221,6 +222,7 @@ export function registerPersonaTools(ctx, defineTool, rt) {
       links: { type: 'string', description: '相关的记忆 path，逗号分隔，最多 5 条；不填保留原有关系，填空字符串则清空' },
       salience: { type: 'number', description: '1 永远记得 / 2 正常（默认）/ 3 容易忘' },
       force: { type: 'boolean', description: '确实要记就设 true（对方明确说「记住这个」时）；否则一次性的事、猜测会被门控拦下' },
+      basis: { type: 'string', description: '这条事实凭什么成立（可选）：文件路径，或 路径#符号名，如 src/memory.js#strengthOf。只挂代码位置，别写行号——行号会漂。以后依据变了会自动核对。' },
     },
     output: TEXT_OUTPUT,
     execute(args) {
@@ -264,6 +266,7 @@ export function registerPersonaTools(ctx, defineTool, rt) {
         tags,
         salience,
         source: 'tool',
+        basis: parseBasis(args?.basis, { at: Date.now(), repo: rt.repo?.() }) ?? undefined,
       }
       if (args?.links !== undefined && args?.links !== null) draft.links = links
       rt.record(draft)

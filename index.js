@@ -43,6 +43,7 @@ import { WORKLOG, buildWorklogSegment, createWorklogBuffer, mergeWorklog, worklo
 import { EPISODE, createEpisodeBuffer, episodeRecallLine, findEpisodes, loopLine, openLoops } from './src/episode.js'
 import { ActivityTracker, ProactiveNudge } from './src/proactive.js'
 import { DISTILL, buildDistillPrompt, buildFoldDraft, canRun, nextCounter, parseDistill, pickCandidates } from './src/distill.js'
+import { BASIS, buildReviewPrompt, checkBasis, parseReview, pickChecks } from './src/basis.js'
 import { SessionGate } from './src/sessions.js'
 import { installGraphApi, installSessionApi, installSettingsApi, installUserModelApi } from './src/settings.js'
 import { SHIFT } from './src/traits.js'
@@ -159,8 +160,12 @@ export function apply(ctx, inlineConfig = {}) {
   let currentFp = journalFingerprint(dataDir)
   /** 自动巩固：空闲计时器 + 每日次数（次数落盘，重启不重置） */
   const distillFile = join(dataDir, 'distill.json')
+  // 依据里的相对路径以「最近一次说话的会话目录」为基准——不用用户手填仓库根
+  let lastRepo = null
   let distillTimer = null
   let distillBusy = false
+  let basisTimer = null
+  let basisBusy = false
   const evidence = createEvidenceCheck()
   const backoff = createBackoff()
   /** 可选向量检索：默认关；配了地址和模型才建，出错只 warn，永远退回字面检索 */
@@ -363,6 +368,8 @@ export function apply(ctx, inlineConfig = {}) {
     const clean = String(text ?? '').trim().slice(0, 2000)
     if (!clean) return null
     const sessionId = session?.header?.id ?? session?.id ?? null
+    const cwd = session?.header?.cwd
+    if (typeof cwd === 'string' && cwd) lastRepo = cwd
     const safe = hasSensitive(clean) ? '[已过滤：含密钥或隐私信息]' : clean
     const event = record({ kind: 'message', role, text: safe, session: sessionId })
     scheduleVectorSync()
@@ -662,6 +669,7 @@ export function apply(ctx, inlineConfig = {}) {
               }
               try {
                 armDistill()
+                armBasisCheck()
               } catch (error) {
                 log.warn?.(`[leinao] 安排自动巩固失败：${error.message}`)
               }
@@ -886,6 +894,97 @@ export function apply(ctx, inlineConfig = {}) {
 
   // ── 自动巩固 ─────────────────────────────────────────────────────────
   /** 回合结束、"安静"一阵之后，把冷下来的旧记忆压成一条摘要 */
+  function armBasisCheck() {
+    const options = { ...BASIS, ...(cfg.basis ?? {}) }
+    if (options.enabled === false) return
+    const minutes = Number(options.checkMinutes)
+    if (!(minutes > 0)) return
+    try {
+      if (basisTimer) clearTimeout(basisTimer)
+    } catch {
+      // 计时器已经没了
+    }
+    basisTimer = setTimeout(() => {
+      void runBasisCheck()
+    }, minutes * 60 * 1000)
+    basisTimer?.unref?.()
+  }
+
+  /**
+   * 巡一遍带依据的记忆：文件在不在、符号还在不在、文件动没动过。
+   * 只写「状态变了」的事件，不写流水；missing 只标记不判死（可能只是换了台机器）。
+   */
+  async function runBasisCheck() {
+    if (basisBusy) return
+    const options = { ...BASIS, ...(cfg.basis ?? {}) }
+    if (options.enabled === false) return
+    basisBusy = true
+    try {
+      const pages = pickChecks(refresh().state, Date.now(), options)
+      const dirty = []
+      for (const page of pages) {
+        let checked
+        try {
+          checked = checkBasis(page, { repo: page.basis?.repo ?? lastRepo, limits: options })
+        } catch (error) {
+          log.warn?.(`[leinao] 核对依据失败：${error.message}`)
+          continue
+        }
+        if (checked.state === 'none') continue
+        if (checked.state !== (page.basisState ?? null)) {
+          record({ kind: 'basis-check', path: page.path, state: checked.state })
+        }
+        if (checked.state === 'gone' || checked.state === 'changed') dirty.push({ page, checked })
+      }
+      if (!dirty.length) return
+      const llm = ctx.get?.('llm')
+      const selection = ctx.get?.('agentDefaultModel')?.currentSelection?.()
+      const provider = selection?.provider ?? selection?.selection?.provider
+      const model = selection?.model ?? selection?.selection?.model
+      if (!llm?.stream || !provider || !model) return
+      for (const { page, checked } of dirty.slice(0, Math.max(1, Number(options.maxReviews) || 1))) {
+        const controller = new AbortController()
+        const timer = setTimeout(() => controller.abort(), 60 * 1000)
+        try {
+          const { system, user } = buildReviewPrompt(page, checked, options)
+          let text = ''
+          for await (const chunk of llm.stream({
+            provider,
+            model,
+            system,
+            messages: [{ role: 'user', content: [{ type: 'text', text: user }] }],
+            maxTokens: 200,
+            temperature: 0,
+            signal: controller.signal,
+            purpose: 'leinao-basis',
+          })) {
+            if (chunk?.type === 'text-delta') text += chunk.text ?? ''
+          }
+          const verdict = parseReview(text)
+          if (verdict.decision === 'keep') {
+            record({ kind: 'basis-check', path: page.path, state: 'ok' })
+          } else if (verdict.decision === 'update') {
+            record({ kind: 'basis-check', path: page.path, state: 'ok', basis: verdict.basis })
+          } else if (verdict.decision === 'drop') {
+            record({
+              kind: 'invalidate',
+              path: page.path,
+              why: `依据没了：${verdict.why}`.slice(0, 200),
+            })
+          }
+          log.info?.(`[leinao] 核对依据：${page.path} → ${verdict.decision}`)
+        } catch (error) {
+          log.warn?.(`[leinao] 复核依据失败（没改任何东西）：${error.message}`)
+        } finally {
+          clearTimeout(timer)
+        }
+      }
+    } finally {
+      basisBusy = false
+    }
+  }
+
+
   function armDistill() {
     if (cfg.distill?.enabled === false) return
     const minutes = Number(cfg.distill?.idleMinutes ?? DISTILL.idleMinutes)
@@ -973,6 +1072,7 @@ export function apply(ctx, inlineConfig = {}) {
         return file
       },
       writeUserModel: (state) => writeUserModel(dataDir, state, Date.now(), { mood: cfg.mood, userName: cfg.userName }),
+      repo: () => lastRepo,
       writeExportZip: (state) => writeExportZip(dataDir, state, Date.now(), { mood: cfg.mood, userName: cfg.userName }),
       userName: () => cfg.userName,
     })

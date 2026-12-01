@@ -228,6 +228,9 @@ export function applyEvent(state, event) {
         supersededBy: prev.supersededBy ?? null,
         invalidAt: null,
         invalidatedBy: null,
+        basis: event.basis === undefined ? (prev.basis ?? null) : (event.basis?.path ? event.basis : null),
+        basisState: null,
+        basisCheckedAt: null,
         invalidWhy: null,
         sources: prev.sources ?? [],
         kind: prev.kind ?? 'page',
@@ -236,6 +239,15 @@ export function applyEvent(state, event) {
         forgottenAt: null,
         forgottenWhy: null,
       }
+      break
+    }
+    case 'basis-check': {
+      if (typeof event.path !== 'string' || !event.path) return false
+      const page = state.pages[event.path]
+      if (!page || page.forgottenAt) return false
+      if (event.basis?.path) page.basis = event.basis
+      page.basisState = typeof event.state === 'string' ? event.state : null
+      page.basisCheckedAt = event.at
       break
     }
     case 'invalidate': {

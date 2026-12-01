@@ -107,6 +107,8 @@ export function subjectOf(page) {
 export function strengthOf(page, nowMs = Date.now(), options = {}) {
   if (!page) return 0
   if (page.invalidAt) return 0
+  // 依据查出来变过、模型还没拿准的，先别占索引前排
+  const unsure = page.basisState === 'gone' || page.basisState === 'changed' ? 0.6 : 1
   if (page.pinned || page.salience === 1) return 1
   const cfg = { ...MEMORY, ...options }
   const base = cfg.salienceWeight?.[page.salience] ?? cfg.salienceWeight?.[2] ?? 0.6
@@ -114,7 +116,7 @@ export function strengthOf(page, nowMs = Date.now(), options = {}) {
   const days = Number.isFinite(anchor) ? Math.max(0, (nowMs - anchor) / DAY_MS) : 0
   const recency = Math.pow(0.5, days / Math.max(1, cfg.halfLifeDays))
   const bonus = Math.min(cfg.recallBonusCap, Math.max(0, page.recallCount ?? 0) * cfg.recallBonus)
-  return Math.min(1, Math.max(0, base * recency + bonus))
+  return Math.min(1, unsure * Math.max(0, base * recency + bonus))
 }
 
 /** 粗略命中：标签/路径出现在这句话里就算；中文不切词，够用 */

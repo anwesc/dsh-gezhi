@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, existsSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -714,3 +714,81 @@ test('plugin: 失效标记——不再进索引，召回还能翻到', async (t)
   assert.match(await recall.execute({ path: 'work/release' }), /已失效：改成手动打 tag 发版/)
   assert.match(await recall.execute({ path: 'nope/none' }), /没有/)
 })
+
+test('plugin: 依据变了，自己核对、自己判死', async (t) => {
+  const agentHandlers = new Map()
+  const agent = {
+    id: 'agent-basis',
+    status: 'idle',
+    session: { header: { cwd: 'D:/01_Code/github/dsh-leinao' } },
+    inbox: { nextStep: [] },
+    followup() {},
+    ctx: {
+      on(name, handler) {
+        if (!agentHandlers.has(name)) agentHandlers.set(name, [])
+        agentHandlers.get(name).push(handler)
+        return () => {}
+      },
+      effect(fn) {
+        agentDisposers.push(fn())
+      },
+    },
+  }
+  const agentDisposers = []
+  t.after(() => {
+    for (const dispose of agentDisposers) dispose?.()
+  })
+
+  const prompts = []
+  const { dir, ctx } = setup(
+    t,
+    { basis: { enabled: true, checkMinutes: 0.001, maxReviews: 1, minAgeMinutes: 0 } },
+    (fake) => {
+      fake.agents = { roots: () => [agent], get: (id) => (id === agent.id ? agent : undefined) }
+      fake.get = (key) => {
+        if (key === 'llm') {
+          return {
+            stream: (options) => {
+              prompts.push(options)
+              return (async function* () {
+                yield { type: 'text-delta', index: 0, text: 'drop: 改成手动打 tag 发版了' }
+              })()
+            },
+          }
+        }
+        if (key === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'fake', model: 'fake-1' }) }
+        return undefined
+      }
+    },
+  )
+  ctx.handlers.get('agent/created')({ agent })
+
+  // 造一个「依据」：文件在，但内容在记录之后被改过
+  const repoDir = mkdtempSync(join(tmpdir(), 'leinao-basis-repo-'))
+  t.after(() => rmSync(repoDir, { recursive: true, force: true }))
+  const source = join(repoDir, 'release.py')
+  writeFileSync(source, 'def release():\n    pass\n', 'utf8')
+  const future = new Date(Date.now() + 60_000)
+  utimesSync(source, future, future)
+
+  const remember = ctx.registered.find((tool) => tool.name === 'persona_remember')
+  await remember.execute({
+    path: 'work/release',
+    title: '发版要打 tag',
+    content: '发版脚本会自己推 tag',
+    basis: source,
+  })
+
+  for (const handler of agentHandlers.get('agent/turn-stopping') ?? []) handler()
+  await wait(300)
+
+  const events = scanEvents(dir).events
+  assert.equal(events.filter((event) => event.kind === 'basis-check').length, 1, '只写一条状态变化')
+  assert.equal(events.filter((event) => event.kind === 'invalidate').length, 1, '模型判死，自动标失效')
+  assert.match(prompts[0]?.messages?.[0]?.content?.[0]?.text ?? '', /发版要打 tag/)
+
+  const { state } = fold(events)
+  assert.ok(state.pages['work/release'].invalidAt, '页被标了失效')
+  assert.match(state.pages['work/release'].invalidWhy, /改成手动打 tag 发版/)
+})
+
