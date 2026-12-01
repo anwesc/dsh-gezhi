@@ -55,6 +55,8 @@ export const DEFAULT_CONFIG = {
     foldMinGroup: 3,
     /** 每多少轮提一次整理建议、一次会话最多提几次 */
     foldEveryTurns: 30,
+    /** 未闭环提醒：每多少轮最多提一次；0 表示不提 */
+    loopEveryTurns: 20,
     /** 注入命中后多久内不重复记 recall */
     weakRecallHours: 6,
     /** 写记忆的轻提醒：同一类信号一次会话只提一次，提完冷却，最近写过就不提 */
@@ -100,6 +102,12 @@ export const DEFAULT_CONFIG = {
     enabled: true,
     /** 至少几步才记；少于这个数当作查询/闲聊，不占记忆 */
     minActions: 2,
+  },
+  /** 情节层：把连续对话切成「一段事」，只存摘要（全文仍留在 message 事件里） */
+  episode: {
+    enabled: true,
+    /** 相邻两条消息隔这么久，就当换了一段（分钟） */
+    gapMinutes: 20,
   },
   /** 首次引导的默认值；正式使用应通过 persona_seed 写入 seed 事件 */
   seed: { name: '', gender: '', userCall: '' },

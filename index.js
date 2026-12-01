@@ -40,6 +40,7 @@ import { loadVectors, searchVectors, syncVectors } from './src/vectors.js'
 import { buildGraph } from './src/graph.js'
 import { buildHealth } from './src/health.js'
 import { WORKLOG, buildWorklogSegment, createWorklogBuffer, mergeWorklog, worklogPath } from './src/worklog.js'
+import { EPISODE, createEpisodeBuffer, episodeRecallLine, findEpisodes, loopLine, openLoops } from './src/episode.js'
 import { ActivityTracker, ProactiveNudge } from './src/proactive.js'
 import { SessionGate } from './src/sessions.js'
 import { installGraphApi, installSessionApi, installSettingsApi, installUserModelApi } from './src/settings.js'
@@ -200,6 +201,11 @@ export function apply(ctx, inlineConfig = {}) {
   const signalSeen = new Map()
   /** 工作记录：这一轮动过手的动作，回合结束时落成 page */
   const worklogBuffer = createWorklogBuffer(cfg.worklog)
+  /** 情节层：连续对话攒成一段事，条件满足时落成 episode 事件（只存摘要） */
+  const episodeBuffer = createEpisodeBuffer({ ...EPISODE, ...(cfg.episode ?? {}) })
+  /** 未闭环提醒：按轮数节流，同一段只提一次 */
+  let loopTurn = null
+  const loopSeen = new Set()
   const autoWritten = new Set()
 
   /**
@@ -348,16 +354,41 @@ export function apply(ctx, inlineConfig = {}) {
   }
 
   function recordMessage(role, text, session) {
-    if (cfg.journal?.recordMessages === false) return
+    if (cfg.journal?.recordMessages === false) return null
     const clean = String(text ?? '').trim().slice(0, 2000)
-    if (!clean) return
-    record({
-      kind: 'message',
-      role,
-      text: hasSensitive(clean) ? '[已过滤：含密钥或隐私信息]' : clean,
-      session: session?.header?.id ?? session?.id ?? null,
-    })
+    if (!clean) return null
+    const sessionId = session?.header?.id ?? session?.id ?? null
+    const safe = hasSensitive(clean) ? '[已过滤：含密钥或隐私信息]' : clean
+    const event = record({ kind: 'message', role, text: safe, session: sessionId })
     scheduleVectorSync()
+    noteEpisode(sessionId ?? 'default', role, safe, event)
+    return event
+  }
+
+  /** 把一条消息喂给情节缓冲；攒够一段就落一条 episode 事件。 */
+  function noteEpisode(sessionId, role, text, event) {
+    if (cfg.episode?.enabled === false || !event) return
+    try {
+      const closed = episodeBuffer.record(
+        sessionId,
+        { id: event.id, role, text, atMs: Date.parse(event.at) || Date.now() },
+        refresh().state.mood,
+      )
+      writeEpisode(closed)
+    } catch (error) {
+      log.warn?.(`[leinao] 归纳情节失败：${error.message}`)
+    }
+  }
+
+  function writeEpisode(episode) {
+    if (!episode) return
+    try {
+      // episode.id 放进 episodeId：事件自己的 id 由 journal 分配，不能被覆盖
+      const { id: episodeId, ...rest } = episode
+      record({ kind: 'episode', episodeId, ...rest })
+    } catch (error) {
+      log.warn?.(`[leinao] 写情节失败：${error.message}`)
+    }
   }
 
   /** 向量同步：异步、可失败，失败只是少一路召回 */
@@ -501,6 +532,22 @@ export function apply(ctx, inlineConfig = {}) {
     return `记忆整理：标签「${group.tag}」有 ${group.paths.length} 条旧记忆可以压成一条（${group.paths.slice(0, 4).join('、')}${more}），要整理就调 persona_digest。`
   }
 
+  /**
+   * 未闭环提醒：上次有件事没接上。
+   * 每 loopEveryTurns 轮最多提一次，同一段只提一次；宁可少提，不提错。
+   */
+  function loopHint(state, now) {
+    const every = Number(cfg.memory?.loopEveryTurns ?? 0)
+    if (!(every > 0)) return ''
+    const turns = state.stats?.userTurns ?? 0
+    if (turns === 0 || turns % every !== 0 || loopTurn === turns) return ''
+    const loop = openLoops(state, { nowMs: now, maxItems: 1 })[0]
+    if (!loop || loopSeen.has(loop.id)) return ''
+    loopTurn = turns
+    loopSeen.add(loop.id)
+    return loopLine(loop, now)
+  }
+
   // ── system prompt：人格 + 心情 + 这一档的说话方式 ───────────────────────
   ctx.systemPrompt.context({
     name: 'persona',
@@ -518,15 +565,27 @@ export function apply(ctx, inlineConfig = {}) {
           vectorHits: embedder && cueVec ? searchVectors(vectorStore, cueVec) : [],
         })
         const options = { reminder, nudge, mood: cfg.mood, userName: cfg.userName }
+        // 这句话聊到过的旧情节：给一行「上次聊到」，比只给记忆目录更有上下文
+        const episodeHits = findEpisodes(state, lastCue, { nowMs: now, limit: 2, minScore: 0.34 })
+        if (episodeHits.length) {
+          options.episode = `【上次】${episodeHits.map((item) => episodeRecallLine(item, now)).join('；')}`
+        }
+        options.loop = loopHint(state, now)
         const cap = Number(cfg.prompt.maxChars) || 0
         const text = buildInjection(state, now, { ...options, memory: index.text, recall })
         if (!(cap > 0) || text.length <= cap) return text
-        // 超预算时先砍记忆目录和召回（保住底线和提醒），还超才硬截
-        const slim = buildInjection(state, now, { ...options, memory: '', recall: '' })
+        // 超预算时先砍记忆目录、召回、情节（保住底线和提醒），还超才硬截
+        const slim = buildInjection(state, now, { ...options, memory: '', recall: '', episode: '', loop: '' })
         const room = cap - slim.length - 2
         if (room >= 40) {
           const clipped = `${index.text.slice(0, Math.max(1, room - 1))}…`
-          const withMemory = buildInjection(state, now, { ...options, memory: clipped, recall: '' })
+          const withMemory = buildInjection(state, now, {
+            ...options,
+            memory: clipped,
+            recall: '',
+            episode: '',
+            loop: '',
+          })
           if (withMemory.length <= cap) return withMemory
         }
         return `${slim.slice(0, Math.max(1, cap - 1))}…`
@@ -601,6 +660,11 @@ export function apply(ctx, inlineConfig = {}) {
                 flushWorklog(agent)
               } catch (error) {
                 log.warn?.(`[leinao] 回合结束时写工作记录失败：${error.message}`)
+              }
+              try {
+                for (const episode of episodeBuffer.flushAll(Date.now())) writeEpisode(episode)
+              } catch (error) {
+                log.warn?.(`[leinao] 回合结束时封情节失败：${error.message}`)
               }
             })
             return () => {
@@ -711,6 +775,7 @@ export function apply(ctx, inlineConfig = {}) {
         userMemories: memoryStats(current.state, 'user').visible,
         observations: observationStats(current.state).count,
         folded: stats.folded,
+        episodes: Object.keys(current.state.episodes ?? {}).length,
         health: buildHealth(current.state, Date.now(), { memory: cfg.memory }),
         enabled: cfg.enabled,
       }

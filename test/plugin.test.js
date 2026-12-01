@@ -519,3 +519,99 @@ test('plugin: 一轮里动过手，回合结束自动留一条工作记录', asy
   const page = state.state.pages[pages[0].path]
   assert.ok(page.forgottenAt, '删掉的页不该被新动作复活')
 })
+
+test('plugin: 回合结束把攒下的对话收成一段情节', async (t) => {
+  const agentHandlers = new Map()
+  const agentDisposers = []
+  const agent = {
+    id: 'agent-epi',
+    status: 'idle',
+    session: { header: { cwd: 'D:/x' } },
+    inbox: { nextStep: [] },
+    followup() {},
+    ctx: {
+      on(name, handler) {
+        if (!agentHandlers.has(name)) agentHandlers.set(name, [])
+        agentHandlers.get(name).push(handler)
+        return () => {
+          const list = agentHandlers.get(name) ?? []
+          const index = list.indexOf(handler)
+          if (index >= 0) list.splice(index, 1)
+        }
+      },
+      effect(fn) {
+        agentDisposers.push(fn())
+      },
+    },
+  }
+  t.after(() => {
+    for (const dispose of agentDisposers) dispose?.()
+  })
+
+  // gap 设 0、minMessages 设 1：一条消息就够一段，回合结束立刻收口
+  const { dir, ctx } = setup(t, { episode: { gapMinutes: 0, minMessages: 1 } }, (fake) => {
+    fake.agents = { roots: () => [agent], get: (id) => (id === agent.id ? agent : undefined) }
+  })
+  ctx.handlers.get('agent/created')({ agent })
+  await ctx.registered.find((tool) => tool.name === 'persona_seed').execute({ name: '阿鱼' })
+
+  const fire = ctx.handlers.get('session/event')
+  fire({ id: 's-epi' }, { type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: '把记忆索引按强度排一下' }] } })
+  await wait(20)
+  for (const handler of agentHandlers.get('agent/turn-stopping') ?? []) handler()
+  await wait(40)
+
+  const { events } = scanEvents(dir)
+  const episodes = events.filter((event) => event.kind === 'episode')
+  assert.equal(episodes.length, 1)
+  assert.match(episodes[0].title, /记忆索引/)
+  assert.equal(episodes[0].turns, 1)
+  assert.equal(episodes[0].messageIds.length, 1)
+
+  const { state } = fold(events)
+  assert.equal(Object.keys(state.episodes).length, 1)
+  assert.match(Object.values(state.episodes)[0].title, /记忆索引/)
+})
+
+test('情节接进注入：这句话聊到过的旧情节给一行「上次」', async (t) => {
+  const agent = {
+    id: 'agent-epi-recall',
+    session: { id: 's-epi-recall', header: { id: 's-epi-recall' } },
+    ctx: { on: () => () => {}, effect: () => () => {} },
+  }
+  const agentHandlers = new Map()
+  agent.ctx = {
+    on(name, handler) {
+      const list = agentHandlers.get(name) ?? []
+      list.push(handler)
+      agentHandlers.set(name, list)
+      return () => {}
+    },
+    effect(fn) {
+      fn()
+    },
+  }
+  const agentDisposers = []
+  t.after(() => {
+    for (const dispose of agentDisposers) dispose?.()
+  })
+
+  const { ctx } = setup(t, { episode: { gapMinutes: 0, minMessages: 1 } }, (fake) => {
+    fake.agents = { roots: () => [agent], get: (id) => (id === agent.id ? agent : undefined) }
+  })
+  ctx.handlers.get('agent/created')({ agent })
+  await ctx.registered.find((tool) => tool.name === 'persona_seed').execute({ name: '阿鱼' })
+
+  const fire = ctx.handlers.get('session/event')
+  fire({ id: 's-epi-recall' }, { type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: '情节层怎么切段' }] } })
+  await wait(20)
+  for (const handler of agentHandlers.get('agent/turn-stopping') ?? []) handler()
+  await wait(40)
+
+  // 第二句换了说法但聊的是同一件事：注入里应该带上「上次」
+  fire({ id: 's-epi-recall' }, { type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: '情节层的切段逻辑还要改' }] } })
+  await wait(20)
+  const text = ctx.prompts.persona.text()
+  assert.match(text, /【上次】/)
+  assert.match(text, /情节层怎么切段/)
+})

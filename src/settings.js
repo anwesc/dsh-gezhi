@@ -40,6 +40,7 @@ export const EDITABLE = {
   'memory.foldBelowStrength': { type: 'number', min: 0.05, max: 1 },
   'memory.foldMinGroup': { type: 'number', min: 2, max: 50 },
   'memory.foldEveryTurns': { type: 'number', min: 0, max: 1000 },
+  'memory.loopEveryTurns': { type: 'number', min: 0, max: 1000 },
   'memory.weakRecallHours': { type: 'number', min: 0, max: 720 },
   'memory.nudgeEnabled': { type: 'boolean' },
   'memory.nudgeCooldownMinutes': { type: 'number', min: 0, max: 1440 },
@@ -63,6 +64,8 @@ export const EDITABLE = {
   'proactive.sessionTtlDays': { type: 'number', min: 0, max: 365 },
   'worklog.enabled': { type: 'boolean', restart: true },
   'worklog.minActions': { type: 'number', min: 1, max: 12 },
+  'episode.enabled': { type: 'boolean', restart: true },
+  'episode.gapMinutes': { type: 'number', min: 1, max: 240 },
 }
 
 const CONFIG_PATH = '/dsh-leinao/config'

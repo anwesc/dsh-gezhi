@@ -130,6 +130,8 @@ export function renderProfile(state, nowMs = Date.now(), options = {}) {
   const stats = state.stats ?? {}
   lines.push('## 记录', '')
   lines.push(`- 事件 ${stats.events ?? 0} 条 · 对话 ${stats.userTurns ?? 0} 轮 · 设备 ${(stats.devices ?? []).length} 台`)
+  const episodeCount = Object.keys(state?.episodes ?? {}).length
+  if (episodeCount > 0) lines.push(`- 情节 ${episodeCount} 段（连续对话归纳出的摘要）`)
   lines.push(`- 初见 ${fmtTime(stats.firstEventAt)} · 最近 ${fmtTime(stats.lastEventAt)}`)
   lines.push('')
   lines.push('---', '')

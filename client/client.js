@@ -57,6 +57,8 @@ window.__ModuleLoader__.load({
           { key: 'journal.recordMessages', kind: 'switch', label: '记录对话内容', hint: '每条消息进 journal，供检索召回；敏感信息会过滤。关掉只留情绪和记忆事件', restart: true },
           { key: 'worklog.enabled', kind: 'switch', label: '工作记录', hint: '把一轮里改文件、跑命令这类动作自动汇总成当天的一条记忆（不记查询）', restart: true },
           { key: 'worklog.minActions', kind: 'number', label: '至少几步才记', hint: '少于这个数的当作查询或闲聊，不占记忆', unit: '步', min: 1, max: 12, step: 1 },
+          { key: 'episode.enabled', kind: 'switch', label: '情节', hint: '把连续的一段对话归纳成一条摘要（切段看间隔和话题），只存摘要不存全文', restart: true },
+          { key: 'episode.gapMinutes', kind: 'number', label: '隔多久算另一段', hint: '相邻两条消息超过这个间隔就封上一段', unit: '分钟', min: 1, max: 240, step: 1 },
           { key: 'journal.pullTimeoutMs', kind: 'number', label: '同步超时', hint: 'git 拉取最多等多久', unit: '毫秒', min: 1000, max: 300000, step: 1000, advanced: true },
         ],
       },
@@ -101,6 +103,7 @@ window.__ModuleLoader__.load({
           { key: 'memory.foldEveryTurns', kind: 'number', label: '提醒间隔', hint: '每多少轮提一次；0 表示不提醒', unit: '轮', min: 0, max: 1000, step: 10 },
           { key: 'memory.foldBelowStrength', kind: 'number', label: '旧到什么程度', hint: '强度低于此值才进候选', unit: '0–1', min: 0.05, max: 1, step: 0.05, advanced: true },
           { key: 'memory.weakRecallHours', kind: 'number', label: '弱召回冷却', hint: '同一页多久内不重复记召回', unit: '小时', min: 0, max: 720, step: 1, advanced: true },
+          { key: 'memory.loopEveryTurns', kind: 'number', label: '未闭环提醒', hint: '上次没接上的事，每多少轮提一次；0 表示不提', unit: '轮', min: 0, max: 1000, step: 5, advanced: true },
         ],
       },
       {

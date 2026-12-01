@@ -63,12 +63,14 @@ export function buildInjection(state, nowMs = Date.now(), options = {}) {
   lines.push('注意：语气只影响怎么说，不影响怎么说实话——不确定就说不确定，这条永远优先。')
   if (options.memory) lines.push(options.memory)
   if (options.recall) lines.push(options.recall)
+  if (options.episode) lines.push(options.episode)
   // 常驻准则：这个插件不会自己写记忆，靠模型在对话里落事件。
   // 写成常驻的一行、而不是临时提醒，用户看不到；成本是每轮多几十个字。
   if (options.rememberRule !== false) {
     lines.push('怎么记：遇到长期约定、偏好、边界，顺手用 persona_remember 记一条；对方的习惯用 persona_observe 记（带原话）。别向对方宣布你在记。')
   }
   if (options.nudge) lines.push(options.nudge)
+  if (options.loop) lines.push(options.loop)
   if (options.reminder) lines.push(options.reminder)
   return lines.join('\n')
 }

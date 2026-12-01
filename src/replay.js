@@ -26,6 +26,7 @@ export function emptyState() {
     shifts: [],
     pages: {},
     observations: {},
+    episodes: {},
     milestones: [],
     stats: {
       events: 0,
@@ -327,6 +328,42 @@ export function applyEvent(state, event) {
         state.profile.seededAt = null
       } else {
         return false
+      }
+      break
+    }
+    case 'episode': {
+      // 情节是对话的归纳层：只存摘要和消息 id，全文仍留在 message 事件里。
+      const id =
+        typeof event.episodeId === 'string'
+          ? event.episodeId.trim()
+          : typeof event.id === 'string'
+            ? event.id.trim()
+            : ''
+      const startAt = typeof event.startAt === 'string' ? event.startAt.trim() : ''
+      if (!id || !startAt || Number.isNaN(Date.parse(startAt))) return false
+      const prev = state.episodes[id] ?? {}
+      const num = (value, fallback) => (Number.isFinite(value) ? value : fallback)
+      const moodOf = (value) =>
+        value && typeof value === 'object'
+          ? { v: num(value.v, 0), e: num(value.e, 0), t: num(value.t, 0) }
+          : (prev.mood ?? null)
+      state.episodes[id] = {
+        ...prev,
+        id,
+        session: typeof event.session === 'string' ? event.session : (prev.session ?? null),
+        startAt,
+        endAt:
+          typeof event.endAt === 'string' && !Number.isNaN(Date.parse(event.endAt))
+            ? event.endAt
+            : (prev.endAt ?? startAt),
+        messageIds: Array.isArray(event.messageIds)
+          ? event.messageIds.map(String).filter(Boolean).slice(0, 200)
+          : (prev.messageIds ?? []),
+        turns: num(event.turns, prev.turns ?? 0),
+        title: typeof event.title === 'string' ? event.title : (prev.title ?? ''),
+        gist: typeof event.gist === 'string' ? event.gist : (prev.gist ?? ''),
+        terms: Array.isArray(event.terms) ? event.terms.map(String).filter(Boolean).slice(0, 12) : (prev.terms ?? []),
+        mood: moodOf(event.mood),
       }
       break
     }
