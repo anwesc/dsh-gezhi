@@ -687,3 +687,13 @@ test('plugin: 安静下来后，自动把冷记忆压成一条摘要', async (t)
   assert.equal(state.pages['pref/one'].supersededBy, folds[0].into)
   assert.equal(state.pages[folds[0].into].kind, 'fold')
 })
+
+
+test('plugin: 写入门控拦下一次性的事，force 可以强记', async (t) => {
+  const { ctx } = setup(t)
+  await ctx.registered.find((tool) => tool.name === 'persona_seed').execute({ name: '阿鱼' })
+  const remember = ctx.registered.find((tool) => tool.name === 'persona_remember')
+  assert.match(await remember.execute({ title: '列表页', content: '今天把列表页改完了', path: 'work/list' }), /没有记：这是一次性的事/)
+  assert.match(await remember.execute({ title: '列表页', content: '今天把列表页改完了', path: 'work/list', force: true }), /记下了/)
+  assert.match(await remember.execute({ title: '发版', content: '以后每次发版都先跑 btctl 预检', path: 'work/release' }), /记下了/)
+})

@@ -11,6 +11,7 @@ import { AXES, AXIS_LABELS } from './traits.js'
 import { BAND_INSTRUCTIONS, band, baseline, decay } from './mood.js'
 import { bondLabel, riftLevelLabel } from './bond.js'
 import { userCall } from './call.js'
+import { gateGuide } from './gate.js'
 
 const ORDER = 130
 
@@ -94,7 +95,7 @@ export function buildInjection(state, nowMs = Date.now(), options = {}) {
   // 常驻准则：这个插件不会自己写记忆，靠模型在对话里落事件。
   // 写成常驻的一行、而不是临时提醒，用户看不到；成本是每轮多几十个字。
   if (options.rememberRule !== false) {
-    push('怎么记：遇到长期约定、偏好、边界，顺手用 persona_remember 记一条；对方的习惯用 persona_observe 记（带原话）。别向对方宣布你在记。', PRIORITY.memory)
+    push(gateGuide('self'), PRIORITY.memory)
   }
   if (options.nudge) push(options.nudge, PRIORITY.hint)
   if (options.loop) push(options.loop, PRIORITY.hint)

@@ -116,6 +116,8 @@ window.__ModuleLoader__.load({
         rows: [
           { key: 'memory.nudgeEnabled', kind: 'switch', label: '写记忆提醒', hint: '关掉后只在对话里体现，不再提醒' },
           { key: 'memory.autoObservation', kind: 'switch', label: '自动草稿', hint: '同类话短时间内说两次，自动记一条低置信度观察，可删' },
+          { key: 'memory.gateEnabled', kind: 'switch', label: '写入门控', hint: '只记长期成立的事：一次性的事、猜测、模糊评价直接拦下' },
+          { key: 'memory.gateMinConfidence', kind: 'number', min: 0, max: 1, step: 0.05, label: '观察最低置信度', advanced: true, hint: '低于这个值又没原话证据的观察不写' },
           { key: 'memory.autoLinkNeighbors', kind: 'number', label: '自动连边', hint: '同标签的页自动连成邻居，0 表示只认手写的 links', unit: '条', min: 0, max: 10, step: 1, advanced: true },
           { key: 'memory.nudgeCooldownMinutes', kind: 'number', label: '提醒冷却', hint: '两次提醒之间至少隔多久', unit: '分钟', min: 0, max: 1440, step: 5 },
           { key: 'memory.nudgeRecentWriteHours', kind: 'number', label: '刚写完就不提', hint: '这么多小时内写过记忆，就不再提醒你记', unit: '小时', min: 0, max: 720, step: 1, advanced: true },

@@ -12,6 +12,7 @@ import { baseline, decay, moodLabel } from './mood.js'
 import { describeTraits } from './prompt.js'
 import { isVisible, memoryStats, normalizeLinks, normalizeTags, searchPages, subjectOf } from './memory.js'
 import { OBSERVATION, normalizeObservationKey, observationStats } from './observations.js'
+import { checkWrite, gateConfig } from './gate.js'
 import { userCall } from './call.js'
 
 const SHIFT_MAX = SHIFT.maxDelta
@@ -218,6 +219,7 @@ export function registerPersonaTools(ctx, defineTool, rt) {
       tags: { type: 'string', description: '逗号分隔的标签，如 用户,工作；折叠时按第一个标签归类' },
       links: { type: 'string', description: '相关的记忆 path，逗号分隔，最多 5 条；不填保留原有关系，填空字符串则清空' },
       salience: { type: 'number', description: '1 永远记得 / 2 正常（默认）/ 3 容易忘' },
+      force: { type: 'boolean', description: '确实要记就设 true（对方明确说「记住这个」时）；否则一次性的事、猜测会被门控拦下' },
     },
     output: TEXT_OUTPUT,
     execute(args) {
@@ -227,6 +229,14 @@ export function registerPersonaTools(ctx, defineTool, rt) {
       const content = cleanText(args?.content, 2000)
       if (!title) return Promise.resolve('没有记：title 不能为空。')
       if (!content) return Promise.resolve('没有记：content 不能为空。')
+      const gate = checkWrite({
+        subject,
+        title,
+        content,
+        force: args?.force === true,
+        config: gateConfig(rt.getConfig?.()),
+      })
+      if (!gate.ok) return Promise.resolve(`没有记：${gate.reason}。${gate.hint}`)
       let path = String(args?.path ?? '').trim().toLowerCase()
       if (!path) path = `notes/${Date.now().toString(36)}`
       if (!/^[a-z0-9][a-z0-9/_-]{0,79}$/.test(path)) {
@@ -272,6 +282,7 @@ export function registerPersonaTools(ctx, defineTool, rt) {
       value: { type: 'string', required: true, description: `一句话观察，≤${OBSERVATION.maxValueChars} 字` },
       evidence: { type: 'string', required: true, description: `用户原话里的一段，逐字抄（≥${OBSERVATION.minEvidenceChars} 字）` },
       confidence: { type: 'number', description: '置信度 0–1，默认 0.6；只见过一次别超过 0.5' },
+      force: { type: 'boolean', description: '确实要记就设 true；否则置信度太低又没原话时会被门控拦下' },
     },
     output: TEXT_OUTPUT,
     execute(args) {
@@ -288,6 +299,16 @@ export function registerPersonaTools(ctx, defineTool, rt) {
       }
       const level = Number(args?.confidence)
       const confidence = Number.isFinite(level) ? clamp01(level) : 0.6
+      const gate = checkWrite({
+        subject: 'user',
+        content: value,
+        minChars: 2,
+        evidence,
+        confidence,
+        force: args?.force === true,
+        config: gateConfig(rt.getConfig?.()),
+      })
+      if (!gate.ok) return Promise.resolve(`没有记：${gate.reason}。${gate.hint}`)
       rt.record({ kind: 'observation', key, value, evidence, confidence })
       return Promise.resolve(`记下了观察「${key}：${value}」（置信度 ${fmt(confidence)}）。`)
     },

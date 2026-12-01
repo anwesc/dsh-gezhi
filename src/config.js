@@ -68,6 +68,9 @@ export const DEFAULT_CONFIG = {
     /** 同类信号两轮内出现两次时，自动记一条低置信度观察（不打扰对话） */
     autoObservation: true,
     autoLinkNeighbors: 3,
+    /** 写入门控：只记长期成立的事，一次性/猜测/模糊评价直接拦下（工具可 force 覆盖） */
+    gateEnabled: true,
+    gateMinConfidence: 0.7,
     /** 从全量对话里按字面召回相关片段（二元组倒排，不做向量） */
     recallEnabled: true,
     recallMaxLines: 2,

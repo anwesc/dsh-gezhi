@@ -48,6 +48,8 @@ export const EDITABLE = {
   'memory.nudgeMaxPerSession': { type: 'number', min: 0, max: 50 },
   'memory.autoObservation': { type: 'boolean' },
   'memory.autoLinkNeighbors': { type: 'number', min: 0, max: 10 },
+  'memory.gateEnabled': { type: 'boolean' },
+  'memory.gateMinConfidence': { type: 'number', min: 0, max: 1 },
   'memory.recallEnabled': { type: 'boolean', restart: true },
   'memory.recallMaxLines': { type: 'number', min: 0, max: 6 },
   'memory.embedding.enabled': { type: 'boolean', restart: true },

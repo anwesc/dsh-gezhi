@@ -137,6 +137,8 @@ $DSH_HOME/leinao/                 ← 派生 / 本机私有不入库
 | `memory.nudgeRecentWriteHours` | `24` | 最近写过记忆就不提醒 |
 | `memory.nudgeMaxPerSession` | `0` | 每次会话提醒上限；0 表示不限 |
 | `memory.autoObservation` | `true` | 同类话十分钟内说两次，自动记一条低置信度观察 |
+| `memory.gateEnabled` | `true` | 写入门控：一次性的事、猜的、模糊评价直接拦下（工具可 force 覆盖） |
+| `memory.gateMinConfidence` | `0.7` | 观察类低于这个置信度又没原话证据，不写 |
 | `memory.recallEnabled` | `true` | 从全量对话里按字面召回相关片段 |
 | `memory.recallMaxLines` | `2` | 每次最多注入几条相关片段；0 表示不注入 |
 | `memory.embedding.enabled` | `false` | 开启向量检索（会把对话原文发给下面的服务） |
@@ -266,6 +268,16 @@ DSH 设置里会多一张「类脑」卡片（`client/client.js`，由宿主模�
 - **敏感信息不进库**：自动草稿写之前先过一遍正则（`sk-`、`password:`、`token:`、17 位身份证、私钥头），命中就整条跳过 —— journal 里的东西不会自己消失，宁漏不存。
 - **同一个 key 只留当前值**：新的观察覆盖旧值时，旧值进 `history`（最多 5 条），`USER.md` 与卡片显示「旧值」「更新过 N 次」，不会把「不喜欢太长」和「不喜欢长回复」并排堆成两条。
 - **可选的轻提醒**：`memory.nudgeEnabled` 打开时，信号出现后下一轮注入会多一行「这句像…要不要记」。护栏是「同类信号一次会话只提一次 + 提醒后冷却 + 最近 24 小时写过就不提」，不按次数硬掐（`memory.nudgeMaxPerSession` 默认 0 = 不限）。
+
+### 写入门控
+
+「该不该记」由插件先判，不是全交给模型自觉。三类直接拦下：
+
+- **一次性的**：句子里有「今天 / 这次 / 临时」又没有「以后 / 每次 / 约定」——放进去只会迅速过时。
+- **猜的**：以「感觉 / 似乎 / 好像」开头、又没抄原话的，等于编。
+- **模糊评价或太短**：一句话里没有可复用的信息。
+
+被拦时工具返回「没有记：…」，并说明该怎么写。对方明确说「记住这个」时，模型可以带 `force: true` 强行写。阈值在设置页「写入门控 / 观察最低置信度」，也可以整体关掉（`memory.gateEnabled`）。
 
 ## 工作记录
 
@@ -459,6 +471,12 @@ cd ~/.leinao && git remote add origin git@github.com:you/leinao-data.git && git 
 - **v0.3**：跨端合并后的冲突体检、更多设备体验优化。
 
 ## 更新记录
+
+### v0.2.0 — 2026-12-01
+
+- **写入门控**（新）：`persona_remember` / `persona_observe` 写入前先判——一次性的事、猜的、模糊评价拦下，模型可用 `force` 强记；配置 `memory.gateEnabled` / `memory.gateMinConfidence`。
+- 注入的「怎么记」准则改成门控口径（只记长期成立的事）。
+- 调研结论落在 `docs/memory-survey.md`（mem0 / Graphiti / Letta / LangMem 四家源码对照）。
 
 ### v0.1.10 — 2026-12-01
 
