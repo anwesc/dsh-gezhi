@@ -99,7 +99,7 @@ $DSH_HOME/leinao/                 ← 派生 / 本机私有不入库
   "dataDir": "~/.leinao",
   "journal": { "git": true, "push": false, "remote": "" },
   "mood": { "debounceMs": 2000, "halfLifeHours": 6 },
-  "memory": { "indexMaxLines": 5, "foldEveryTurns": 30 }
+  "memory": { "indexMaxLines": 12, "foldEveryTurns": 30 }
 }
 ```
 
@@ -118,11 +118,12 @@ $DSH_HOME/leinao/                 ← 派生 / 本机私有不入库
 | `journal.pullTimeoutMs` | `20000` | git 拉取/推送的超时 |
 | `mood.debounceMs` | `2000` | 心情状态写盘的防抖 |
 | `mood.halfLifeHours` | `6` | 心情回基线的时间尺度 |
-| `prompt.maxChars` | `1200` | 注入块长度上限（超了按段落优先级丢，最后才硬截） |
+| `prompt.maxChars` | `1600` | 注入块长度上限（超了按段落优先级丢，最后才硬截） |
 | `prompt.userMaxChars` | `400` | 用户模型块上限；设 0 等于关掉这一块 |
 | `memory.halfLifeDays` | `21` | 记忆强度半衰期 |
-| `memory.indexMaxLines` | `5` | 每轮注入最多几行记忆摘要 |
-| `memory.indexMaxChars` | `400` | 记忆注入块字数上限 |
+| `memory.indexMaxLines` | `12` | 每轮注入最多几行记忆摘要 |
+| `memory.indexMaxChars` | `900` | 记忆注入块字数上限 |
+| `memory.autoLinkNeighbors` | `3` | 同标签的页自动连几个邻居；`0` 表示只认手写的 links |
 | `memory.strongThreshold` | `0.5` | 高于这个强度每轮都在索引里 |
 | `memory.hideBelow` | `0.2` | 低于这个强度退出索引 |
 | `memory.foldAfterDays` | `30` | 多久没召回进折叠候选 |
@@ -157,10 +158,10 @@ $DSH_HOME/leinao/                 ← 派生 / 本机私有不入库
 | `episode.gapMinutes` | `20` | 相邻两条消息隔这么久就封上一段 |
 | `distill.enabled` | `true` | 空闲时自动把冷记忆压成摘要 |
 | `distill.idleMinutes` | `10` | 安静多久才动手 |
-| `distill.minCandidates` | `4` | 候选少于此数就不跑 |
-| `distill.minAgeDays` | `14` | 至少多久没动过才算旧 |
-| `distill.maxStrength` | `0.5` | 强度低于此值才算冷 |
-| `distill.maxPerRun` | `10` | 一次最多压几条 |
+
+
+
+
 | `distill.maxPerDay` | `2` | 一天最多跑几次 |
 
 环境变量：`DSH_LEINAO_DIR`（换数据目录）、`DSH_LEINAO_CONFIG`（换配置文件路径）。
@@ -245,8 +246,8 @@ DSH 设置里会多一张「类脑」卡片（`client/client.js`，由宿主模�
 分三层看：
 
 - **内容**：`page` 事件（标题 / 正文 / 一行摘要 / 标签 / 权重 / 关联页），append-only 进 journal，永远可追溯；另有不写长文的 `observation` 事件（key / 一句话 / 置信度 / 原话证据），同一个 key 再记就覆盖旧值；
-- **索引**：每轮只注入几行摘要，不是全文 —— 默认最多 5 行、400 字，按强度挑；
-- **关系**：页与页可以用 `links` 互链（path 数组，最多 5 条）；一条被命中时，它的邻居会以半档分数跟着出现（强度低于 `hideBelow` 的不复活）。整理页会继承被折叠页的链接，孤立页在 PROFILE 里有计数；
+- **索引**：每轮只注入几行摘要，不是全文 —— 默认最多 8 行、560 字，按强度挑；
+- **关系**：页与页可以用 `links` 互链（path 数组，最多 5 条）；一条被命中时，它的邻居会以半档分数跟着出现（强度低于 `hideBelow` 的不复活）。手写之外，**同标签的页会自动连成邻居**（每页最多 3 个，`memory.autoLinkNeighbors` 可调、`0` 关掉）—— 不写数据、重放时现算，图谱和索引看到的是同一份。整理页会继承被折叠页的链接，孤立页在 PROFILE 里有计数；
 - **强度**：渲染时按 `now` 现算，不落盘、不进事件（和心情衰减同一套哲学）—— 权重 1 的页 21 天半衰，被召回一次回一点。
 
 规则：
@@ -256,7 +257,8 @@ DSH 设置里会多一张「类脑」卡片（`client/client.js`，由宿主模�
 - 召回会走一跳：命中页的 `links` 邻居也算沾边（分数减半），所以「换工作」被提起时，连着的「老大」也会浮出来；
 - 强度低于 `hideBelow` 的页退出索引，只能 `persona_recall` 显式翻出来；
 - 30 天没被召回、强度又低于 0.4 的页进「折叠候选」：同标签满 3 条，就可以压成一条整理页（`fold` 事件；原页标 `supersededBy`，仍可展开、可再折叠）；
-- **自动只到提醒这一步**：到点时注入末尾多一行「记忆整理：标签「X」有 N 条…要整理就调 persona_digest」。要不要压、怎么压，由当前对话里的模型决定 —— 摘要用的是完整上下文，插件不额外发请求、不偷偷花钱。提醒每 30 轮最多一次、一次会话最多 3 次，不接就不再提；
+- **折叠提醒只是提醒**：到点时注入末尾多一行「记忆整理：标签「X」有 N 条…要整理就调 persona_digest」。要不要压、怎么压，由当前对话里的模型决定。提醒每 30 轮最多一次、一次会话最多 3 次，不接就不再提；
+- **真压成摘要另有一条路**：会话安静满 10 分钟后插件自己调一次模型做巩固（见下面「自动巩固」），只挑够旧够弱的页，一天最多 2 次，可以整个关掉；
 - 删除是软删（`forget` 事件），原文永远留在 journal 里；
 - **观察必须有证据**：`persona_observe` 只收能在最近对话里逐字找到的原话；找不到就拒绝写入 —— 宁可这次空着，也不把猜测写成画像。
 - **写记忆是无感的**：插件不会自己写记忆，但注入里常驻一条准则「遇到长期约定、偏好、边界就顺手记，别向对方宣布」——用户看不到任何提示。
@@ -457,6 +459,20 @@ cd ~/.leinao && git remote add origin git@github.com:you/leinao-data.git && git 
 - **v0.3**：跨端合并后的冲突体检、更多设备体验优化。
 
 ## 更新记录
+
+### v0.1.10 — 2026-12-01
+
+- 注入预算放宽：`prompt.maxChars` 1200 → 1600、`memory.indexMaxLines` 8 → 12、`memory.indexMaxChars` 560 → 900。实测整块注入约 1180 字符，改完 13 条记忆能全部带进目录。
+
+### v0.1.9 — 2026-12-01
+
+- 配置项三处对齐：补上设置页缺的「向量维度」「向量超时」「刚写完就不提」三项；`distill.minCandidates`、`distill.maxPerRun`、`distill.minAgeDays`、`distill.maxStrength` 归为内部参数，只留在配置文件里，不再出现在 README 配置表和设置页。
+- 新增 `test/settings-sync.test.js`：白名单、设置页、README 配置表三处必须一致，漂移就挂。
+
+### v0.1.8 — 2026-12-01
+
+- 索引预算从 5 行 / 400 字放到 8 行 / 560 字：记忆页变多之后每轮都有够格的被挤掉，健康面板一直标红。
+- 页间关系加了自动连边：同标签的页自动互为邻居（每页最多 3 个，`memory.autoLinkNeighbors`），不再依赖记的时候手写 `links`；孤立页从 40% 降下来，图谱直接连上。
 
 ### v0.1.7 — 2026-12-01
 

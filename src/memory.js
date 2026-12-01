@@ -19,9 +19,11 @@ export const MEMORY = {
   recallBonus: 0.15,
   recallBonusCap: 0.45,
   /** 索引：最多几行、总字数、单行字数 */
-  indexMaxLines: 5,
-  indexMaxChars: 400,
+  indexMaxLines: 12,
+  indexMaxChars: 900,
   lineMaxChars: 68,
+  /** 同标签自动连边：每页最多连几个邻居；0 表示只认手写的 links */
+  autoLinkNeighbors: 3,
   /** 强度 ≥ 此值常驻索引 */
   strongThreshold: 0.5,
   /** 强度低于此值退出索引，只能显式召回 */
@@ -132,6 +134,60 @@ function lineFor(page, cfg) {
  * options.subject = 'self' | 'user' 时只挑这一边（人格记忆与用户模型分开注入）。
  * @returns {{text:string, selected:Array<{path:string, via:'fixed'|'strong'|'hit', linked?:boolean}>, lines:string[]}}
  */
+/**
+ * 页的"最近动过"时间，用来挑自动连边的邻居。
+ */
+function anchorOf(page) {
+  return Date.parse(page?.lastRecallAt ?? page?.updatedAt ?? page?.at ?? '') || 0
+}
+
+/**
+ * 有效连边：手写的 links + 同标签的近邻。
+ *
+ * 手写 links 靠记的时候想起来，实际大半页都是孤点；同标签兜底，
+ * 不写数据、不改 journal，重放时现算，图谱和索引看到的是同一份。
+ */
+export function autoLinks(pages = [], options = {}) {
+  const cfg = { ...MEMORY, ...options }
+  const max = Math.max(0, Number(cfg.autoLinkNeighbors ?? MEMORY.autoLinkNeighbors))
+  const tagsOf = (page) =>
+    Array.isArray(page.tags) ? page.tags.filter((tag) => typeof tag === 'string' && tag.trim()) : []
+  const map = new Map()
+  for (const page of pages) {
+    const explicit = (page.links ?? []).filter((link) => typeof link === 'string' && link && link !== page.path)
+    map.set(page.path, [...new Set(explicit)])
+  }
+  if (!(max > 0)) return map
+  const byTag = new Map()
+  for (const page of pages) {
+    for (const tag of tagsOf(page)) {
+      if (!byTag.has(tag)) byTag.set(tag, [])
+      byTag.get(tag).push(page)
+    }
+  }
+  for (const page of pages) {
+    const mine = map.get(page.path)
+    const seen = new Set(mine)
+    const nearby = []
+    for (const tag of tagsOf(page)) {
+      for (const other of byTag.get(tag) ?? []) {
+        if (other.path === page.path || seen.has(other.path)) continue
+        seen.add(other.path)
+        nearby.push({ path: other.path, at: anchorOf(other) })
+      }
+    }
+    nearby.sort((a, b) => b.at - a.at)
+    for (const item of nearby.slice(0, max)) mine.push(item.path)
+  }
+  return map
+}
+
+/** 可见页的有效连边表：path → [path] */
+export function linkMap(state, options = {}) {
+  const pages = Object.values(state?.pages ?? {}).filter((page) => isVisible(page))
+  return autoLinks(pages, options)
+}
+
 export function memoryIndex(state, nowMs = Date.now(), cue = '', options = {}) {
   const cfg = { ...MEMORY, ...options }
   const subject = cfg.subject
@@ -147,8 +203,9 @@ export function memoryIndex(state, nowMs = Date.now(), cue = '', options = {}) {
 
   const baseHits = rest.filter((item) => item.hit > 0 && item.strength >= cfg.hideBelow)
   const byPath = new Map(rest.map((item) => [item.page.path, item]))
+  const linksOf = linkMap(state, cfg)
   for (const item of baseHits) {
-    for (const link of item.page.links ?? []) {
+    for (const link of linksOf.get(item.page.path) ?? []) {
       const target = byPath.get(link)
       if (!target || target.hit > 0 || target.strength < cfg.hideBelow) continue
       target.hit = Math.max(1, Math.floor(item.hit / 2))
@@ -263,14 +320,15 @@ export function searchPages(state, query, limit = 3, options = {}) {
     .map((hit) => hit.page)
 }
 
-export function memoryStats(state, subject) {
+export function memoryStats(state, subject, options = {}) {
   const all = Object.values(state?.pages ?? {})
   const pages = subject ? all.filter((page) => subjectOf(page) === subject) : all
   const visible = pages.filter(isVisible)
-  const outgoing = visible.filter((page) => (page.links ?? []).length > 0)
+  const linksOf = linkMap(state, options)
+  const outgoing = visible.filter((page) => (linksOf.get(page.path) ?? []).length > 0)
   const incoming = new Set()
   for (const page of visible) {
-    for (const link of page.links ?? []) incoming.add(link)
+    for (const link of linksOf.get(page.path) ?? []) incoming.add(link)
   }
   return {
     total: pages.length,
@@ -279,6 +337,6 @@ export function memoryStats(state, subject) {
     superseded: pages.filter((page) => page.supersededBy).length,
     forgotten: pages.filter((page) => page.forgottenAt).length,
     linked: outgoing.length,
-    isolated: visible.filter((page) => !(page.links ?? []).length && !incoming.has(page.path)).length,
+    isolated: visible.filter((page) => !(linksOf.get(page.path) ?? []).length && !incoming.has(page.path)).length,
   }
 }

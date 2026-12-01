@@ -116,7 +116,9 @@ window.__ModuleLoader__.load({
         rows: [
           { key: 'memory.nudgeEnabled', kind: 'switch', label: '写记忆提醒', hint: '关掉后只在对话里体现，不再提醒' },
           { key: 'memory.autoObservation', kind: 'switch', label: '自动草稿', hint: '同类话短时间内说两次，自动记一条低置信度观察，可删' },
+          { key: 'memory.autoLinkNeighbors', kind: 'number', label: '自动连边', hint: '同标签的页自动连成邻居，0 表示只认手写的 links', unit: '条', min: 0, max: 10, step: 1, advanced: true },
           { key: 'memory.nudgeCooldownMinutes', kind: 'number', label: '提醒冷却', hint: '两次提醒之间至少隔多久', unit: '分钟', min: 0, max: 1440, step: 5 },
+          { key: 'memory.nudgeRecentWriteHours', kind: 'number', label: '刚写完就不提', hint: '这么多小时内写过记忆，就不再提醒你记', unit: '小时', min: 0, max: 720, step: 1, advanced: true },
           { key: 'memory.nudgeMaxPerSession', kind: 'number', label: '写记忆提醒上限', hint: '每次会话最多提醒几次；0 表示不限，同类信号本身只提一次', unit: '次', min: 0, max: 50, step: 1 },
         ],
       },
@@ -130,6 +132,8 @@ window.__ModuleLoader__.load({
           { key: 'memory.embedding.enabled', kind: 'switch', label: '向量检索', hint: '开启后对话原文会发给下面的 embedding 服务；关掉只用字面检索', restart: true },
           { key: 'memory.embedding.baseUrl', kind: 'text', label: 'Embedding 地址', hint: 'OpenAI 兼容，例如 https://api.siliconflow.cn/v1 或 http://127.0.0.1:11434/v1', placeholder: 'https://…/v1', restart: true },
           { key: 'memory.embedding.model', kind: 'text', label: 'Embedding 模型', hint: '如 BAAI/bge-m3；密钥用环境变量 DSH_LEINAO_EMBED_KEY', placeholder: 'BAAI/bge-m3', restart: true },
+          { key: 'memory.embedding.dims', kind: 'number', label: '向量维度', hint: '0 表示以第一次返回为准；换模型时改了才重新对齐', unit: '维', min: 0, max: 4096, step: 1, advanced: true },
+          { key: 'memory.embedding.timeoutMs', kind: 'number', label: '向量超时', hint: '单次 embedding 请求最多等多久', unit: '毫秒', min: 1000, max: 60000, step: 1000, advanced: true },
         ],
       },
       {

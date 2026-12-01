@@ -5,7 +5,7 @@
  * client.js 里内联实现（和 dsh-plugin-memory 的做法一致）。这里保证的只有：
  * 同样的状态，永远得到同样的节点顺序和边，前端画出来的图才稳定。
  */
-import { isVisible, strengthOf, subjectOf } from './memory.js'
+import { autoLinks, isVisible, strengthOf, subjectOf } from './memory.js'
 
 export const GRAPH = { maxNodes: 150 }
 
@@ -48,14 +48,16 @@ export function buildGraph(state, nowMs = Date.now(), options = {}) {
 
   const seen = new Set()
   const edges = []
+  const linksOf = autoLinks(all, memory)
   for (const { page } of ranked) {
-    const links = Array.isArray(page.links) ? page.links : []
+    const explicit = new Set(Array.isArray(page.links) ? page.links : [])
+    const links = linksOf.get(page.path) ?? []
     for (const link of links) {
       if (!byId.has(link) || link === page.path) continue
       const key = page.path < link ? `${page.path}\u0000${link}` : `${link}\u0000${page.path}`
       if (seen.has(key)) continue
       seen.add(key)
-      edges.push({ source: page.path, target: link, kind: 'link' })
+      edges.push({ source: page.path, target: link, kind: explicit.has(link) ? 'link' : 'auto' })
       byId.get(page.path).degree += 1
       byId.get(link).degree += 1
     }

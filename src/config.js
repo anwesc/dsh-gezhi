@@ -35,7 +35,7 @@ export const DEFAULT_CONFIG = {
   },
   prompt: {
     order: 130,
-    maxChars: 1_200,
+    maxChars: 1_600,
     /** 关于老大的观察：单独一块注入，单独预算 */
     userOrder: 131,
     userMaxChars: 400,
@@ -44,8 +44,8 @@ export const DEFAULT_CONFIG = {
     /** 强度减半天数 */
     halfLifeDays: 21,
     /** 索引：最多几行、总字数（每轮注入的记忆目录） */
-    indexMaxLines: 5,
-    indexMaxChars: 400,
+    indexMaxLines: 12,
+    indexMaxChars: 900,
     /** 强度 ≥ 此值常驻索引；低于 hideBelow 只能显式召回 */
     strongThreshold: 0.5,
     hideBelow: 0.2,
@@ -67,6 +67,7 @@ export const DEFAULT_CONFIG = {
     nudgeMaxPerSession: 0,
     /** 同类信号两轮内出现两次时，自动记一条低置信度观察（不打扰对话） */
     autoObservation: true,
+    autoLinkNeighbors: 3,
     /** 从全量对话里按字面召回相关片段（二元组倒排，不做向量） */
     recallEnabled: true,
     recallMaxLines: 2,

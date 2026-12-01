@@ -219,10 +219,23 @@ test('memory: 命中页的邻居补半档，强度太低的邻居不复活', () 
 
 test('memory: 统计有互链的页和孤立页', () => {
   const state = { pages: { a: page({ path: 'a', links: ['b'] }), b: page({ path: 'b' }), c: page({ path: 'c' }) } }
-  const stats = memoryStats(state)
+  const stats = memoryStats(state, undefined, { autoLinkNeighbors: 0 })
   assert.equal(stats.visible, 3)
   assert.equal(stats.linked, 1)
   assert.equal(stats.isolated, 1)
+
+  // 同标签自动连边：a、b 不用写 links 也互为邻居，c 换了标签就成了孤点
+  state.pages.c.tags = ['别的']
+  const auto = memoryStats(state)
+  assert.equal(auto.linked, 2)
+  assert.equal(auto.isolated, 1)
+
+  // 关掉自动连边，回到"只认手写 links"
+  state.pages.b.links = []
+  state.pages.c.tags = ['老大']
+  const manual = memoryStats(state, undefined, { autoLinkNeighbors: 0 })
+  assert.equal(manual.linked, 1)
+  assert.equal(manual.isolated, 1)
 })
 
 test('tools: remember 的 links 只收存在且可见的页，不填时保留原关系', async () => {

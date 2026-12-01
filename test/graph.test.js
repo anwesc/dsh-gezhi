@@ -83,3 +83,21 @@ test('graph: 已遗忘的页不进图', () => {
   assert.equal(graph.nodes.length, 0)
   assert.equal(graph.stats.pages, 0)
 })
+
+test('graph: 同标签自动连边，不用手写 links', () => {
+  const state = stateOf([
+    makeEvent('page', 'dev', page('a', { tags: ['项目'] }), at('2026-10-30T10:00:00+08:00')),
+    makeEvent('page', 'dev', page('b', { tags: ['项目'] }), at('2026-10-30T11:00:00+08:00')),
+    makeEvent('page', 'dev', page('c', { tags: ['别的'] }), at('2026-10-30T12:00:00+08:00')),
+  ])
+  const graph = buildGraph(state, NOW)
+  // 谁连谁不固定（按最近动过的邻居取），只要两页之间有一条自动边
+  assert.equal(graph.edges.length, 1)
+  assert.equal(graph.edges[0].kind, 'auto')
+  assert.deepEqual([graph.edges[0].source, graph.edges[0].target].sort(), ['a', 'b'])
+  assert.equal(graph.stats.isolated, 1)
+
+  // 关掉自动连边就只剩手写的
+  const plain = buildGraph(state, NOW, { memory: { autoLinkNeighbors: 0 } })
+  assert.equal(plain.edges.length, 0)
+})

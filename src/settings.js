@@ -47,6 +47,7 @@ export const EDITABLE = {
   'memory.nudgeRecentWriteHours': { type: 'number', min: 0, max: 720 },
   'memory.nudgeMaxPerSession': { type: 'number', min: 0, max: 50 },
   'memory.autoObservation': { type: 'boolean' },
+  'memory.autoLinkNeighbors': { type: 'number', min: 0, max: 10 },
   'memory.recallEnabled': { type: 'boolean', restart: true },
   'memory.recallMaxLines': { type: 'number', min: 0, max: 6 },
   'memory.embedding.enabled': { type: 'boolean', restart: true },
@@ -68,8 +69,8 @@ export const EDITABLE = {
   'episode.gapMinutes': { type: 'number', min: 1, max: 240 },
   'distill.enabled': { type: 'boolean', restart: true },
   'distill.idleMinutes': { type: 'number', min: 1, max: 240 },
-  'distill.minCandidates': { type: 'number', min: 1, max: 30 },
-  'distill.maxPerRun': { type: 'number', min: 1, max: 40 },
+  // distill.minCandidates / maxPerRun 是内部参数：配置文件能写，设置页不给，避免把巩固调乱
+
   'distill.maxPerDay': { type: 'number', min: 0, max: 10 },
 }
 
