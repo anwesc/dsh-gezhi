@@ -571,24 +571,13 @@ export function apply(ctx, inlineConfig = {}) {
           options.episode = `【上次】${episodeHits.map((item) => episodeRecallLine(item, now)).join('；')}`
         }
         options.loop = loopHint(state, now)
-        const cap = Number(cfg.prompt.maxChars) || 0
-        const text = buildInjection(state, now, { ...options, memory: index.text, recall })
-        if (!(cap > 0) || text.length <= cap) return text
-        // 超预算时先砍记忆目录、召回、情节（保住底线和提醒），还超才硬截
-        const slim = buildInjection(state, now, { ...options, memory: '', recall: '', episode: '', loop: '' })
-        const room = cap - slim.length - 2
-        if (room >= 40) {
-          const clipped = `${index.text.slice(0, Math.max(1, room - 1))}…`
-          const withMemory = buildInjection(state, now, {
-            ...options,
-            memory: clipped,
-            recall: '',
-            episode: '',
-            loop: '',
-          })
-          if (withMemory.length <= cap) return withMemory
-        }
-        return `${slim.slice(0, Math.max(1, cap - 1))}…`
+        // 预算裁剪交给 buildInjection：按段落优先级丢，超了也是先丢提醒、再丢情节、最后才硬截
+        return buildInjection(state, now, {
+          ...options,
+          memory: index.text,
+          recall,
+          maxChars: Number(cfg.prompt.maxChars) || 0,
+        })
       } catch (error) {
         log.warn?.(`[leinao] 生成注入块失败：${error.message}`)
         return ''

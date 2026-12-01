@@ -242,3 +242,31 @@ test('reset all 把观察一起清掉，回到出生前', () => {
   assert.deepEqual(Object.keys(state.observations), [])
   assert.equal(state.phase, 'seed')
 })
+
+test('prompt: 超预算先丢提醒和情节，底线两条永远保住', () => {
+  const { state } = fold([makeEvent('seed', 'dev-a', { name: '阿鱼' }, at('2026-11-01T10:00:00+08:00'))])
+  const options = {
+    memory: '- [a/b] 一条记忆',
+    recall: '你以前说过：测试要跑完',
+    episode: '【上次】「情节层怎么切段」（2 天前）',
+    nudge: '要不要记一条？',
+    loop: '上次有件事没接上：「xxx」',
+    reminder: '记忆整理：标签「a」有 3 条旧记忆',
+    rememberRule: false,
+  }
+  const full = buildInjection(state, Date.now(), options)
+  assert.ok(full.includes('【上次】'))
+  assert.ok(full.includes('记忆整理'))
+
+  const tight = buildInjection(state, Date.now(), { ...options, maxChars: 310 })
+  assert.ok(tight.length <= 310)
+  assert.ok(!tight.includes('记忆整理'))
+  assert.ok(tight.includes('【上次】'))
+  assert.ok(tight.includes('不确定就说不确定'))
+  assert.ok(tight.includes('你叫阿鱼'))
+
+  const squeezy = buildInjection(state, Date.now(), { ...options, maxChars: 200 })
+  assert.ok(squeezy.length <= 200)
+  assert.ok(!squeezy.includes('【上次】'))
+  assert.ok(squeezy.includes('不确定就说不确定'))
+})

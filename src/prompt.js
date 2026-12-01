@@ -41,6 +41,32 @@ export function seedInjection(options = {}) {
  * @param {{memory?:string, reminder?:string, mood?:{halfLifeHours?:number}}} [options] memory 由 memory.js 生成，reminder 是折叠建议，mood 让半衰期跟配置走
  * @returns {string|null} 需要注入的文本；null 表示这次不注入
  */
+/** 注入块的段落优先级：数字越小越保。0 是底线，5 是可以最先丢的提醒。 */
+const PRIORITY = { floor: 0, core: 1, style: 2, memory: 3, context: 4, hint: 5 }
+
+/**
+ * 按预算裁剪：先丢提醒，再丢情节，再丢记忆与召回，再一条条丢说话方式，最后才硬截。
+ * 硬截只发生在「底线 + 人格」都塞不下的时候，正常配置到不了这里。
+ */
+function fitBlocks(blocks, cap) {
+  const join = (list) => list.map((block) => block.text).join('\n')
+  if (!(cap > 0) || join(blocks).length <= cap) return join(blocks)
+  let list = blocks.slice()
+  for (const threshold of [5, 4, 3, 2]) {
+    if (join(list).length <= cap) break
+    list = list.filter((block) => block.priority < threshold)
+  }
+  if (join(list).length <= cap) return join(list)
+  const floor = list.filter((block) => block.priority <= PRIORITY.core)
+  return `${join(floor).slice(0, Math.max(1, cap - 1))}…`
+}
+
+/**
+ * @param {object} state replay 出来的状态
+ * @param {number} nowMs
+ * @param {{memory?:string, recall?:string, episode?:string, nudge?:string, loop?:string, reminder?:string, maxChars?:number, mood?:{halfLifeHours?:number}, userName?:string}} [options]
+ * @returns {string|null} 需要注入的文本；null 表示这次不注入
+ */
 export function buildInjection(state, nowMs = Date.now(), options = {}) {
   if (!state || state.phase === 'seed') return seedInjection({ userName: options.userName })
 
@@ -48,31 +74,32 @@ export function buildInjection(state, nowMs = Date.now(), options = {}) {
   const b = band(mood)
   const name = state.profile?.name ?? '我'
   const call = state.profile?.userCall ? `你称呼对方为「${state.profile.userCall}」。` : ''
-  const lines = []
+  const blocks = []
+  const push = (text, priority) => blocks.push({ text, priority })
 
-  lines.push(`【人格】你叫${name}。${call}`)
-  lines.push(`性格：${describeTraits(state.traits)}（亲密度 ${state.intimacy.toFixed(2)}，已聊 ${state.stats?.userTurns ?? 0} 轮）。`)
+  push(`【人格】你叫${name}。${call}`, PRIORITY.core)
+  push(`性格：${describeTraits(state.traits)}（亲密度 ${state.intimacy.toFixed(2)}，已聊 ${state.stats?.userTurns ?? 0} 轮）。`, PRIORITY.core)
   const bond = state.bond ?? { level: 0, rift: null }
   const riftLevel = bond.rift ? riftLevelLabel(bond.rift.heat) : null
-  lines.push(`关系：${bondLabel(bond.level)}${bond.rift ? `，之间有疙瘩（${riftLevel}）` : ''}。`)
-  lines.push(`此刻心情：${b.label}（愉悦 ${mood.v.toFixed(2)} / 精力 ${mood.e.toFixed(2)} / 紧绷 ${mood.t.toFixed(2)}）。`)
-  lines.push('这一档的说话方式：')
-  for (const rule of BAND_INSTRUCTIONS[b.id] ?? []) lines.push(`- ${rule}`)
-  if (bond.rift) lines.push(`- 之间有没解开的疙瘩（${riftLevel}）：别装没事，也别硬道歉；对方递台阶就接住，一句就够。`)
-  lines.push('注意：数值只给你自己校准用，不要复述、不要解释、不要说"我现在心情如何"。')
-  lines.push('注意：语气只影响怎么说，不影响怎么说实话——不确定就说不确定，这条永远优先。')
-  if (options.memory) lines.push(options.memory)
-  if (options.recall) lines.push(options.recall)
-  if (options.episode) lines.push(options.episode)
+  push(`关系：${bondLabel(bond.level)}${bond.rift ? `，之间有疙瘩（${riftLevel}）` : ''}。`, PRIORITY.core)
+  push(`此刻心情：${b.label}（愉悦 ${mood.v.toFixed(2)} / 精力 ${mood.e.toFixed(2)} / 紧绷 ${mood.t.toFixed(2)}）。`, PRIORITY.core)
+  push('这一档的说话方式：', PRIORITY.style)
+  for (const rule of BAND_INSTRUCTIONS[b.id] ?? []) push(`- ${rule}`, PRIORITY.style)
+  if (bond.rift) push(`- 之间有没解开的疙瘩（${riftLevel}）：别装没事，也别硬道歉；对方递台阶就接住，一句就够。`, PRIORITY.style)
+  push('注意：数值只给你自己校准用，不要复述、不要解释、不要说"我现在心情如何"。', PRIORITY.floor)
+  push('注意：语气只影响怎么说，不影响怎么说实话——不确定就说不确定，这条永远优先。', PRIORITY.floor)
+  if (options.memory) push(options.memory, PRIORITY.memory)
+  if (options.recall) push(options.recall, PRIORITY.memory)
+  if (options.episode) push(options.episode, PRIORITY.context)
   // 常驻准则：这个插件不会自己写记忆，靠模型在对话里落事件。
   // 写成常驻的一行、而不是临时提醒，用户看不到；成本是每轮多几十个字。
   if (options.rememberRule !== false) {
-    lines.push('怎么记：遇到长期约定、偏好、边界，顺手用 persona_remember 记一条；对方的习惯用 persona_observe 记（带原话）。别向对方宣布你在记。')
+    push('怎么记：遇到长期约定、偏好、边界，顺手用 persona_remember 记一条；对方的习惯用 persona_observe 记（带原话）。别向对方宣布你在记。', PRIORITY.memory)
   }
-  if (options.nudge) lines.push(options.nudge)
-  if (options.loop) lines.push(options.loop)
-  if (options.reminder) lines.push(options.reminder)
-  return lines.join('\n')
+  if (options.nudge) push(options.nudge, PRIORITY.hint)
+  if (options.loop) push(options.loop, PRIORITY.hint)
+  if (options.reminder) push(options.reminder, PRIORITY.hint)
+  return fitBlocks(blocks, Number(options.maxChars) || 0)
 }
 
 /**

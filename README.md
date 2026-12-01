@@ -118,7 +118,7 @@ $DSH_HOME/leinao/                 ← 派生 / 本机私有不入库
 | `journal.pullTimeoutMs` | `20000` | git 拉取/推送的超时 |
 | `mood.debounceMs` | `2000` | 心情状态写盘的防抖 |
 | `mood.halfLifeHours` | `6` | 心情回基线的时间尺度 |
-| `prompt.maxChars` | `1200` | 注入块长度上限（超了截断） |
+| `prompt.maxChars` | `1200` | 注入块长度上限（超了按段落优先级丢，最后才硬截） |
 | `prompt.userMaxChars` | `400` | 用户模型块上限；设 0 等于关掉这一块 |
 | `memory.halfLifeDays` | `21` | 记忆强度半衰期 |
 | `memory.indexMaxLines` | `5` | 每轮注入最多几行记忆摘要 |
@@ -436,6 +436,10 @@ cd ~/.leinao && git remote add origin git@github.com:you/leinao-data.git && git 
 - **v0.3**：跨端合并后的冲突体检、更多设备体验优化。
 
 ## 更新记录
+
+### v0.1.6 — 2026-12-01
+
+- 注入预算改成按段落优先级裁剪：超字数时先丢提醒（写记忆、未闭环、整理建议），再丢「上次聊到」，再丢记忆目录和召回，再一条条丢说话方式；「不确定就说不确定」这两条底线只在极端情况下才被截。不再由调用方在外面算剩多少字。
 
 ### v0.1.5 — 2026-12-01
 
