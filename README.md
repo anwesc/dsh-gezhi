@@ -155,6 +155,13 @@ $DSH_HOME/leinao/                 ← 派生 / 本机私有不入库
 | `worklog.minActions` | `2` | 至少几步才记；少于这个数当作查询或闲聊 |
 | `episode.enabled` | `true` | 把连续对话归纳成一段情节（只存摘要） |
 | `episode.gapMinutes` | `20` | 相邻两条消息隔这么久就封上一段 |
+| `distill.enabled` | `true` | 空闲时自动把冷记忆压成摘要 |
+| `distill.idleMinutes` | `10` | 安静多久才动手 |
+| `distill.minCandidates` | `4` | 候选少于此数就不跑 |
+| `distill.minAgeDays` | `14` | 至少多久没动过才算旧 |
+| `distill.maxStrength` | `0.5` | 强度低于此值才算冷 |
+| `distill.maxPerRun` | `10` | 一次最多压几条 |
+| `distill.maxPerDay` | `2` | 一天最多跑几次 |
 
 环境变量：`DSH_LEINAO_DIR`（换数据目录）、`DSH_LEINAO_CONFIG`（换配置文件路径）。
 
@@ -290,6 +297,20 @@ DSH 设置里会多一张「类脑」卡片（`client/client.js`，由宿主模�
 - **未闭环**：段标题里带问号、待定、回头再这些字眼，而之后没有同样话题的段接上，就算一件事没收尾。每 `memory.loopEveryTurns` 轮（默认 20）最多提一次，同一段只提一次，文案是「上次有件事没接上：「…」（52 分钟前）」。
 
 整理、巩固还是没用上这一层，等 L2 语义层和空闲重放做出来才接。开关是 `episode.enabled`，间隔是 `episode.gapMinutes`。
+
+## 自动巩固
+
+记忆越存越多，真正常用的就那几条。衰减把旧的压到阈值以下，它们退出索引——还在，但不再占注入的位置。要真的「变短」，得有人把十来条旧记忆压成一条。
+
+这件事不用等人开口，插件自己在安静时做：
+
+- 一个会话安静满 `distill.idleMinutes`（默认 10 分钟）后跑一次，不打断对话、不阻塞回复；
+- 候选只挑**放够久、够弱**的：超过 14 天没动过、强度低于 0.5、不是固定记忆、不是摘要页；一次最多 10 条；
+- 用宿主当前的默认模型（`ctx.llm.stream` + `agentDefaultModel`）生成 3–6 行摘要，只留还成立的事实、结论、偏好、约定、边界，不要过程和寒暄；
+- 落成一条 `fold` 事件：摘要页进索引，原页标 `supersededBy` 不再单独出现——和 `persona_digest` 手工整理是同一种落法，重放、`persona_forget`、图谱都不用改；
+- 护栏：一天最多 2 次（计数写 `distill.json`）、单次 60 秒超时、失败什么都不写、设置页可以整个关掉。
+
+这会花模型额度：一次请求、几百 token。不想让它自己跑，把 `distill.enabled` 关掉，改用 `persona_digest` 手点。
 
 ## 对话检索
 
@@ -436,6 +457,10 @@ cd ~/.leinao && git remote add origin git@github.com:you/leinao-data.git && git 
 - **v0.3**：跨端合并后的冲突体检、更多设备体验优化。
 
 ## 更新记录
+
+### v0.1.7 — 2026-12-01
+
+- 自动巩固：会话安静满 10 分钟，用宿主当前默认模型把十几条旧记忆压成一条摘要，落成 `fold` 事件（原页 `supersededBy`）；一天最多 2 次、失败不写、可关。
 
 ### v0.1.6 — 2026-12-01
 

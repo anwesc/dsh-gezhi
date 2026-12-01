@@ -103,6 +103,22 @@ export const DEFAULT_CONFIG = {
     /** 至少几步才记；少于这个数当作查询/闲聊，不占记忆 */
     minActions: 2,
   },
+  /** 自动巩固：空闲时把放冷了的旧记忆压成一条摘要（调宿主默认模型，一天最多几次） */
+  distill: {
+    enabled: true,
+    /** 回合结束后多久没动静才动手（分钟） */
+    idleMinutes: 10,
+    /** 少于这么多条就不值得跑一次模型 */
+    minCandidates: 4,
+    /** 一次最多压几条 */
+    maxPerRun: 10,
+    /** 一天最多几次 */
+    maxPerDay: 2,
+    /** 至少放了这么多天 */
+    minAgeDays: 14,
+    /** 强度低于这个才算「冷」 */
+    maxStrength: 0.5,
+  },
   /** 情节层：把连续对话切成「一段事」，只存摘要（全文仍留在 message 事件里） */
   episode: {
     enabled: true,

@@ -21,7 +21,7 @@ import { DEFAULT_CONFIG, loadConfig } from './src/config.js'
 import { ensureDeviceId } from './src/device.js'
 import { appendEvent, makeEvent } from './src/journal.js'
 import { applyEvent } from './src/replay.js'
-import { ensureDirs, journalFingerprint, loadState, personaPaths, saveState, writeFileAtomic } from './src/store.js'
+import { ensureDirs, journalFingerprint, loadState, personaPaths, readJson, saveState, writeFileAtomic, writeJsonAtomic } from './src/store.js'
 import { renderProfile, writeProfile, writeUserModel } from './src/render.js'
 import { writeExportZip } from './src/bundle.js'
 import { buildInjection, buildUserInjection } from './src/prompt.js'
@@ -42,6 +42,7 @@ import { buildHealth } from './src/health.js'
 import { WORKLOG, buildWorklogSegment, createWorklogBuffer, mergeWorklog, worklogPath } from './src/worklog.js'
 import { EPISODE, createEpisodeBuffer, episodeRecallLine, findEpisodes, loopLine, openLoops } from './src/episode.js'
 import { ActivityTracker, ProactiveNudge } from './src/proactive.js'
+import { DISTILL, buildDistillPrompt, buildFoldDraft, canRun, nextCounter, parseDistill, pickCandidates } from './src/distill.js'
 import { SessionGate } from './src/sessions.js'
 import { installGraphApi, installSessionApi, installSettingsApi, installUserModelApi } from './src/settings.js'
 import { SHIFT } from './src/traits.js'
@@ -156,6 +157,10 @@ export function apply(ctx, inlineConfig = {}) {
   let current = loadState(dataDir)
   /** journal 指纹：没变就不再扫；自己写事件时同步刷新 */
   let currentFp = journalFingerprint(dataDir)
+  /** 自动巩固：空闲计时器 + 每日次数（次数落盘，重启不重置） */
+  const distillFile = join(dataDir, 'distill.json')
+  let distillTimer = null
+  let distillBusy = false
   const evidence = createEvidenceCheck()
   const backoff = createBackoff()
   /** 可选向量检索：默认关；配了地址和模型才建，出错只 warn，永远退回字面检索 */
@@ -655,6 +660,11 @@ export function apply(ctx, inlineConfig = {}) {
               } catch (error) {
                 log.warn?.(`[leinao] 回合结束时封情节失败：${error.message}`)
               }
+              try {
+                armDistill()
+              } catch (error) {
+                log.warn?.(`[leinao] 安排自动巩固失败：${error.message}`)
+              }
             })
             return () => {
               try {
@@ -874,7 +884,77 @@ export function apply(ctx, inlineConfig = {}) {
     }
   }, 'leinao.worklog()')
 
+  // ── 自动巩固 ─────────────────────────────────────────────────────────
+  /** 回合结束、"安静"一阵之后，把冷下来的旧记忆压成一条摘要 */
+  function armDistill() {
+    if (cfg.distill?.enabled === false) return
+    const minutes = Number(cfg.distill?.idleMinutes ?? DISTILL.idleMinutes)
+    if (!(minutes > 0)) return
+    if (distillTimer) clearTimeout(distillTimer)
+    distillTimer = setTimeout(() => {
+      distillTimer = null
+      void runDistill()
+    }, minutes * 60 * 1000)
+    distillTimer.unref?.()
+  }
+
+  /** 用宿主默认模型压一次；模型不可用就安静退出，绝不写半条 */
+  async function runDistill() {
+    if (distillBusy) return
+    const options = { ...DISTILL, ...(cfg.distill ?? {}) }
+    if (options.enabled === false) return
+    const counter = readJson(distillFile, null)
+    if (!canRun(counter, Date.now(), options).ok) return
+    let pages = []
+    try {
+      pages = pickCandidates(refresh().state, Date.now(), options)
+    } catch (error) {
+      log.warn?.(`[leinao] 巩固挑选失败：${error.message}`)
+      return
+    }
+    if (pages.length < Number(options.minCandidates)) return
+    const llm = ctx.get?.('llm')
+    const selection = ctx.get?.('agentDefaultModel')?.currentSelection?.()
+    const provider = selection?.provider ?? selection?.selection?.provider
+    const model = selection?.model ?? selection?.selection?.model
+    if (!llm?.stream || !provider || !model) {
+      log.warn?.('[leinao] 没有可用的模型，自动巩固跳过')
+      return
+    }
+    distillBusy = true
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 60 * 1000)
+    try {
+      const { system, user } = buildDistillPrompt(pages, options)
+      let text = ''
+      for await (const chunk of llm.stream({
+        provider,
+        model,
+        system,
+        messages: [{ role: 'user', content: [{ type: 'text', text: user }] }],
+        maxTokens: 600,
+        temperature: 0.3,
+        signal: controller.signal,
+        purpose: 'leinao-distill',
+      })) {
+        if (chunk?.type === 'text-delta') text += chunk.text ?? ''
+      }
+      const lines = parseDistill(text, options)
+      if (lines.length < 2) return
+      const draft = buildFoldDraft(refresh().state, pages, lines, Date.now(), options)
+      record(draft)
+      writeJsonAtomic(distillFile, nextCounter(counter, Date.now()))
+      log.info?.(`[leinao] 自动巩固了 ${pages.length} 条旧记忆 → ${draft.title}`)
+    } catch (error) {
+      log.warn?.(`[leinao] 自动巩固失败（没写任何东西）：${error.message}`)
+    } finally {
+      clearTimeout(timer)
+      distillBusy = false
+    }
+  }
+
   // ── 工具 ─────────────────────────────────────────────────────────────
+
   // 工具注册必须同步：宿主 defineTool 解析不到时退回本地实现，
   // 绝不能让工具静默消失（注入还在、模型却写不了记忆）。
   const toolFactory = defineToolOverride ?? hostDefineTool ?? localDefineTool

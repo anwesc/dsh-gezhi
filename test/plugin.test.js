@@ -615,3 +615,75 @@ test('情节接进注入：这句话聊到过的旧情节给一行「上次」',
   assert.match(text, /【上次】/)
   assert.match(text, /情节层怎么切段/)
 })
+
+test('plugin: 安静下来后，自动把冷记忆压成一条摘要', async (t) => {
+  const agentHandlers = new Map()
+  const agent = {
+    id: 'agent-distill',
+    status: 'idle',
+    session: { header: { cwd: 'D:/01_Code/github/dsh-leinao' } },
+    inbox: { nextStep: [] },
+    followup() {},
+    ctx: {
+      on(name, handler) {
+        if (!agentHandlers.has(name)) agentHandlers.set(name, [])
+        agentHandlers.get(name).push(handler)
+        return () => {}
+      },
+      effect(fn) {
+        agentDisposers.push(fn())
+      },
+    },
+  }
+  const agentDisposers = []
+  t.after(() => {
+    for (const dispose of agentDisposers) dispose?.()
+  })
+
+  const prompts = []
+  const { dir, ctx } = setup(
+    t,
+    { distill: { enabled: true, idleMinutes: 0.001, minCandidates: 2, minAgeDays: 0, maxStrength: 1, maxPerDay: 2 } },
+    (fake) => {
+      fake.agents = { roots: () => [agent], get: (id) => (id === agent.id ? agent : undefined) }
+      fake.get = (key) => {
+        if (key === 'llm') {
+          return {
+            stream: (options) => {
+              prompts.push(options)
+              return (async function* () {
+                yield { type: 'text-delta', index: 0, text: '- 老大更喜欢先看结论\n' }
+                yield { type: 'text-delta', index: 0, text: '- 提交偏好是一笔合成' }
+              })()
+            },
+          }
+        }
+        if (key === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'fake', model: 'fake-1' }) }
+        return undefined
+      }
+    },
+  )
+  ctx.handlers.get('agent/created')({ agent })
+
+  const remember = (path, title) =>
+    ctx.registered.find((tool) => tool.name === 'persona_remember').execute({ path, title, content: `${title} 的细节` })
+  await remember('pref/one', '先看结论')
+  await remember('pref/two', '提交一笔合成')
+
+  for (const handler of agentHandlers.get('agent/turn-stopping') ?? []) handler()
+  await wait(200)
+
+  const folds = scanEvents(dir).events.filter((event) => event.kind === 'fold')
+  assert.equal(folds.length, 1)
+  assert.match(folds[0].into, /^digest\//)
+  assert.equal(folds[0].from.length, 2)
+  assert.match(folds[0].content, /先看结论/)
+  assert.equal(folds[0].source, 'digest')
+  assert.equal(prompts.length, 1)
+  assert.equal(prompts[0].provider, 'fake')
+
+  // 摘要页顶掉原条目：索引里不再单独出现
+  const { state } = fold(scanEvents(dir).events)
+  assert.equal(state.pages['pref/one'].supersededBy, folds[0].into)
+  assert.equal(state.pages[folds[0].into].kind, 'fold')
+})

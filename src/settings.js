@@ -66,6 +66,11 @@ export const EDITABLE = {
   'worklog.minActions': { type: 'number', min: 1, max: 12 },
   'episode.enabled': { type: 'boolean', restart: true },
   'episode.gapMinutes': { type: 'number', min: 1, max: 240 },
+  'distill.enabled': { type: 'boolean', restart: true },
+  'distill.idleMinutes': { type: 'number', min: 1, max: 240 },
+  'distill.minCandidates': { type: 'number', min: 1, max: 30 },
+  'distill.maxPerRun': { type: 'number', min: 1, max: 40 },
+  'distill.maxPerDay': { type: 'number', min: 0, max: 10 },
 }
 
 const CONFIG_PATH = '/dsh-leinao/config'
