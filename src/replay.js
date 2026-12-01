@@ -226,6 +226,9 @@ export function applyEvent(state, event) {
         lastRecallAt: prev.lastRecallAt ?? null,
         lastRecallVia: prev.lastRecallVia ?? null,
         supersededBy: prev.supersededBy ?? null,
+        invalidAt: null,
+        invalidatedBy: null,
+        invalidWhy: null,
         sources: prev.sources ?? [],
         kind: prev.kind ?? 'page',
         subject: event.subject === undefined ? (prev.subject ?? 'self') : event.subject === 'user' ? 'user' : 'self',
@@ -233,6 +236,15 @@ export function applyEvent(state, event) {
         forgottenAt: null,
         forgottenWhy: null,
       }
+      break
+    }
+    case 'invalidate': {
+      if (typeof event.path !== 'string' || !event.path) return false
+      const page = state.pages[event.path]
+      if (!page || page.forgottenAt) return false
+      page.invalidAt = event.at
+      page.invalidatedBy = typeof event.invalidatedBy === 'string' && event.invalidatedBy ? event.invalidatedBy : null
+      page.invalidWhy = typeof event.why === 'string' ? event.why.slice(0, 200) : null
       break
     }
     case 'recall': {

@@ -395,3 +395,31 @@ test('tools: 已存在的页不能靠 subject 换边', async () => {
   assert.equal(state().pages['self/mine'].subject, 'self')
   assert.equal(state().pages['self/mine'].content, '自己的记忆')
 })
+
+
+test('memory: 标了 invalidAt 的页不算在册、不进索引、强度归零，但还搜得到', () => {
+  const base = page()
+  const dead = page({ path: 'old/flow', title: '旧流程', content: '旧流程用 dsh plugin update' })
+  const { state } = fold([
+    makeEvent('page', 'dev-t', base, at('2026-09-01T00:00:00+08:00')),
+    makeEvent('page', 'dev-t', dead, at('2026-09-01T00:00:00+08:00')),
+    makeEvent('invalidate', 'dev-t', { path: 'old/flow', why: '换了新流程' }, at('2026-09-02T00:00:00+08:00')),
+  ])
+  assert.equal(strengthOf(state.pages['old/flow'], at('2026-09-03T00:00:00+08:00')), 0)
+  const index = memoryIndex(state, at('2026-09-03T00:00:00+08:00'))
+  assert.ok(!index.lines.join('\n').includes('old/flow'))
+  assert.equal(memoryStats(state).invalid, 1)
+  assert.equal(memoryStats(state).active, 1)
+  assert.ok(searchPages(state, '旧流程').some((item) => item.path === 'old/flow'))
+})
+
+test('memory: invalidate 事件把页标失效，重写同 path 会复活', () => {
+  const events = [makeEvent('page', 'dev-t', page(), at('2026-09-01T00:00:00+08:00'))]
+  events.push(makeEvent('invalidate', 'dev-t', { path: 'people/laoda', why: '换人了' }, at('2026-09-02T00:00:00+08:00')))
+  let state = fold(events).state
+  assert.equal(state.pages["people/laoda"].invalidAt, "2026-09-02T00:00:00+08:00")
+  assert.equal(state.pages["people/laoda"].invalidWhy, "换人了")
+  events.push(makeEvent('page', 'dev-t', { path: 'people/laoda', content: '还是他' }, at('2026-09-03T00:00:00+08:00')))
+  state = fold(events).state
+  assert.equal(state.pages["people/laoda"].invalidAt, null)
+})

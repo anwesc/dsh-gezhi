@@ -59,7 +59,7 @@ test('health: 索引塞满、全是孤点、都是旧页时分数掉下来', () 
   const failed = health.checks.filter((check) => !check.ok).map((check) => check.id)
   assert.deepEqual(failed.sort(), ['fresh', 'index', 'links', 'observations'])
   assert.ok(health.score < 60)
-  assert.equal(health.grade, '该整理了')
+  assert.equal(health.grade, '偏乱')
   assert.equal(health.stale.length, 0, 'salience 1 不衰减，不算该重读')
 })
 

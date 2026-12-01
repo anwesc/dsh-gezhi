@@ -14,6 +14,8 @@ export const HEALTH = {
   observationWarn: 40,
   confidentMin: 0.5,
   foldWarn: 0.5,
+  /** 被推翻的条目占比超过这个数，提醒清理 */
+  invalidWarn: 0.2,
 }
 
 const DAY = 86400000
@@ -120,7 +122,17 @@ export function buildHealth(state, nowMs = Date.now(), options = {}) {
       : `${observations.length} 条观察，较确定 ${confident} 条（${pct(confidenceShare)}）。`,
   })
 
-  const weights = { index: 20, links: 20, fresh: 20, fold: 15, observations: 25 }
+  // 6) 失效条目：被推翻的还留在册上，说明该清理或重写。
+  const invalidCount = stats.invalid ?? 0
+  const invalidShare = stats.total ? invalidCount / stats.total : 0
+  checks.push({
+    id: 'invalid',
+    label: '失效条目',
+    ok: invalidShare <= HEALTH.invalidWarn,
+    detail: invalidCount === 0 ? '没有被推翻的条目。' : `${invalidCount} 条已失效（占 ${pct(invalidShare)}）：确认不要了就 persona_forget，或在原 path 上重写。`,
+  })
+
+  const weights = { index: 15, links: 20, fresh: 20, fold: 10, observations: 20, invalid: 15 }
   let score = 0
   for (const check of checks) {
     const weight = weights[check.id] ?? 0

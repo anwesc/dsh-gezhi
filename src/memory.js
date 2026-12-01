@@ -84,6 +84,15 @@ export function isVisible(page) {
 }
 
 /**
+/**
+ * 这条记忆还能当事实用吗：没忘、没被折叠、也没被推翻。
+ * 索引、折叠、健康统计用它；召回仍然能翻到失效的条（会标出来）。
+ */
+export function isActive(page) {
+  return isVisible(page) && !page.invalidAt
+}
+
+/**
  * 这条记忆记的是谁：'self'=我自己（人格记忆），'user'=对老大的观察（用户模型）。
  * 旧事件没有这个字段，一律按 self 处理。
  */
@@ -97,6 +106,7 @@ export function subjectOf(page) {
  */
 export function strengthOf(page, nowMs = Date.now(), options = {}) {
   if (!page) return 0
+  if (page.invalidAt) return 0
   if (page.pinned || page.salience === 1) return 1
   const cfg = { ...MEMORY, ...options }
   const base = cfg.salienceWeight?.[page.salience] ?? cfg.salienceWeight?.[2] ?? 0.6
@@ -194,7 +204,7 @@ export function memoryIndex(state, nowMs = Date.now(), cue = '', options = {}) {
   const fixed = []
   const rest = []
   for (const page of Object.values(state?.pages ?? {})) {
-    if (!isVisible(page)) continue
+    if (!isActive(page)) continue
     if (subject && subjectOf(page) !== subject) continue
     const strength = strengthOf(page, nowMs, cfg)
     if (page.pinned || page.salience === 1) fixed.push({ page, strength, hit: 0 })
@@ -253,7 +263,7 @@ export function foldCandidates(state, nowMs = Date.now(), options = {}) {
   const cfg = { ...MEMORY, ...options }
   const groups = new Map()
   for (const page of Object.values(state?.pages ?? {})) {
-    if (!isVisible(page)) continue
+    if (!isActive(page)) continue
     if (page.kind === 'fold' || page.source === 'digest') continue
     if (page.salience === 1 || page.pinned) continue
     if (strengthOf(page, nowMs, cfg) >= cfg.foldBelowStrength) continue
@@ -297,6 +307,7 @@ export function searchPages(state, query, limit = 3, options = {}) {
     if ((page.tags ?? []).some((tag) => terms.includes(String(tag).toLowerCase()))) score += 6
     if (terms.some((term) => String(page.path).toLowerCase().includes(term))) score += 4
     score += strengthOf(page, Date.now(), options) * 2
+    if (page.invalidAt) score -= 3
     hits.push({ page, score })
   }
   hits.sort((a, b) => b.score - a.score)
@@ -324,6 +335,7 @@ export function memoryStats(state, subject, options = {}) {
   const all = Object.values(state?.pages ?? {})
   const pages = subject ? all.filter((page) => subjectOf(page) === subject) : all
   const visible = pages.filter(isVisible)
+  const active = pages.filter(isActive)
   const linksOf = linkMap(state, options)
   const outgoing = visible.filter((page) => (linksOf.get(page.path) ?? []).length > 0)
   const incoming = new Set()
@@ -335,6 +347,8 @@ export function memoryStats(state, subject, options = {}) {
     visible: visible.length,
     folded: pages.filter((page) => page.kind === 'fold').length,
     superseded: pages.filter((page) => page.supersededBy).length,
+    invalid: pages.filter((page) => page.invalidAt && !page.forgottenAt).length,
+    active: active.length,
     forgotten: pages.filter((page) => page.forgottenAt).length,
     linked: outgoing.length,
     isolated: visible.filter((page) => !(linksOf.get(page.path) ?? []).length && !incoming.has(page.path)).length,

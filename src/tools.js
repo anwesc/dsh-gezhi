@@ -37,7 +37,8 @@ function firstLine(value, max = 40) {
 }
 
 function formatPage(page, state) {
-  const head = `【${page.path}】${page.title}${page.supersededBy ? `（已整理进 ${page.supersededBy}）` : ''}`
+  const mark = page.invalidAt ? `（已失效：${page.invalidWhy || '被后来的事实推翻'}）` : ''
+  const head = `【${page.path}】${page.title}${page.supersededBy ? `（已整理进 ${page.supersededBy}）` : ''}${mark}`
   const body = cleanText(page.content, 700)
   const meta = [
     page.gist,
@@ -444,6 +445,27 @@ export function registerPersonaTools(ctx, defineTool, rt) {
       if (zip) lines.push(`整包已打包：${zip.path}（${Math.max(1, Math.round(zip.bytes / 1024))} KB，含 journal，可整包换机）。`)
       else lines.push('打包失败，但 markdown 已导出。')
       return Promise.resolve(`${lines.join('\n')}\n\n${text}`)
+    },
+  }))
+
+  tools.push(defineTool({
+    name: 'persona_invalidate',
+    description: '把一条记忆标成「已失效」：它当时是真的，但被后来的事实推翻了。要说清是哪句新话或哪次改动让它不成立。失效的条不再进注入索引，召回时还会翻到、带失效标记。',
+    parameters: {
+      path: { type: 'string', required: true, description: '要标失效的记忆 path' },
+      why: { type: 'string', description: '为什么失效：哪句新话/哪次改动推翻了它' },
+      invalidatedBy: { type: 'string', description: '推翻它的那条记忆 path（可选）' },
+    },
+    output: TEXT_OUTPUT,
+    execute(args) {
+      const { state } = rt.refresh()
+      const path = String(args?.path ?? '').trim()
+      const page = state.pages[path]
+      if (!page || page.forgottenAt) return Promise.resolve(`没有「${path}」这条记忆。`)
+      if (page.invalidAt) return Promise.resolve(`「${page.title}」已经标过失效了。`)
+      const why = cleanText(args?.why, 200)
+      rt.record({ kind: 'invalidate', path, why, invalidatedBy: cleanText(args?.invalidatedBy, 80) })
+      return Promise.resolve(`已把「${page.title}」（${path}）标成失效${why ? `：${why}` : ''}。它不再出现在索引里，召回时还会翻到。`)
     },
   }))
 

@@ -58,7 +58,7 @@ test('define-tool: 已是对象根 schema 时原样使用', () => {
   assert.equal(tool.parameters, parameters)
 })
 
-test('define-tool: 类脑的 12 个工具都能编译成合法定义', () => {
+test('define-tool: 类脑的 13 个工具都能编译成合法定义', () => {
   const tools = new Map()
   const ctx = { tools: { register: (definition) => { tools.set(definition.name, definition); return () => {} } } }
   registerPersonaTools(ctx, defineTool, {
@@ -74,7 +74,7 @@ test('define-tool: 类脑的 12 个工具都能编译成合法定义', () => {
     writeExportZip: () => '',
     userName: () => '老大',
   })
-  assert.equal(tools.size, 12)
+  assert.equal(tools.size, 13)
   for (const [name, tool] of tools) {
     assert.equal(tool.parameters.type, 'object', name)
     assert.equal(typeof tool.description, 'string', name)
@@ -83,5 +83,6 @@ test('define-tool: 类脑的 12 个工具都能编译成合法定义', () => {
   }
   assert.deepEqual(tools.get('persona_seed').parameters.required, ['name'])
   assert.deepEqual(tools.get('persona_pin').parameters.required, ['axis'])
+  assert.deepEqual(tools.get('persona_invalidate').parameters.required, ['path'])
   assert.deepEqual(tools.get('persona_state').parameters, { type: 'object', properties: {} })
 })

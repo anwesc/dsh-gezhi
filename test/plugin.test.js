@@ -83,6 +83,7 @@ test('plugin: 注册了 prompt 上下文和 session/event 监听', async (t) => 
     'persona_digest',
     'persona_export',
     'persona_forget',
+    'persona_invalidate',
     'persona_observe',
     'persona_pin',
     'persona_recall',
@@ -696,4 +697,20 @@ test('plugin: 写入门控拦下一次性的事，force 可以强记', async (t)
   assert.match(await remember.execute({ title: '列表页', content: '今天把列表页改完了', path: 'work/list' }), /没有记：这是一次性的事/)
   assert.match(await remember.execute({ title: '列表页', content: '今天把列表页改完了', path: 'work/list', force: true }), /记下了/)
   assert.match(await remember.execute({ title: '发版', content: '以后每次发版都先跑 btctl 预检', path: 'work/release' }), /记下了/)
+})
+
+
+test('plugin: 失效标记——不再进索引，召回还能翻到', async (t) => {
+  const { ctx } = setup(t)
+  await ctx.registered.find((tool) => tool.name === 'persona_seed').execute({ name: '阿鱼' })
+  const remember = ctx.registered.find((tool) => tool.name === 'persona_remember')
+  await remember.execute({ title: '发版流程', content: '发版用 dsh plugin update 推上去', path: 'work/release' })
+  assert.match(ctx.prompt.text(), /work\/release/)
+  const invalidate = ctx.registered.find((tool) => tool.name === 'persona_invalidate')
+  assert.match(await invalidate.execute({ path: 'work/release', why: '改成手动打 tag 发版' }), /标成失效/)
+  assert.match(await invalidate.execute({ path: 'work/release' }), /已经标过/)
+  assert.doesNotMatch(ctx.prompt.text(), /work\/release/)
+  const recall = ctx.registered.find((tool) => tool.name === 'persona_recall')
+  assert.match(await recall.execute({ path: 'work/release' }), /已失效：改成手动打 tag 发版/)
+  assert.match(await recall.execute({ path: 'nope/none' }), /没有/)
 })
