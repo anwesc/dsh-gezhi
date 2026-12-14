@@ -429,7 +429,7 @@ window.__ModuleLoader__.load({
       pitch: Math.atan2(-point.y, -Math.hypot(point.x, point.z)),
     })
 
-    function Card({ group, draft, changed, onToggle, filter = '', openSignal = 0, registerRef, alwaysOpen = false, advanced = false }) {
+    function Card({ group, draft, changed, onToggle, filter = '', openSignal = 0, registerRef, alwaysOpen = false, advanced = false, wide = true }) {
       const [open, setOpen] = React.useState(() => {
         try {
           const saved = window.localStorage?.getItem(`dsh-personality:card:${group.id}`)
@@ -1347,6 +1347,7 @@ window.__ModuleLoader__.load({
                       group,
                       draft,
                       filter,
+                      wide,
                       alwaysOpen: true,
                       advanced: showAdvanced,
                       registerRef: (node) => {
@@ -1363,6 +1364,7 @@ window.__ModuleLoader__.load({
                 group,
                 draft,
                 filter,
+                wide,
                 openSignal: jump.id === group.id ? jump.n : 0,
                 advanced: showAdvanced,
                 registerRef: (node) => {
