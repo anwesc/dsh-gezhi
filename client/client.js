@@ -319,7 +319,7 @@ window.__ModuleLoader__.load({
         return h(
           'div',
           { style: { ...S.row, flexDirection: 'column', alignItems: 'stretch', gap: 6 } },
-          h('div', { style: S.rowMain }, h('label', { htmlFor: id, style: S.label }, row.label, row.restart ? h('span', { style: S.restartBadge }, '重启') : null), row.hint ? h('span', { style: S.rowHint }, row.hint) : null),
+          h('div', { style: { ...S.rowMain, flex: '0 0 auto' } }, h('label', { htmlFor: id, style: S.label }, row.label, row.restart ? h('span', { style: S.restartBadge }, '重启') : null), row.hint ? h('span', { style: S.rowHint }, row.hint) : null),
           h('div', { style: { ...S.control, marginLeft: 0, justifyContent: 'flex-end' } }, control),
         )
       }
