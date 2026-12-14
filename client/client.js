@@ -235,19 +235,19 @@ window.__ModuleLoader__.load({
 
       body: { display: 'flex', flexDirection: 'column', borderTop: `1px solid ${BORDER}` },
       row: {
-        display: 'flex', alignItems: 'center', gap: 12, padding: '10px 14px',
+        display: 'flex', alignItems: 'center', gap: 12, padding: '10px 14px', flexWrap: 'wrap',
         borderTop: '1px solid rgba(127,127,127,.12)',
       },
       rowFirst: { borderTop: 0 },
-      rowMain: { display: 'flex', flexDirection: 'column', gap: 2, flex: '1 1 auto', minWidth: 0 },
-      label: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 600 },
+      rowMain: { display: 'flex', flexDirection: 'column', gap: 2, flex: '1 1 220px', minWidth: 0 },
+      label: { display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6, fontSize: 12.5, fontWeight: 600 },
       rowHint: { fontSize: 11.5, lineHeight: 1.5, opacity: 0.6 },
       restartBadge: {
         fontSize: 10, padding: '0 6px', borderRadius: 999, lineHeight: '16px',
         border: '1px solid rgba(214,140,60,.55)', color: 'rgba(214,140,60,.95)',
       },
 
-      control: { flex: '0 0 auto', display: 'flex', alignItems: 'center', gap: 8 },
+      control: { flex: '0 0 auto', display: 'flex', alignItems: 'center', gap: 8, marginLeft: 'auto' },
 
       switch: {
         position: 'relative', width: 38, height: 22, borderRadius: 999, border: `1px solid ${BORDER}`,
@@ -299,7 +299,7 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function Row({ row, value, onChange }) {
+    function Row({ row, value, onChange, compact = false }) {
       const id = `personality-${row.key.replace(/\./g, '-')}`
       const control = row.kind === 'switch'
         ? h(Switch, { id, checked: Boolean(value), onChange })
@@ -315,12 +315,12 @@ window.__ModuleLoader__.load({
             onChange: (event) => onChange(event.target.value),
           })
 
-      if (row.kind === 'text') {
+      if (row.kind === 'text' || compact) {
         return h(
           'div',
           { style: { ...S.row, flexDirection: 'column', alignItems: 'stretch', gap: 6 } },
           h('div', { style: S.rowMain }, h('label', { htmlFor: id, style: S.label }, row.label, row.restart ? h('span', { style: S.restartBadge }, '重启') : null), row.hint ? h('span', { style: S.rowHint }, row.hint) : null),
-          control,
+          h('div', { style: { ...S.control, marginLeft: 0, justifyContent: 'flex-end' } }, control),
         )
       }
 
@@ -495,6 +495,7 @@ window.__ModuleLoader__.load({
                 row,
                 value: draft[row.key],
                 onChange: (value) => onToggle(row.key, value),
+                compact: !wide,
               })),
             )
           : null,
@@ -1561,7 +1562,7 @@ window.__ModuleLoader__.load({
 
     function apply(ctx) {
       ctx.effect(() => ctx.locale.register(NS, {
-        zh: { nav: '人格 · 人格' },
+        zh: { nav: '人格' },
         en: { nav: 'Personality · Persona' },
       }), `${NS}: dictionaries`)
       const t = ctx.locale.bind(NS)
