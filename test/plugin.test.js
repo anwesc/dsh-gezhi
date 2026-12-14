@@ -290,7 +290,7 @@ test('plugin: 用户说「以后都这样」时，下一轮注入轻提一句，
   assert.ok(!/【记忆】这句像/.test(ctx.prompt.text()), '冷却中不该重复提')
 })
 
-test('plugin: 同类信号十分钟内出现两次，自动记一条低置信度观察，不打扰对话', async (t) => {
+test('plugin: 说出偏好时自动记一条低置信度观察，不打扰对话', async (t) => {
   const { dir, ctx } = setup(t)
   const seed = ctx.registered.find((tool) => tool.name === 'persona_seed')
   await seed.execute({ name: '阿鱼', user_call: '老大' })
@@ -300,22 +300,25 @@ test('plugin: 同类信号十分钟内出现两次，自动记一条低置信度
   say('我不喜欢太长的回复')
   await wait(25)
   let { events } = scanEvents(dir)
-  assert.ok(!events.some((event) => event.kind === 'observation'), '第一次出现不该写')
+  let auto = events.filter((event) => event.kind === 'observation')
+  assert.equal(auto.length, 1)
+  assert.equal(auto[0].key, '偏好')
+  assert.equal(auto[0].confidence, 0.35)
+  assert.equal(auto[0].evidence, '我不喜欢太长的回复')
+  assert.equal(auto[0].why, 'auto')
 
   say('我不喜欢被追问细节')
   await wait(25)
   ;({ events } = scanEvents(dir))
-  const auto = events.filter((event) => event.kind === 'observation')
-  assert.equal(auto.length, 1)
-  assert.equal(auto[0].key, '偏好')
-  assert.equal(auto[0].confidence, 0.4)
-  assert.equal(auto[0].evidence, '我不喜欢被追问细节')
+  auto = events.filter((event) => event.kind === 'observation')
+  assert.equal(auto.length, 2)
+  assert.equal(auto[1].evidence, '我不喜欢被追问细节')
 
-  // 同类再出现不重复写
-  say('我不喜欢太吵的地方')
+  // 同样的原话再说不重复写
+  say('我不喜欢被追问细节')
   await wait(25)
   ;({ events } = scanEvents(dir))
-  assert.equal(events.filter((event) => event.kind === 'observation').length, 1)
+  assert.equal(events.filter((event) => event.kind === 'observation').length, 2)
 
   // 自动写的内容会进用户模型，并且可以删
   const block = ctx.prompts['about-user']
@@ -472,11 +475,15 @@ test('plugin: 一轮里动过手，回合结束自动留一条工作记录', asy
   })
 
   const { dir, ctx } = setup(t, { worklog: { enabled: true, minActions: 1 } }, (fake) => {
-    fake.agents = { roots: () => [agent], get: (id) => (id === agent.id ? agent : undefined) }
+    fake.agents = { list: () => [agent], roots: () => [agent], get: (id) => (id === agent.id ? agent : undefined) }
   })
   ctx.handlers.get('agent/created')({ agent })
 
-  const call = (name, args) => ctx.handlers.get('tools/result')({ name, arguments: args, agent: { id: agent.id } })
+  const call = (name, args) => {
+    for (const handler of agentHandlers.get('tools/result') ?? []) {
+      handler({ name, arguments: args, agent: { id: agent.id } })
+    }
+  }
   call('read', { file_path: 'x.md' }) // 只读不算
   call('write', { file_path: 'D:/x/src/a.js' })
   call('ops_bash', { command: 'npm test' })
@@ -551,7 +558,7 @@ test('plugin: 回合结束把攒下的对话收成一段情节', async (t) => {
 
   // gap 设 0、minMessages 设 1：一条消息就够一段，回合结束立刻收口
   const { dir, ctx } = setup(t, { episode: { gapMinutes: 0, minMessages: 1 } }, (fake) => {
-    fake.agents = { roots: () => [agent], get: (id) => (id === agent.id ? agent : undefined) }
+    fake.agents = { list: () => [agent], roots: () => [agent], get: (id) => (id === agent.id ? agent : undefined) }
   })
   ctx.handlers.get('agent/created')({ agent })
   await ctx.registered.find((tool) => tool.name === 'persona_seed').execute({ name: '阿鱼' })
@@ -598,7 +605,7 @@ test('情节接进注入：这句话聊到过的旧情节给一行「上次」',
   })
 
   const { ctx } = setup(t, { episode: { gapMinutes: 0, minMessages: 1 } }, (fake) => {
-    fake.agents = { roots: () => [agent], get: (id) => (id === agent.id ? agent : undefined) }
+    fake.agents = { list: () => [agent], roots: () => [agent], get: (id) => (id === agent.id ? agent : undefined) }
   })
   ctx.handlers.get('agent/created')({ agent })
   await ctx.registered.find((tool) => tool.name === 'persona_seed').execute({ name: '阿鱼' })
@@ -615,6 +622,52 @@ test('情节接进注入：这句话聊到过的旧情节给一行「上次」',
   const text = ctx.prompts.persona.text()
   assert.match(text, /【上次】/)
   assert.match(text, /情节层怎么切段/)
+})
+
+test('plugin: 索引满了，不调模型也会把同标签的页合成摘要', async (t) => {
+  const agentHandlers = new Map()
+  const agentDisposers = []
+  const agent = {
+    id: 'agent-defrag',
+    status: 'idle',
+    session: { header: { cwd: 'D:/x' } },
+    inbox: { nextStep: [] },
+    followup() {},
+    ctx: {
+      on(name, handler) {
+        if (!agentHandlers.has(name)) agentHandlers.set(name, [])
+        agentHandlers.get(name).push(handler)
+        return () => {}
+      },
+      effect(fn) {
+        agentDisposers.push(fn())
+      },
+    },
+  }
+  t.after(() => {
+    for (const dispose of agentDisposers) dispose?.()
+  })
+
+  const { dir, ctx } = setup(
+    t,
+    { memory: { indexMaxLines: 1, strongThreshold: 0.5, hideBelow: 0, foldMinGroup: 2 }, distill: { enabled: false } },
+    (fake) => {
+      fake.agents = { list: () => [agent], roots: () => [agent], get: (id) => (id === agent.id ? agent : undefined) }
+    },
+  )
+  ctx.handlers.get('agent/created')({ agent })
+  const remember = ctx.registered.find((tool) => tool.name === 'persona_remember')
+  await remember.execute({ path: 'projects/one', title: '项目一', content: '第一个项目的细节', tags: '项目' })
+  await remember.execute({ path: 'projects/two', title: '项目二', content: '第二个项目的细节', tags: '项目' })
+  await remember.execute({ path: 'projects/three', title: '项目三', content: '第三个项目的细节', tags: '项目' })
+
+  for (const handler of agentHandlers.get('agent/turn-stopping') ?? []) handler()
+  await wait(40)
+
+  const folds = scanEvents(dir).events.filter((event) => event.kind === 'fold')
+  assert.equal(folds.length, 1)
+  assert.equal(folds[0].why, 'auto-queue')
+  assert.ok(folds[0].from.length >= 2)
 })
 
 test('plugin: 安静下来后，自动把冷记忆压成一条摘要', async (t) => {
@@ -646,7 +699,7 @@ test('plugin: 安静下来后，自动把冷记忆压成一条摘要', async (t)
     t,
     { distill: { enabled: true, idleMinutes: 0.001, minCandidates: 2, minAgeDays: 0, maxStrength: 1, maxPerDay: 2 } },
     (fake) => {
-      fake.agents = { roots: () => [agent], get: (id) => (id === agent.id ? agent : undefined) }
+      fake.agents = { list: () => [agent], roots: () => [agent], get: (id) => (id === agent.id ? agent : undefined) }
       fake.get = (key) => {
         if (key === 'llm') {
           return {
@@ -744,7 +797,7 @@ test('plugin: 依据变了，自己核对、自己判死', async (t) => {
     t,
     { basis: { enabled: true, checkMinutes: 0.001, maxReviews: 1, minAgeMinutes: 0 } },
     (fake) => {
-      fake.agents = { roots: () => [agent], get: (id) => (id === agent.id ? agent : undefined) }
+      fake.agents = { list: () => [agent], roots: () => [agent], get: (id) => (id === agent.id ? agent : undefined) }
       fake.get = (key) => {
         if (key === 'llm') {
           return {
@@ -791,4 +844,3 @@ test('plugin: 依据变了，自己核对、自己判死', async (t) => {
   assert.ok(state.pages['work/release'].invalidAt, '页被标了失效')
   assert.match(state.pages['work/release'].invalidWhy, /改成手动打 tag 发版/)
 })
-

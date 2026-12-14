@@ -48,18 +48,47 @@ function clip(text, max) {
   return value.length > max ? `${value.slice(0, max - 1)}…` : value
 }
 
+/** 工具参数可能是对象，也可能是原始 JSON 字符串（不同宿主的接缝不一样） */
+function parseArgs(args) {
+  if (typeof args === 'string') {
+    try {
+      return JSON.parse(args) ?? {}
+    } catch {
+      return {}
+    }
+  }
+  return args && typeof args === 'object' ? args : {}
+}
+
 /** 一次工具调用 → 一句人话；不值得记的返回 null。 */
 export function describeAction(name, args) {
   const tool = String(name ?? '')
   if (!tool || WORKLOG.ignored.has(tool)) return null
-  const a = args && typeof args === 'object' ? args : {}
+  const a = parseArgs(args)
 
+  if (tool === 'apply_patch' || tool === 'ops_apply_patch') {
+    const patch = String(a.input ?? a.patch ?? a.content ?? '')
+    const files = [...patch.matchAll(/^\*\*\* (?:Add|Update|Delete|Move|Rename) File: (.+)$/gm)]
+      .map((match) => baseName(match[1].trim()))
+      .filter(Boolean)
+    if (files.length > 1) return `改 ${files.length} 个文件`
+    if (files.length === 1) return `改 ${files[0]}`
+    return patch.trim() ? '改代码' : null
+  }
   if (tool === 'write' || tool === 'edit' || tool === 'ops_write_file' || tool === 'ops_edit_file') {
     const file = baseName(a.file_path ?? a.path)
     return file ? `改 ${file}` : null
   }
-  if (tool === 'ops_bash' || tool === 'bash' || tool === 'shell' || tool === 'terminal') {
-    const command = clip(a.command ?? a.description ?? '', 60)
+  if (
+    tool === 'ops_bash' ||
+    tool === 'bash' ||
+    tool === 'shell' ||
+    tool === 'terminal' ||
+    tool === 'pwsh' ||
+    tool === 'powershell' ||
+    tool === 'cmd'
+  ) {
+    const command = clip(a.command ?? a.script ?? a.description ?? '', 60)
     return command ? `跑 ${command}` : null
   }
   if (tool === 'web_fetch') {

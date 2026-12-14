@@ -47,6 +47,7 @@ export const EDITABLE = {
   'memory.nudgeRecentWriteHours': { type: 'number', min: 0, max: 720 },
   'memory.nudgeMaxPerSession': { type: 'number', min: 0, max: 50 },
   'memory.autoObservation': { type: 'boolean' },
+  'memory.autoDefrag': { type: 'boolean' },
   'memory.autoLinkNeighbors': { type: 'number', min: 0, max: 10 },
   'memory.gateEnabled': { type: 'boolean' },
   'memory.gateMinConfidence': { type: 'number', min: 0, max: 1 },

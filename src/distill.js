@@ -10,15 +10,15 @@ export const DISTILL = {
   /** 关着的话，只在对话里手动整理 */
   enabled: true,
   /** 回合结束后多久没动静才动手（分钟） */
-  idleMinutes: 10,
+  idleMinutes: 5,
   /** 少于这么多条就不值得跑一次模型 */
-  minCandidates: 4,
+  minCandidates: 3,
   /** 一次最多压几条 */
   maxPerRun: 10,
   /** 一天最多几次 */
   maxPerDay: 2,
   /** 至少放了这么多天 */
-  minAgeDays: 14,
+  minAgeDays: 7,
   /** 强度低于这个才算"冷" */
   maxStrength: 0.5,
   /** 喂给模型的正文上限（字符） */

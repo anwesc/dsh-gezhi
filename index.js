@@ -32,7 +32,8 @@ import { appraise } from './src/appraisal.js'
 import { registerPersonaTools } from './src/tools.js'
 import { defineTool as localDefineTool } from './src/define-tool.js'
 import { detectMend } from './src/bond.js'
-import { foldCandidates, memoryIndex, memoryStats } from './src/memory.js'
+import { foldCandidates, isVisible, memoryIndex, memoryStats, strengthOf, truncate } from './src/memory.js'
+import { band, baseline, decay, moodSummary } from './src/mood.js'
 import { AUTO, autoDraft, detectMemorySignal, hasSensitive, nudgeLine, shouldNudge } from './src/remind.js'
 import { buildIndex, recallLines } from './src/indexer.js'
 import { createEmbedder } from './src/embed.js'
@@ -183,7 +184,7 @@ export function apply(ctx, inlineConfig = {}) {
   /** 活跃会话表，由下面的 agent/created 订阅填充；会话内开关要用它兜底找当前会话 */
   let tracker
 
-  const sessionCwd = (agent) => agent?.session?.header?.cwd
+  const sessionCwd = (agent) => agent?.session?.header?.cwd ?? agent?.session?.cwd ?? agent?.cwd
 
   /**
    * 按会话 id 找 agent：优先查注册表，找不到再扫 roots（有的宿主用
@@ -207,17 +208,15 @@ export function apply(ctx, inlineConfig = {}) {
   const nudgedKeys = new Set()
   let lastNudgeAt = 0
   let nudgeCount = 0
-  /** 自动草稿：同类信号的出现记录，以及本会话已经自动写过的类 */
+  /** 自动草稿：同类信号的出现记录（10 分钟窗口内累计） */
   const signalSeen = new Map()
   /** 工作记录：这一轮动过手的动作，回合结束时落成 page */
-  const worklogBuffer = createWorklogBuffer(cfg.worklog)
+  const worklogBuffer = createWorklogBuffer({ ...WORKLOG, ...(cfg.worklog ?? {}) })
   /** 情节层：连续对话攒成一段事，条件满足时落成 episode 事件（只存摘要） */
   const episodeBuffer = createEpisodeBuffer({ ...EPISODE, ...(cfg.episode ?? {}) })
   /** 未闭环提醒：按轮数节流，同一段只提一次 */
   let loopTurn = null
   const loopSeen = new Set()
-  const autoWritten = new Set()
-
   /**
    * 读状态：先比 journal 指纹，没变就直接用内存里的；
    * 变了才重新扫 journal（外部 git pull / 别的进程写过）。
@@ -475,6 +474,8 @@ export function apply(ctx, inlineConfig = {}) {
       if (Number.isFinite(at) && at > latest) latest = at
     }
     for (const item of Object.values(state.observations ?? {})) {
+      // 自动草稿是低置信度的，不能当成「已经记过了」把页面提醒压掉
+      if (item.why === 'auto') continue
       const at = Date.parse(item.updatedAt ?? item.at ?? '')
       if (Number.isFinite(at) && at > latest) latest = at
     }
@@ -486,9 +487,8 @@ export function apply(ctx, inlineConfig = {}) {
    * 只在「同类没提过、过了冷却、最近没写过」时排；不按次数硬掐。
    */
   /**
-   * 自动草稿：同一类信号十分钟内出现两次，就当不是随口一说，
-   * 直接记一条置信度 0.4 的观察（原话当证据），对话里什么都不说。
-   * 每类本会话只自动写一次；同样的 key+value 已存在就跳过。
+   * 自动草稿：用户说出偏好/习惯/约定/边界时，直接记一条低置信度观察，
+   * 原话当证据，对话里什么都不说。同样的 key+value 已存在就跳过。
    */
   function autoObserve(signal, text) {
     if (cfg.memory?.autoObservation === false) return
@@ -500,7 +500,7 @@ export function apply(ctx, inlineConfig = {}) {
     }
     entry.count += 1
     signalSeen.set(signal.key, entry)
-    if (entry.count < AUTO.minCount || autoWritten.has(signal.key)) return
+    if (entry.count < AUTO.minCount) return
 
     const draft = autoDraft(signal, text)
     if (!draft?.value) return
@@ -508,7 +508,6 @@ export function apply(ctx, inlineConfig = {}) {
     const dup = Object.values(state.observations ?? {}).some(
       (item) => item.key === draft.key && item.value === draft.value,
     )
-    autoWritten.add(signal.key)
     if (dup) return
     record({ kind: 'observation', ...draft, why: 'auto' })
     log.debug?.(`[leinao] 自动记了一条观察：${draft.key}`)
@@ -633,20 +632,107 @@ export function apply(ctx, inlineConfig = {}) {
     },
   })
 
-  // ── 主动开口 ─────────────────────────────────────────────────────────
-  // 只挂 root agent：子 agent 是干活的，不该有"人格"。
-  // 没有 agents 服务就安静地不开口，其余功能不受影响。
+  // ── 主动开口 / 回合收口 ───────────────────────────────────────────────
+  // 每个 agent 自己订阅工具结果与回合结束：DSH 的 tools/result 是按 agent 作用域
+  // 分发的，挂在根 ctx 上收不到。主动开口只对用户会话生效，子 agent 不会打扰。
+  const hookedAgents = new WeakSet()
+
+  /** 给一个 agent 挂上回合收口（工作记录 / 情节 / 自动巩固）。 */
+  function attachAgentHooks(agent) {
+    if (!agent || !agent.id || hookedAgents.has(agent)) return
+    if (typeof agent.ctx?.on !== 'function') return
+    hookedAgents.add(agent)
+    try {
+      const install = () => {
+        let offTool = () => {}
+        let offStop = () => {}
+        try {
+          offTool = agent.ctx.on('tools/result', (exec) => {
+            try {
+              if (cfg.worklog?.enabled === false) return
+              const agentId = exec?.agent?.id ?? agent.id
+              worklogBuffer.record(agentId, exec?.name, exec?.arguments)
+            } catch (error) {
+              log.warn?.(`[leinao] 记录工具调用失败：${error.message}`)
+            }
+          })
+        } catch (error) {
+          log.warn?.(`[leinao] 订阅 tools/result 失败：${error.message}`)
+        }
+        try {
+          offStop = agent.ctx.on('agent/turn-stopping', (payload) => {
+            const target = payload?.agent ?? agent
+            try {
+              flushWorklog(target)
+            } catch (error) {
+              log.warn?.(`[leinao] 回合结束时写工作记录失败：${error.message}`)
+            }
+            try {
+              for (const episode of episodeBuffer.flushAll(Date.now())) writeEpisode(episode)
+            } catch (error) {
+              log.warn?.(`[leinao] 回合结束时封情节失败：${error.message}`)
+            }
+            try {
+              armDistill()
+              armBasisCheck()
+              autoDefragIndex()
+            } catch (error) {
+              log.warn?.(`[leinao] 安排自动巩固失败：${error.message}`)
+            }
+          })
+        } catch (error) {
+          log.warn?.(`[leinao] 订阅 agent/turn-stopping 失败：${error.message}`)
+        }
+        return () => {
+          try {
+            offTool?.()
+          } catch {
+            // 已经断了就算了
+          }
+          try {
+            offStop?.()
+          } catch {
+            // 已经断了就算了
+          }
+        }
+      }
+      // 正常走 effect 拿清理函数；个别会话上下文没有 effect 时直接挂，别让收口静默失效
+      if (typeof agent.ctx.effect === 'function') agent.ctx.effect(install)
+      else install()
+    } catch (error) {
+      log.warn?.(`[leinao] 挂回合收口失败：${error.message}`)
+    }
+  }
+
   ctx.effect?.(() => {
     const agents = ctx.agents
-    if (!agents?.roots || typeof ctx.on !== 'function') return () => {}
-    const trackerLocal = new ActivityTracker({ agents, logger: log })
-    tracker = trackerLocal
+    const trackerLocal = agents && typeof agents.list === 'function'
+      ? new ActivityTracker({ agents, logger: log })
+      : null
+    if (trackerLocal) tracker = trackerLocal
+
+    // 插件是热加载的，已有的会话不会再触发 agent/created，得补挂一次。
+    const attachExisting = () => {
+      try {
+        for (const agent of agents?.list?.() ?? []) {
+          if (!agent) continue
+          attachAgentHooks(agent)
+          trackerLocal?.attach(agent)
+        }
+      } catch (error) {
+        log.warn?.(`[leinao] 遍历已有会话失败：${error.message}`)
+      }
+    }
+    attachExisting()
+
+    if (typeof ctx.on !== 'function') return () => trackerLocal?.dispose()
     let off = () => {}
     try {
       off = ctx.on('agent/created', ({ agent } = {}) => {
         try {
           if (!agent) return
-          if (!agents.roots().includes(agent)) return
+          attachAgentHooks(agent)
+          if (!trackerLocal) return
           trackerLocal.attach(agent)
           const nudge = new ProactiveNudge(agent, {
             readConfig: () => cfg.proactive,
@@ -665,33 +751,6 @@ export function apply(ctx, inlineConfig = {}) {
             nudge.start()
             return () => nudge.dispose()
           })
-          agent.ctx?.effect?.(() => {
-            const stop = agent.ctx?.on?.('agent/turn-stopping', () => {
-              try {
-                flushWorklog(agent)
-              } catch (error) {
-                log.warn?.(`[leinao] 回合结束时写工作记录失败：${error.message}`)
-              }
-              try {
-                for (const episode of episodeBuffer.flushAll(Date.now())) writeEpisode(episode)
-              } catch (error) {
-                log.warn?.(`[leinao] 回合结束时封情节失败：${error.message}`)
-              }
-              try {
-                armDistill()
-                armBasisCheck()
-              } catch (error) {
-                log.warn?.(`[leinao] 安排自动巩固失败：${error.message}`)
-              }
-            })
-            return () => {
-              try {
-                stop?.()
-              } catch {
-                // 已经断了就算了
-              }
-            }
-          })
         } catch (error) {
           log.warn?.(`[leinao] 挂主动开口失败：${error.message}`)
         }
@@ -707,7 +766,7 @@ export function apply(ctx, inlineConfig = {}) {
       }
       trackerLocal.dispose()
     }
-  }, 'leinao.proactive()')
+  }, 'leinao.agent-hooks()')
 
   // ── 会话命令 ─────────────────────────────────────────────────────────
   // `/leinao proactive on|off|status|clear`：只影响当前会话，不动全局配置。
@@ -782,6 +841,13 @@ export function apply(ctx, inlineConfig = {}) {
     reload: reloadConfig,
     status: () => {
       const stats = memoryStats(current.state)
+      const now = Date.now()
+      const moodNow = decay(
+        current.state.mood ?? {},
+        baseline(current.state.traits ?? {}),
+        now,
+        Number(cfg.mood?.halfLifeHours ?? 6),
+      )
       return {
         phase: current.state.phase,
         turns: current.state.stats?.userTurns ?? 0,
@@ -793,7 +859,14 @@ export function apply(ctx, inlineConfig = {}) {
         observations: observationStats(current.state).count,
         folded: stats.folded,
         episodes: Object.keys(current.state.episodes ?? {}).length,
-        health: buildHealth(current.state, Date.now(), { memory: cfg.memory }),
+        mood: {
+          v: moodNow.v,
+          e: moodNow.e,
+          t: moodNow.t,
+          label: band(moodNow).label,
+          summary: moodSummary(moodNow),
+        },
+        health: buildHealth(current.state, now, { memory: cfg.memory }),
         enabled: cfg.enabled,
       }
     },
@@ -873,34 +946,6 @@ export function apply(ctx, inlineConfig = {}) {
       log.warn?.(`[leinao] 处理对话事件失败：${error.message}`)
     }
   })
-
-  // ── 工作记录 ─────────────────────────────────────────────────────────
-  // 采集真实的工具调用，回合结束落成 `worklog/<日期>/<仓库>` 一条 page。
-  ctx.effect?.(() => {
-    if (typeof ctx.on !== 'function') return () => {}
-    let off = () => {}
-    try {
-      off = ctx.on('tools/result', (exec) => {
-        try {
-          if (cfg.worklog?.enabled === false) return
-          const agentId = exec?.agent?.id
-          if (!agentId) return
-          worklogBuffer.record(agentId, exec.name, exec.arguments)
-        } catch (error) {
-          log.warn?.(`[leinao] 记录工具调用失败：${error.message}`)
-        }
-      })
-    } catch (error) {
-      log.warn?.(`[leinao] 订阅 tools/result 失败：${error.message}`)
-    }
-    return () => {
-      try {
-        off?.()
-      } catch {
-        // 已经断了就算了
-      }
-    }
-  }, 'leinao.worklog()')
 
   // ── 自动巩固 ─────────────────────────────────────────────────────────
   /** 回合结束、"安静"一阵之后，把冷下来的旧记忆压成一条摘要 */
@@ -994,6 +1039,54 @@ export function apply(ctx, inlineConfig = {}) {
     }
   }
 
+
+  /**
+   * 索引排队时的确定性整理：没调模型也能腾位置。
+   * 只在「有页进不了索引」时，挑同标签里最冷的一组合成 digest 页，原页标记被取代。
+   */
+  let lastAutoDefragAt = 0
+  function autoDefragIndex() {
+    if (cfg.memory?.autoDefrag === false) return
+    const now = Date.now()
+    if (lastAutoDefragAt && now - lastAutoDefragAt < 30 * 60_000) return
+    const state = refresh().state
+    const index = memoryIndex(state, now, '', cfg.memory)
+    if (index.candidates <= index.selected.length) return
+
+    const inIndex = new Set(index.selected.map((entry) => entry.path))
+    const groups = new Map()
+    for (const page of Object.values(state.pages ?? {})) {
+      if (!page?.path || inIndex.has(page.path)) continue
+      if (!isVisible(page)) continue
+      if (page.kind === 'fold' || page.source === 'digest') continue
+      if (page.salience === 1 || page.pinned) continue
+      const tag = (page.tags ?? []).map((item) => String(item).trim()).find(Boolean)
+      if (!tag) continue
+      const list = groups.get(tag) ?? []
+      list.push(page)
+      groups.set(tag, list)
+    }
+
+    const group = [...groups.entries()]
+      .filter(([, pages]) => pages.length >= 2)
+      .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))[0]
+    if (!group) return
+
+    const picked = group[1]
+      .sort((a, b) => strengthOf(a, now, cfg.memory) - strengthOf(b, now, cfg.memory))
+      .slice(0, 4)
+    const lines = []
+    for (const page of picked) {
+      const text = truncate(`${page.title ?? page.path}：${page.gist ?? page.content ?? ''}`.replace(/\s+/g, ' '), 56)
+      if (text && !lines.includes(text)) lines.push(text)
+    }
+    if (lines.length < 2) return
+
+    const draft = buildFoldDraft(state, picked, lines, now, cfg.distill)
+    record({ ...draft, why: 'auto-queue' })
+    lastAutoDefragAt = now
+    log.info?.(`[leinao] 索引排队，自动合并 ${picked.length} 条到 ${draft.into}`)
+  }
 
   function armDistill() {
     if (cfg.distill?.enabled === false) return

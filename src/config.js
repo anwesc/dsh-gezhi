@@ -65,8 +65,10 @@ export const DEFAULT_CONFIG = {
     nudgeRecentWriteHours: 24,
     /** 0 表示不按次数掐 */
     nudgeMaxPerSession: 0,
-    /** 同类信号两轮内出现两次时，自动记一条低置信度观察（不打扰对话） */
+    /** 用户说出偏好/习惯/约定/边界时，自动记一条低置信度观察（不打扰对话） */
     autoObservation: true,
+    /** 索引满、有页排不进来时，自动把同标签的冷记忆合成 digest（不调模型） */
+    autoDefrag: true,
     autoLinkNeighbors: 3,
     /** 写入门控：只记长期成立的事，一次性/猜测/模糊评价直接拦下（工具可 force 覆盖） */
     gateEnabled: true,
@@ -111,15 +113,15 @@ export const DEFAULT_CONFIG = {
   distill: {
     enabled: true,
     /** 回合结束后多久没动静才动手（分钟） */
-    idleMinutes: 10,
+    idleMinutes: 5,
     /** 少于这么多条就不值得跑一次模型 */
-    minCandidates: 4,
+    minCandidates: 3,
     /** 一次最多压几条 */
     maxPerRun: 10,
     /** 一天最多几次 */
     maxPerDay: 2,
     /** 至少放了这么多天 */
-    minAgeDays: 14,
+    minAgeDays: 7,
     /** 强度低于这个才算「冷」 */
     maxStrength: 0.5,
   },

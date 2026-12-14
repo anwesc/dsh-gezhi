@@ -105,6 +105,7 @@ export function applyEvent(state, event) {
         at: prev?.at ?? event.at,
         updatedAt: event.at,
         count: (prev?.count ?? 0) + 1,
+        why: event.why ?? prev?.why ?? null,
         history,
       }
       break

@@ -61,7 +61,6 @@ export function shouldNudge({ signalKey, lastNudgeAt = 0, nudgedKeys, lastWriteA
 
   const recentMs = Math.max(0, Number(config.nudgeRecentWriteHours ?? REMIND.recentWriteHours)) * 3_600_000
   // 偏好 / 习惯本来就不该靠写页来证明：只看最近写过观察，免得天天写页把提醒永远压掉
-  const observeOnly = signalKey === 'preference' || signalKey === 'habit'
   const lastRelevantWrite = signalKey === 'preference' || signalKey === 'habit' ? lastObserveAt : lastWriteAt
   if (lastRelevantWrite && recentMs > 0 && now - lastRelevantWrite < recentMs) return false
 
@@ -82,14 +81,14 @@ export function nudgeLine(signal) {
 }
 
 /**
- * 自动草稿：同一类信号短时间内出现两次，说明不是随口一说，
- * 插件自己记一条低置信度观察（value 用原话摘录，evidence 用原话），
- * 在用户模型卡里可见可删。不向对话里发任何消息。
+ * 自动草稿：用户说出偏好/习惯/约定/边界时，插件自己记一条低置信度观察
+ * （value 用原话摘录，evidence 用原话），在用户模型卡里可见可删。
+ * 不向对话里发任何消息。
  */
 export const AUTO = {
   windowMinutes: 10,
-  minCount: 2,
-  confidence: 0.4,
+  minCount: 1,
+  confidence: 0.35,
   maxValueChars: 120,
   maxEvidenceChars: 200,
 }

@@ -97,6 +97,7 @@ window.__ModuleLoader__.load({
           { key: 'memory.halfLifeDays', kind: 'number', label: '记忆半衰期', hint: '强度多久减半', unit: '天', min: 1, max: 365, step: 1, advanced: true },
           { key: 'memory.strongThreshold', kind: 'number', label: '常驻阈值', hint: '强度高于此值每轮都在索引里', unit: '0–1', min: 0.05, max: 1, step: 0.05, advanced: true },
           { key: 'memory.hideBelow', kind: 'number', label: '淡出阈值', hint: '低于此值退出索引，只能显式召回', unit: '0–1', min: 0, max: 0.99, step: 0.05, advanced: true },
+          { key: 'memory.autoDefrag', kind: 'switch', label: '自动腾位', hint: '索引满、有记忆排不进来时，自动把同标签的冷记忆合成一条摘要（不调模型）' },
         ],
       },
       {
@@ -118,7 +119,7 @@ window.__ModuleLoader__.load({
         hint: '你说出「以后都这样」这类话时，下一轮轻提一句，别让它漏掉。',
         rows: [
           { key: 'memory.nudgeEnabled', kind: 'switch', label: '写记忆提醒', hint: '关掉后只在对话里体现，不再提醒' },
-          { key: 'memory.autoObservation', kind: 'switch', label: '自动草稿', hint: '同类话短时间内说两次，自动记一条低置信度观察，可删' },
+          { key: 'memory.autoObservation', kind: 'switch', label: '自动草稿', hint: '你说出偏好/习惯/约定时，自动记一条低置信度观察，可删' },
           { key: 'memory.gateEnabled', kind: 'switch', label: '写入门控', hint: '只记长期成立的事：一次性的事、猜测、模糊评价直接拦下' },
           { key: 'memory.gateMinConfidence', kind: 'number', min: 0, max: 1, step: 0.05, label: '观察最低置信度', advanced: true, hint: '低于这个值又没原话证据的观察不写' },
           { key: 'memory.autoLinkNeighbors', kind: 'number', label: '自动连边', hint: '同标签的页自动连成邻居，0 表示只认手写的 links', unit: '条', min: 0, max: 10, step: 1, advanced: true },
@@ -1274,6 +1275,13 @@ window.__ModuleLoader__.load({
                   h('span', { style: S.chip }, `${status.memories ?? 0} 条记忆`),
                   h('span', { style: S.chip }, `${(status.userMemories ?? 0) + (status.observations ?? 0)} 条观察`),
                   h('span', { style: S.chip }, `${status.events ?? 0} 条事件`),
+                  status.mood
+                    ? h(
+                        'span',
+                        { style: { ...S.chip, ...S.chipAccent } },
+                        `心情 ${status.mood.label ?? '—'} · 愉悦 ${(Number(status.mood.v) || 0).toFixed(2)} / 精力 ${(Number(status.mood.e) || 0).toFixed(2)} / 紧绷 ${(Number(status.mood.t) || 0).toFixed(2)}`,
+                      )
+                    : null,
                 ),
                 h('p', { style: S.path }, `数据目录：${status.dataDir ?? '—'}`),
                 h('p', { style: S.path }, `配置文件：${snapshot?.file ?? '—'}`),
