@@ -8,10 +8,25 @@ $old = 'D:\01_Code\github\dsh-leinao'
 $new = 'D:\01_Code\github\dsh-personality'
 $profile = 'C:\Users\anwen\.dsh\profiles\desktop'
 
+# 当前终端如果停在旧目录里，会把这个目录锁住，先挪到别处。
+Set-Location -LiteralPath $env:USERPROFILE
+
 if (-not (Test-Path -LiteralPath $old)) { throw "找不到目录：$old" }
 if (Test-Path -LiteralPath $new) { throw "目标目录已存在：$new" }
 
-Rename-Item -LiteralPath $old -NewName 'dsh-personality'
+$running = @()
+try {
+  $running = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -like '*DeepSeek Harness*' })
+} catch { }
+if ($running.Count -gt 0) {
+  throw "DSH 还在运行（$($running[0].ProcessName)）。请先用托盘/任务管理器完全退出 DSH，再到普通 PowerShell 里运行本脚本。"
+}
+
+try {
+  Rename-Item -LiteralPath $old -NewName 'dsh-personality'
+} catch {
+  throw "改名失败：目录仍被占用（DSH 会话、终端或其他程序停在里面）。请完全退出 DSH 后重试。原始错误：$($_.Exception.Message)"
+}
 Write-Host "目录已改名：$new"
 
 $link = Join-Path $profile 'node_modules\dsh-personality'
