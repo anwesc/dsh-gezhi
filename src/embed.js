@@ -20,7 +20,7 @@ export function normalizeEmbeddingConfig(raw = {}, env = process.env) {
   const baseUrl = String(raw?.baseUrl ?? '').trim().replace(/\/+$/, '')
   const model = String(raw?.model ?? '').trim()
   const dims = Number(raw?.dims) > 0 ? Math.floor(Number(raw.dims)) : 0
-  const apiKey = String(raw?.apiKey ?? env.DSH_LEINAO_EMBED_KEY ?? '').trim()
+  const apiKey = String(raw?.apiKey ?? env.DSH_PERSONALITY_EMBED_KEY ?? '').trim()
   const timeoutMs = Math.max(500, Number(raw?.timeoutMs) || EMBEDDING.timeoutMs)
   return {
     enabled: raw?.enabled === true && Boolean(baseUrl) && Boolean(model),

@@ -41,11 +41,11 @@ test('git: commitAll 提交一次，没改动返回 nothing', { skip: SKIP }, ()
   try {
     ensureRepo(dir)
     writeFileSync(join(dir, 'x.jsonl'), '{"a":1}\n', { encoding: 'utf8', flag: 'w' })
-    const first = commitAll(dir, 'leinao: test')
+    const first = commitAll(dir, 'personality: test')
     assert.equal(first.ok, true)
     assert.equal(first.code, 'committed')
 
-    const second = commitAll(dir, 'leinao: again')
+    const second = commitAll(dir, 'personality: again')
     assert.equal(second.ok, true)
     assert.equal(second.code, 'nothing')
   } finally {

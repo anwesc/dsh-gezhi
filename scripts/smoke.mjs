@@ -67,8 +67,8 @@ console.log('突变-冷却拦住:\n' + (await shift.execute({ axis: 'rigor', del
 
 const remember = ctx.registered.find((t) => t.name === 'persona_remember')
 const recall = ctx.registered.find((t) => t.name === 'persona_recall')
-console.log('记忆-记一条:\n' + (await remember.execute({ title: '老大在改类脑', content: '正在给类脑加记忆页，三步：内容、索引、强度。', path: 'projects/leinao', tags: '类脑,项目' })) + '\n')
-console.log('记忆-召回:\n' + (await recall.execute({ query: '类脑' })) + '\n')
+console.log('记忆-记一条:\n' + (await remember.execute({ title: '老大在改人格', content: '正在给人格加记忆页，三步：内容、索引、强度。', path: 'projects/personality', tags: '人格,项目' })) + '\n')
+console.log('记忆-召回:\n' + (await recall.execute({ query: '人格' })) + '\n')
 
 console.log('state（变动后）:\n' + (await state.execute()) + '\n')
 await new Promise((r) => setTimeout(r, 50))

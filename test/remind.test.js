@@ -8,7 +8,7 @@ test('remind: 识别「以后 / 偏好 / 习惯 / 边界 / 记住」五类信号
   assert.equal(detectMemorySignal('以后周末别排活').key, 'future-rule')
   assert.equal(detectMemorySignal('我不喜欢太长的回复').key, 'preference')
   assert.equal(detectMemorySignal('别再提醒我喝水了').key, 'boundary')
-  assert.equal(detectMemorySignal('记住这个仓库叫 dsh-leinao').key, 'remember')
+  assert.equal(detectMemorySignal('记住这个仓库叫 dsh-personality').key, 'remember')
   assert.equal(detectMemorySignal('今天天气不错'), null)
   assert.equal(detectMemorySignal(''), null)
   assert.equal(detectMemorySignal('我平时晚上写代码').key, 'habit')

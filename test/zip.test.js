@@ -39,7 +39,7 @@ function unzip(buffer) {
 }
 
 test('zip：能打包、能读回，中文文件名不坏', () => {
-  const text = '类脑导出：记忆与观察\n'.repeat(50)
+  const text = '人格导出：记忆与观察\n'.repeat(50)
   const buffer = buildZip([
     { name: 'PROFILE.md', data: text },
     { name: 'journal/desktop/2026-11-16.jsonl', data: '{"kind":"page"}\n' },
@@ -62,7 +62,7 @@ test('zip：重名后者覆盖，空名字丢掉', () => {
 })
 
 test('export：清单里有 PROFILE/USER/manifest，journal 原样带上', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'leinao-bundle-'))
+  const dir = mkdtempSync(join(tmpdir(), 'personality-bundle-'))
   const device = join(dir, 'journal', 'desktop')
   mkdirSync(device, { recursive: true })
   writeFileSync(join(device, '2026-11-16.jsonl'), '{"kind":"seed"}\n')
@@ -84,7 +84,7 @@ test('export：清单里有 PROFILE/USER/manifest，journal 原样带上', () =>
 })
 
 test('export：写出的 zip 能读回，且旧包会被清掉', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'leinao-bundle-write-'))
+  const dir = mkdtempSync(join(tmpdir(), 'personality-bundle-write-'))
   mkdirSync(join(dir, 'journal', 'desktop'), { recursive: true })
   writeFileSync(join(dir, 'journal', 'desktop', '2026-11-16.jsonl'), '{"kind":"seed"}\n')
   const state = { pages: {}, observations: {}, stats: { events: 1, userTurns: 0 } }
@@ -102,7 +102,7 @@ test('export：写出的 zip 能读回，且旧包会被清掉', () => {
 })
 
 test('export：journal 重放后能重建同一份 state', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'leinao-bundle-replay-'))
+  const dir = mkdtempSync(join(tmpdir(), 'personality-bundle-replay-'))
   const device = join(dir, 'journal', 'desktop')
   mkdirSync(device, { recursive: true })
   const events = [

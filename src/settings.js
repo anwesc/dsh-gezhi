@@ -1,8 +1,8 @@
 /**
- * 设置页的后端：读写 $DSH_HOME/leinao.json，并给客户端一个同源 JSON 接口。
+ * 设置页的后端：读写 $DSH_HOME/personality.json，并给客户端一个同源 JSON 接口。
  *
  * 约定与 qqbot-guard 一致：
- * - 路由 `GET/PUT /dsh-leinao/config`，只接受本机回环来源；
+ * - 路由 `GET/PUT /dsh-personality/config`，只接受本机回环来源；
  * - GET 返回「生效中的配置 + 默认值 + 运行状态 + 哪些键要重启」；
  * - PUT 只接受白名单里的键，写进配置文件后立刻热重载（重启才生效的键会在 UI 上标出来）。
  *
@@ -80,10 +80,10 @@ export const EDITABLE = {
   'basis.maxReviews': { type: 'number', min: 0, max: 5 },
 }
 
-const CONFIG_PATH = '/dsh-leinao/config'
-const SESSION_PATH = '/dsh-leinao/session'
-const GRAPH_PATH = '/dsh-leinao/graph'
-const USER_MODEL_PATH = '/dsh-leinao/user-model'
+const CONFIG_PATH = '/dsh-personality/config'
+const SESSION_PATH = '/dsh-personality/session'
+const GRAPH_PATH = '/dsh-personality/graph'
+const USER_MODEL_PATH = '/dsh-personality/user-model'
 const BODY_LIMIT_BYTES = 64 * 1024
 const isPlain = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 
@@ -282,12 +282,12 @@ export function installSettingsApi(ctx, { file, getConfig, getDefaults, reload, 
         if (!checked.ok) return sendJson(response, 400, { error: checked.error })
         mergeIntoFile(file, checked.patch)
         reload?.()
-        log?.info?.(`[leinao] 设置页已保存：${file}`)
+        log?.info?.(`[personality] 设置页已保存：${file}`)
         return sendJson(response, 200, snapshot())
       }
       return sendJson(response, 405, { error: '不支持的方法' })
     } catch (error) {
-      log?.warn?.(`[leinao] 配置请求失败：${error.message}`)
+      log?.warn?.(`[personality] 配置请求失败：${error.message}`)
       return sendJson(response, 400, { error: String(error?.message ?? error) })
     }
   }
@@ -295,7 +295,7 @@ export function installSettingsApi(ctx, { file, getConfig, getDefaults, reload, 
   ctx.inject(['webServer'], (host) => {
     const server = host?.webServer
     if (!server || typeof server.register !== 'function') {
-      log?.warn?.('[leinao] webServer 不可用，设置页接口没挂上')
+      log?.warn?.('[personality] webServer 不可用，设置页接口没挂上')
       return
     }
     const mount = () => {
@@ -308,7 +308,7 @@ export function installSettingsApi(ctx, { file, getConfig, getDefaults, reload, 
         }
       }
     }
-    if (typeof host.effect === 'function') host.effect(mount, 'leinao: settings api')
+    if (typeof host.effect === 'function') host.effect(mount, 'personality: settings api')
     else mount()
   })
   return true
@@ -317,7 +317,7 @@ export function installSettingsApi(ctx, { file, getConfig, getDefaults, reload, 
 export { CONFIG_PATH as SETTINGS_PATH, SESSION_PATH, GRAPH_PATH }
 
 /**
- * 注册会话内开关接口：`GET /dsh-leinao/session?sessionId=…` 读状态，
+ * 注册会话内开关接口：`GET /dsh-personality/session?sessionId=…` 读状态，
  * `POST {action, sessionId}` 改状态（on / off / clear / workspace-on / workspace-off）。
  *
  * 设置面板没有自己的会话 id，缺省时用「最近说过话的活跃会话」代理；
@@ -358,7 +358,7 @@ export function installSessionApi(ctx, { gate, resolveAgent, globalEnabled = () 
       }
       return sendJson(response, 405, { error: '不支持的方法' })
     } catch (error) {
-      log?.warn?.(`[leinao] 会话开关请求失败：${error.message}`)
+      log?.warn?.(`[personality] 会话开关请求失败：${error.message}`)
       return sendJson(response, 400, { error: String(error?.message ?? error) })
     }
   }
@@ -366,7 +366,7 @@ export function installSessionApi(ctx, { gate, resolveAgent, globalEnabled = () 
   ctx.inject(['webServer'], (host) => {
     const server = host?.webServer
     if (!server || typeof server.register !== 'function') {
-      log?.warn?.('[leinao] webServer 不可用，会话内开关没挂上')
+      log?.warn?.('[personality] webServer 不可用，会话内开关没挂上')
       return
     }
     const mount = () => {
@@ -379,14 +379,14 @@ export function installSessionApi(ctx, { gate, resolveAgent, globalEnabled = () 
         }
       }
     }
-    if (typeof host.effect === 'function') host.effect(mount, 'leinao: session api')
+    if (typeof host.effect === 'function') host.effect(mount, 'personality: session api')
     else mount()
   })
   return true
 }
 
 /**
- * 注册记忆图谱接口：`GET /dsh-leinao/graph` 每次现算，前端点「刷新」就重读。
+ * 注册记忆图谱接口：`GET /dsh-personality/graph` 每次现算，前端点「刷新」就重读。
  * 数据量小（最多 150 个节点），不值得缓存，也就不会画出过期的图。
  */
 export function installGraphApi(ctx, { getGraph, log } = {}) {
@@ -399,14 +399,14 @@ export function installGraphApi(ctx, { getGraph, log } = {}) {
     try {
       return sendJson(response, 200, getGraph())
     } catch (error) {
-      log?.warn?.(`[leinao] 图谱请求失败：${error.message}`)
+      log?.warn?.(`[personality] 图谱请求失败：${error.message}`)
       return sendJson(response, 400, { error: String(error?.message ?? error) })
     }
   }
   ctx.inject(['webServer'], (host) => {
     const server = host?.webServer
     if (!server || typeof server.register !== 'function') {
-      log?.warn?.('[leinao] webServer 不可用，记忆图谱没挂上')
+      log?.warn?.('[personality] webServer 不可用，记忆图谱没挂上')
       return
     }
     const mount = () => {
@@ -419,7 +419,7 @@ export function installGraphApi(ctx, { getGraph, log } = {}) {
         }
       }
     }
-    if (typeof host.effect === 'function') host.effect(mount, 'leinao: graph api')
+    if (typeof host.effect === 'function') host.effect(mount, 'personality: graph api')
     else mount()
   })
   return true
@@ -427,7 +427,7 @@ export function installGraphApi(ctx, { getGraph, log } = {}) {
 
 
 /**
- * 注册用户模型接口：`GET /dsh-leinao/user-model` 读观察与用户页，
+ * 注册用户模型接口：`GET /dsh-personality/user-model` 读观察与用户页，
  * `POST` 用 drop-observation / clear-observations / forget-page 删除。
  * 删除也走事件（observation-drop / observation-clear / forget），
  * 所以「删了」在 journal 里有痕，重放能重建——不是偷偷改文件。
@@ -459,14 +459,14 @@ export function installUserModelApi(ctx, { getModel, dropObservation, clearObser
       }
       return sendJson(response, 405, { error: '不支持的方法' })
     } catch (error) {
-      log?.warn?.(`[leinao] 用户模型请求失败：${error.message}`)
+      log?.warn?.(`[personality] 用户模型请求失败：${error.message}`)
       return sendJson(response, 400, { error: String(error?.message ?? error) })
     }
   }
   ctx.inject(['webServer'], (host) => {
     const server = host?.webServer
     if (!server || typeof server.register !== 'function') {
-      log?.warn?.('[leinao] webServer 不可用，用户模型管理没挂上')
+      log?.warn?.('[personality] webServer 不可用，用户模型管理没挂上')
       return
     }
     const mount = () => {
@@ -479,7 +479,7 @@ export function installUserModelApi(ctx, { getModel, dropObservation, clearObser
         }
       }
     }
-    if (typeof host.effect === 'function') host.effect(mount, 'leinao: user model api')
+    if (typeof host.effect === 'function') host.effect(mount, 'personality: user model api')
     else mount()
   })
   return true

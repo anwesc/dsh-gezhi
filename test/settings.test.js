@@ -26,8 +26,8 @@ import {
 import { SessionGate } from '../src/sessions.js'
 
 function tempFile(initial) {
-  const dir = mkdtempSync(join(tmpdir(), 'leinao-settings-'))
-  const file = join(dir, 'leinao.json')
+  const dir = mkdtempSync(join(tmpdir(), 'personality-settings-'))
+  const file = join(dir, 'personality.json')
   if (initial !== undefined) writeFileSync(file, JSON.stringify(initial), 'utf8')
   return file
 }
@@ -129,7 +129,7 @@ test('settings: 只写改动的键，默认值不落盘', () => {
 
 test('settings: 快照只暴露白名单字段，重启项单独列', () => {
   const snapshot = configSnapshot({
-    file: '/tmp/leinao.json',
+    file: '/tmp/personality.json',
     config: { enabled: true, dshHome: '/secret', seed: { name: 'x' }, mood: { halfLifeHours: 6 } },
     defaults: { enabled: true, dshHome: '/secret', mood: { halfLifeHours: 6 } },
     status: { turns: 3 },
@@ -161,7 +161,7 @@ test('settings: GET 返回配置与状态，PUT 写盘并重载', async () => {
     overridden: [],
   })
   assert.equal(hosted.route.kind, 'exact')
-  assert.equal(hosted.route.path, '/dsh-leinao/config')
+  assert.equal(hosted.route.path, '/dsh-personality/config')
 
   const getResponse = fakeResponse()
   await hosted.route.handler(fakeRequest({ headers: { host: '127.0.0.1:59091' } }), getResponse)
@@ -224,9 +224,9 @@ test('settings: 写文件是原子的，目录里不留 tmp', () => {
 })
 
 test('settings: 会话开关接口按 session/workspace 两级读写，坏操作明确报错', async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'leinao-session-api-'))
+  const dir = mkdtempSync(join(tmpdir(), 'personality-session-api-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const gate = new SessionGate({ path: join(dir, 'leinao-sessions.json'), ttlDays: 7 })
+  const gate = new SessionGate({ path: join(dir, 'personality-sessions.json'), ttlDays: 7 })
   const agent = { id: 's1', session: { header: { cwd: '/work/a' } } }
 
   let route = null
@@ -253,7 +253,7 @@ test('settings: 会话开关接口按 session/workspace 两级读写，坏操作
     resolveAgent: (id) => (id === undefined || id === 's1' ? agent : undefined),
     globalEnabled: () => true,
   }), true)
-  assert.equal(route?.path, '/dsh-leinao/session')
+  assert.equal(route?.path, '/dsh-personality/session')
 
   const call = async (options) => {
     const response = fakeResponse()
@@ -321,7 +321,7 @@ test('settings: 图谱接口只读、同源、现算现返回', async () => {
       return { nodes: [], edges: [], stats: { pages: 0, shown: 0, links: 0, isolated: 0 } }
     },
   }), true)
-  assert.equal(route?.path, '/dsh-leinao/graph')
+  assert.equal(route?.path, '/dsh-personality/graph')
 
   const read = fakeResponse()
   await route.handler(fakeRequest({ headers: { host: '127.0.0.1:1' } }), read)
@@ -370,7 +370,7 @@ test('用户模型接口：读、删观察、清空、忘页与错误处理', as
     clearObservations: () => calls.push(['clear']),
     forgetPage: (path) => calls.push(['forget', path]),
   }), true)
-  assert.equal(route?.path, '/dsh-leinao/user-model')
+  assert.equal(route?.path, '/dsh-personality/user-model')
 
   const call = async (options) => {
     const response = fakeResponse()

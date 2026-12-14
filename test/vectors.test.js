@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { VECTORS, cosine, loadVectors, saveVectors, searchVectors, syncVectors, textHash, vectorPath } from '../src/vectors.js'
 
 function tempDir(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'leinao-vectors-'))
+  const dir = mkdtempSync(join(tmpdir(), 'personality-vectors-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   return dir
 }

@@ -339,10 +339,10 @@ test('plugin: 同类话里带密钥时，自动草稿不写', async (t) => {
   assert.ok(!events.some((event) => event.kind === 'observation'), '敏感信息不该落进 journal')
 })
 
-test('plugin: /leinao proactive on|off 只影响当前会话，落盘可查', async (t) => {
+test('plugin: /personality proactive on|off 只影响当前会话，落盘可查', async (t) => {
   const { dir, ctx } = setup(t)
-  const command = ctx.commandsRegistered.find((item) => item.name === 'leinao')
-  assert.ok(command, '应注册 /leinao 命令')
+  const command = ctx.commandsRegistered.find((item) => item.name === 'personality')
+  assert.ok(command, '应注册 /personality 命令')
   const agent = { id: 'session-abc' }
 
   const status0 = command.handler({ agent, rawInput: 'status' })
@@ -352,7 +352,7 @@ test('plugin: /leinao proactive on|off 只影响当前会话，落盘可查', as
 
   const off = command.handler({ agent, rawInput: 'proactive off' })
   assert.match(off.text, /已关闭/)
-  const saved = JSON.parse(readFileSync(join(dir, '.dsh', 'leinao-sessions.json'), 'utf8'))
+  const saved = JSON.parse(readFileSync(join(dir, '.dsh', 'personality-sessions.json'), 'utf8'))
   assert.equal(saved.sessions['session-abc'].proactive, false)
 
   const status1 = command.handler({ agent, rawInput: '' })
@@ -451,7 +451,7 @@ test('plugin: 一轮里动过手，回合结束自动留一条工作记录', asy
   const agent = {
     id: 'agent-1',
     status: 'idle',
-    session: { header: { cwd: 'D:/01_Code/github/dsh-leinao' } },
+    session: { header: { cwd: 'D:/01_Code/github/dsh-personality' } },
     inbox: { nextStep: [] },
     followup() {},
     ctx: {
@@ -498,7 +498,7 @@ test('plugin: 一轮里动过手，回合结束自动留一条工作记录', asy
   const pagesOf = (dirPath) => scanEvents(dirPath).events.filter((event) => event.kind === 'page')
   let pages = pagesOf(dir)
   assert.equal(pages.length, 1)
-  assert.match(pages[0].path, /^worklog\/\d{4}-\d{2}-\d{2}\/dsh-leinao$/)
+  assert.match(pages[0].path, /^worklog\/\d{4}-\d{2}-\d{2}\/dsh-personality$/)
   assert.match(pages[0].content, /改 a\.js/)
   assert.match(pages[0].content, /跑 npm test/)
   assert.ok(!pages[0].content.includes('x.md'))
@@ -675,7 +675,7 @@ test('plugin: 安静下来后，自动把冷记忆压成一条摘要', async (t)
   const agent = {
     id: 'agent-distill',
     status: 'idle',
-    session: { header: { cwd: 'D:/01_Code/github/dsh-leinao' } },
+    session: { header: { cwd: 'D:/01_Code/github/dsh-personality' } },
     inbox: { nextStep: [] },
     followup() {},
     ctx: {
@@ -773,7 +773,7 @@ test('plugin: 依据变了，自己核对、自己判死', async (t) => {
   const agent = {
     id: 'agent-basis',
     status: 'idle',
-    session: { header: { cwd: 'D:/01_Code/github/dsh-leinao' } },
+    session: { header: { cwd: 'D:/01_Code/github/dsh-personality' } },
     inbox: { nextStep: [] },
     followup() {},
     ctx: {
@@ -817,7 +817,7 @@ test('plugin: 依据变了，自己核对、自己判死', async (t) => {
   ctx.handlers.get('agent/created')({ agent })
 
   // 造一个「依据」：文件在，但内容在记录之后被改过
-  const repoDir = mkdtempSync(join(tmpdir(), 'leinao-basis-repo-'))
+  const repoDir = mkdtempSync(join(tmpdir(), 'personality-basis-repo-'))
   t.after(() => rmSync(repoDir, { recursive: true, force: true }))
   const source = join(repoDir, 'release.py')
   writeFileSync(source, 'def release():\n    pass\n', 'utf8')

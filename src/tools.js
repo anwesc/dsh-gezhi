@@ -441,7 +441,7 @@ export function registerPersonaTools(ctx, defineTool, rt) {
       try {
         zip = rt.writeExportZip?.(state)
       } catch (error) {
-        rt.log?.warn?.(`[leinao] 打包失败：${error.message}`)
+        rt.log?.warn?.(`[personality] 打包失败：${error.message}`)
       }
       const lines = [`已导出到 ${path}。`]
       if (userPath) lines.push(`用户模型另存 ${userPath}。`)

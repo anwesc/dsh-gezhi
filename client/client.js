@@ -1,13 +1,13 @@
 /**
- * 类脑的客户端半侧：在 DSH「设置」里加一张「类脑」卡片。
+ * 人格的客户端半侧：在 DSH「设置」里加一张「人格」卡片。
  *
  * 手写、不打包：DSH 的模块加载器按约定加载 `client.js`（package.json 的
  * `exports["./client"]`），内容就是 `window.__ModuleLoader__.load({ id, factory })`
  * 包一层 CJS 工厂；React 由宿主通过 `require('react')` 提供，不需要 node_modules。
  *
- * 数据全部走宿主同源的 `/dsh-leinao/config`（服务端在 src/settings.js 里注册）：
+ * 数据全部走宿主同源的 `/dsh-personality/config`（服务端在 src/settings.js 里注册）：
  * GET 拿「生效配置 + 默认值 + 运行状态 + 重启项」，PUT 只提交改动过的键，
- * 宿主写进 $DSH_HOME/leinao.json 后立刻热重载；标了「重启」的项下一轮 DSH 启动才生效。
+ * 宿主写进 $DSH_HOME/personality.json 后立刻热重载；标了「重启」的项下一轮 DSH 启动才生效。
  *
  * 布局（设置页通常很窄，移动端优先）：
  * - 顶部一条运行状态，收起时也知道这崽子现在什么阶段；
@@ -16,14 +16,14 @@
  * - 底部粘一条保存栏，随时能看到「有未保存的改动」。
  */
 window.__ModuleLoader__.load({
-  id: 'dsh-leinao',
+  id: 'dsh-personality',
   factory: (require) => {
     const React = require('react')
     const h = React.createElement
 
-    const NS = 'dsh-leinao'
-    const API = '/dsh-leinao/config'
-    const SESSION_API = '/dsh-leinao/session'
+    const NS = 'dsh-personality'
+    const API = '/dsh-personality/config'
+    const SESSION_API = '/dsh-personality/session'
 
     // 用宿主主题变量（--dsw-alias-*），跟随明暗主题；fallback 只兜底老版本。
     const BORDER = 'var(--dsw-alias-border-l1, rgba(127,127,127,.28))'
@@ -39,7 +39,7 @@ window.__ModuleLoader__.load({
         hint: '总开关与排查日志。关掉再打开需要重启 DSH。',
         open: true,
         rows: [
-          { key: 'enabled', kind: 'switch', label: '启用类脑', hint: '关掉后不再注入人格，也不记事件', restart: true },
+          { key: 'enabled', kind: 'switch', label: '启用人格', hint: '关掉后不再注入人格，也不记事件', restart: true },
           { key: 'userName', kind: 'text', label: '默认称呼', hint: '怎么称呼用户；seed 时问到的称呼优先，这里只是兜底', placeholder: '老大' },
           { key: 'debug', kind: 'switch', label: '调试日志', hint: '把每条事件写进宿主日志，排查用' },
         ],
@@ -137,7 +137,7 @@ window.__ModuleLoader__.load({
           { key: 'memory.recallMaxLines', kind: 'number', label: '检索条数', hint: '每次最多注入几条相关片段；0 表示不注入', unit: '条', min: 0, max: 6, step: 1 },
           { key: 'memory.embedding.enabled', kind: 'switch', label: '向量检索', hint: '开启后对话原文会发给下面的 embedding 服务；关掉只用字面检索', restart: true },
           { key: 'memory.embedding.baseUrl', kind: 'text', label: 'Embedding 地址', hint: 'OpenAI 兼容，例如 https://api.siliconflow.cn/v1 或 http://127.0.0.1:11434/v1', placeholder: 'https://…/v1', restart: true },
-          { key: 'memory.embedding.model', kind: 'text', label: 'Embedding 模型', hint: '如 BAAI/bge-m3；密钥用环境变量 DSH_LEINAO_EMBED_KEY', placeholder: 'BAAI/bge-m3', restart: true },
+          { key: 'memory.embedding.model', kind: 'text', label: 'Embedding 模型', hint: '如 BAAI/bge-m3；密钥用环境变量 DSH_PERSONALITY_EMBED_KEY', placeholder: 'BAAI/bge-m3', restart: true },
           { key: 'memory.embedding.dims', kind: 'number', label: '向量维度', hint: '0 表示以第一次返回为准；换模型时改了才重新对齐', unit: '维', min: 0, max: 4096, step: 1, advanced: true },
           { key: 'memory.embedding.timeoutMs', kind: 'number', label: '向量超时', hint: '单次 embedding 请求最多等多久', unit: '毫秒', min: 1000, max: 60000, step: 1000, advanced: true },
         ],
@@ -300,7 +300,7 @@ window.__ModuleLoader__.load({
     }
 
     function Row({ row, value, onChange }) {
-      const id = `leinao-${row.key.replace(/\./g, '-')}`
+      const id = `personality-${row.key.replace(/\./g, '-')}`
       const control = row.kind === 'switch'
         ? h(Switch, { id, checked: Boolean(value), onChange })
         : h('input', {
@@ -432,7 +432,7 @@ window.__ModuleLoader__.load({
     function Card({ group, draft, changed, onToggle, filter = '', openSignal = 0, registerRef, alwaysOpen = false, advanced = false }) {
       const [open, setOpen] = React.useState(() => {
         try {
-          const saved = window.localStorage?.getItem(`dsh-leinao:card:${group.id}`)
+          const saved = window.localStorage?.getItem(`dsh-personality:card:${group.id}`)
           if (saved === '1') return true
           if (saved === '0') return false
         } catch {
@@ -451,7 +451,7 @@ window.__ModuleLoader__.load({
         const next = !open
         setOpen(next)
         try {
-          window.localStorage?.setItem(`dsh-leinao:card:${group.id}`, next ? '1' : '0')
+          window.localStorage?.setItem(`dsh-personality:card:${group.id}`, next ? '1' : '0')
         } catch {
           /* 忽略 */
         }
@@ -461,7 +461,7 @@ window.__ModuleLoader__.load({
 
       return h(
         'section',
-        { id: `dsh-leinao-group-${group.id}`, ref: registerRef, style: S.card },
+        { id: `dsh-personality-group-${group.id}`, ref: registerRef, style: S.card },
         alwaysOpen
           ? h(
               'div',
@@ -501,7 +501,7 @@ window.__ModuleLoader__.load({
       )
     }
 
-    const GRAPH_API = '/dsh-leinao/graph'
+    const GRAPH_API = '/dsh-personality/graph'
 
     /**
      * 记忆图谱：一张零依赖的 3D 球（canvas，不引任何库）。
@@ -906,7 +906,7 @@ window.__ModuleLoader__.load({
       )
     }
 
-    const USER_MODEL_API = '/dsh-leinao/user-model'
+    const USER_MODEL_API = '/dsh-personality/user-model'
 
     /**
      * 用户模型：把「关于老大」的东西摊开看、能删。
@@ -1416,7 +1416,7 @@ window.__ModuleLoader__.load({
     }
 
     // ---------------- 会话内开关（composer 工具行左侧） ----------------
-    // 与内置 Plan 开关同构：状态来自宿主 /dsh-leinao/session，点击展开下拉，
+    // 与内置 Plan 开关同构：状态来自宿主 /dsh-personality/session，点击展开下拉，
     // 分别设置「本会话」与「此工作区默认」。宿主拒绝时把原因显示在菜单底部。
     const CHIP_BTN = (enabled) => ({
       display: 'inline-flex',
@@ -1544,25 +1544,25 @@ window.__ModuleLoader__.load({
       return h('span', { style: { position: 'relative', display: 'inline-flex' } },
         h('button', {
           type: 'button',
-          title: '类脑：本会话 / 此工作区的主动开口开关',
-          'aria-label': '类脑主动开口开关',
+          title: '人格：本会话 / 此工作区的主动开口开关',
+          'aria-label': '人格主动开口开关',
           'aria-haspopup': 'menu',
           'aria-expanded': open,
           disabled: busy,
           onClick: () => setOpen((value) => !value),
           style: CHIP_BTN(effective),
-        }, `\u25cf 类脑${effective ? '' : ' · 关'}`),
+        }, `\u25cf 人格${effective ? '' : ' · 关'}`),
         menu,
       )
     }
 
-    const name = 'dsh-leinao'
+    const name = 'dsh-personality'
     const inject = ['slots', 'locale']
 
     function apply(ctx) {
       ctx.effect(() => ctx.locale.register(NS, {
-        zh: { nav: '类脑 · 人格' },
-        en: { nav: 'Leinao · Persona' },
+        zh: { nav: '人格 · 人格' },
+        en: { nav: 'Personality · Persona' },
       }), `${NS}: dictionaries`)
       const t = ctx.locale.bind(NS)
       ctx.slots.inject('settings.section', () => ctx.slots.register(
@@ -1577,7 +1577,7 @@ window.__ModuleLoader__.load({
         () => h(Section, { t: ctx.locale.bind(NS) }),
       ))
       // 会话内开关（composer 工具行左侧）。旧宿主可能不声明该 slot：
-      // 注册失败只影响 chip，/leinao 命令与设置面板仍然可用。
+      // 注册失败只影响 chip，/personality 命令与设置面板仍然可用。
       try {
         ctx.slots.inject('conversation.input.left', () => ctx.slots.register(
           {

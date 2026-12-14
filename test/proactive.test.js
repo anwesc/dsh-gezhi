@@ -56,9 +56,9 @@ test('pickRecallPage：刚提过的不再提；全都不合适时返回 null', (
 
 test('buildRecallMessage：带标题和摘要，source 是本插件', () => {
   const msg = buildRecallMessage(page({ title: '换工作', gist: '上个月在纠结要不要跳' }), { name: '大肥鱼', userCall: '老大' })
-  assert.match(msg.id, /^leinao-recall-/)
+  assert.match(msg.id, /^personality-recall-/)
   assert.equal(msg.role, 'user')
-  assert.equal(msg.source.kind, 'plugin:leinao')
+  assert.equal(msg.source.kind, 'plugin:personality')
   const text = msg.content[0].text
   assert.match(text, /大肥鱼主动想起/)
   assert.match(text, /换工作/)
@@ -67,20 +67,20 @@ test('buildRecallMessage：带标题和摘要，source 是本插件', () => {
 })
 
 test('claimProactiveLock：别人占着就让一让，自己可以续，冷却 0 直接放行', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'leinao-proactive-'))
+  const dir = mkdtempSync(join(tmpdir(), 'personality-proactive-'))
   const lockPath = join(dir, 'proactive-cooldown.json')
   try {
     assert.equal(claimProactiveLock({ path: lockPath, speaker: 'memory', cooldownSeconds: 180, now: NOW }).ok, true)
     const save = JSON.parse(readFileSync(lockPath, 'utf8'))
     assert.deepEqual(save, { version: 1, speaker: 'memory', at: NOW })
 
-    const deferred = claimProactiveLock({ path: lockPath, speaker: 'leinao', cooldownSeconds: 180, now: NOW + 30_000 })
+    const deferred = claimProactiveLock({ path: lockPath, speaker: 'personality', cooldownSeconds: 180, now: NOW + 30_000 })
     assert.equal(deferred.ok, false)
     assert.equal(deferred.deferredBy, 'memory')
 
     assert.equal(claimProactiveLock({ path: lockPath, speaker: 'memory', cooldownSeconds: 180, now: NOW + 60_000 }).ok, true)
-    assert.equal(claimProactiveLock({ path: lockPath, speaker: 'leinao', cooldownSeconds: 0, now: NOW + 60_000 }).ok, true)
-    assert.equal(claimProactiveLock({ path: lockPath, speaker: 'leinao', cooldownSeconds: 180, now: NOW + 241_000 }).ok, true)
+    assert.equal(claimProactiveLock({ path: lockPath, speaker: 'personality', cooldownSeconds: 0, now: NOW + 60_000 }).ok, true)
+    assert.equal(claimProactiveLock({ path: lockPath, speaker: 'personality', cooldownSeconds: 180, now: NOW + 241_000 }).ok, true)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -140,7 +140,7 @@ test('ProactiveNudge：到点后开口一次并记账，不会连着刷', () => 
   nudge.nextAt = Date.now() - 1
   nudge.onTurnStopped()
   assert.equal(sent.length, 1)
-  assert.equal(sent[0].source.kind, 'plugin:leinao')
+  assert.equal(sent[0].source.kind, 'plugin:personality')
   assert.equal(calls[0]?.kind, 'recall')
   assert.equal(calls[0]?.via, 'proactive')
   assert.equal(nudge.sent, 1)

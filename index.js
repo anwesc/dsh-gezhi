@@ -1,5 +1,5 @@
 /**
- * dsh-leinao（类脑）—— 从名字开始，慢慢长成自己。
+ * dsh-personality（人格）—— 从名字开始，慢慢长成自己。
  *
  * 一句话：**事件是唯一真源，性格是慢变量，心情是快变量，语气是它们的投影。**
  *
@@ -132,7 +132,7 @@ export function apply(ctx, inlineConfig = {}) {
   const cfg = loadConfig(inlineConfig)
   const log = pickLogger(ctx)
   if (cfg.enabled === false) {
-    log.info?.('[leinao] enabled=false，跳过')
+    log.info?.('[personality] enabled=false，跳过')
     return
   }
 
@@ -145,15 +145,15 @@ export function apply(ctx, inlineConfig = {}) {
 
   let deviceId
   try {
-    deviceId = ensureDeviceId(join(cfg.dshHome, 'leinao'), { override: cfg.deviceId })
+    deviceId = ensureDeviceId(join(cfg.dshHome, 'personality'), { override: cfg.deviceId })
   } catch (error) {
-    log.warn?.(`[leinao] deviceId 不可用，改用临时 id：${error.message}`)
+    log.warn?.(`[personality] deviceId 不可用，改用临时 id：${error.message}`)
     deviceId = `tmp-${process.pid.toString(16)}`
   }
 
   if (cfg.journal.git) {
     const repo = ensureRepo(dataDir, { remote: cfg.journal.remote || undefined })
-    if (!repo.ok) log.warn?.(`[leinao] git 初始化失败（不影响记录）：${repo.error}`)
+    if (!repo.ok) log.warn?.(`[personality] git 初始化失败（不影响记录）：${repo.error}`)
   }
 
   let current = loadState(dataDir)
@@ -178,7 +178,7 @@ export function apply(ctx, inlineConfig = {}) {
   let vectorBusy = false
   /** 会话级开关：某个会话可以单独关掉主动开口（全局仍开） */
   const sessionGate = new SessionGate({
-    path: join(cfg.dshHome, 'leinao-sessions.json'),
+    path: join(cfg.dshHome, 'personality-sessions.json'),
     ttlDays: cfg.proactive?.sessionTtlDays,
   })
   /** 活跃会话表，由下面的 agent/created 订阅填充；会话内开关要用它兜底找当前会话 */
@@ -235,7 +235,7 @@ export function apply(ctx, inlineConfig = {}) {
       saveState(dataDir, current.state, scan)
       writeProfile(dataDir, current.state, Date.now(), { mood: cfg.mood, userName: cfg.userName })
     } catch (error) {
-      log.warn?.(`[leinao] 写入 state/PROFILE 失败：${error.message}`)
+      log.warn?.(`[personality] 写入 state/PROFILE 失败：${error.message}`)
     }
   }
 
@@ -268,7 +268,7 @@ export function apply(ctx, inlineConfig = {}) {
     const pushed = sync(dataDir, { timeout: cfg.journal.pullTimeoutMs })
     if (!pushed.ok) {
       backoff.fail(pushed.message)
-      log.warn?.(`[leinao] ${pushed.message}`)
+      log.warn?.(`[personality] ${pushed.message}`)
     } else {
       backoff.reset()
     }
@@ -277,9 +277,9 @@ export function apply(ctx, inlineConfig = {}) {
   function flushCommit() {
     if (!cfg.journal.git) return
     persistNow()
-    const res = commitAll(dataDir, `leinao: ${new Date().toISOString().slice(0, 19)}Z`)
+    const res = commitAll(dataDir, `personality: ${new Date().toISOString().slice(0, 19)}Z`)
     if (!res.ok) {
-      log.warn?.(`[leinao] git commit 失败：${res.message}`)
+      log.warn?.(`[personality] git commit 失败：${res.message}`)
       return
     }
     if (res.code === 'nothing') return
@@ -315,7 +315,7 @@ export function apply(ctx, inlineConfig = {}) {
     }
     currentFp = journalFingerprint(dataDir)
     persistSoon()
-    if (cfg.debug) log.debug?.(`[leinao] ${kind} ${JSON.stringify(payload).slice(0, 200)}`)
+    if (cfg.debug) log.debug?.(`[personality] ${kind} ${JSON.stringify(payload).slice(0, 200)}`)
     return event
   }
 
@@ -358,7 +358,7 @@ export function apply(ctx, inlineConfig = {}) {
         salience: 3,
       })
     } catch (error) {
-      log.warn?.(`[leinao] 写工作记录失败：${error.message}`)
+      log.warn?.(`[personality] 写工作记录失败：${error.message}`)
     }
   }
 
@@ -387,7 +387,7 @@ export function apply(ctx, inlineConfig = {}) {
       )
       writeEpisode(closed)
     } catch (error) {
-      log.warn?.(`[leinao] 归纳情节失败：${error.message}`)
+      log.warn?.(`[personality] 归纳情节失败：${error.message}`)
     }
   }
 
@@ -398,7 +398,7 @@ export function apply(ctx, inlineConfig = {}) {
       const { id: episodeId, ...rest } = episode
       record({ kind: 'episode', episodeId, ...rest })
     } catch (error) {
-      log.warn?.(`[leinao] 写情节失败：${error.message}`)
+      log.warn?.(`[personality] 写情节失败：${error.message}`)
     }
   }
 
@@ -419,9 +419,9 @@ export function apply(ctx, inlineConfig = {}) {
       const base = refresh()
       const messages = (base.scan?.events ?? []).filter((event) => event.kind === 'message')
       vectorStore = await syncVectors({ dataDir, messages, embedder, store: vectorStore })
-      log.debug?.(`[leinao] 向量已同步：${vectorStore.items.length} 条`)
+      log.debug?.(`[personality] 向量已同步：${vectorStore.items.length} 条`)
     } catch (error) {
-      log.warn?.(`[leinao] 向量同步失败（继续用字面检索）：${error.message}`)
+      log.warn?.(`[personality] 向量同步失败（继续用字面检索）：${error.message}`)
     } finally {
       vectorBusy = false
     }
@@ -442,7 +442,7 @@ export function apply(ctx, inlineConfig = {}) {
         .then(([vec]) => {
           if (cueForVec === lastCue) cueVec = vec ?? null
         })
-        .catch((error) => log.warn?.(`[leinao] 查询向量失败：${error.message}`))
+        .catch((error) => log.warn?.(`[personality] 查询向量失败：${error.message}`))
     }
     const { state } = refresh()
     const index = memoryIndex(state, Date.now(), lastCue, cfg.memory)
@@ -510,7 +510,7 @@ export function apply(ctx, inlineConfig = {}) {
     )
     if (dup) return
     record({ kind: 'observation', ...draft, why: 'auto' })
-    log.debug?.(`[leinao] 自动记了一条观察：${draft.key}`)
+    log.debug?.(`[personality] 自动记了一条观察：${draft.key}`)
   }
 
   function maybeNudge(text) {
@@ -600,7 +600,7 @@ export function apply(ctx, inlineConfig = {}) {
           maxChars: Number(cfg.prompt.maxChars) || 0,
         })
       } catch (error) {
-        log.warn?.(`[leinao] 生成注入块失败：${error.message}`)
+        log.warn?.(`[personality] 生成注入块失败：${error.message}`)
         return ''
       }
     },
@@ -626,7 +626,7 @@ export function apply(ctx, inlineConfig = {}) {
         const cap = Number(cfg.prompt.userMaxChars) || 0
         return cap > 0 && text.length > cap ? `${text.slice(0, Math.max(1, cap - 1))}…` : text
       } catch (error) {
-        log.warn?.(`[leinao] 生成用户模型块失败：${error.message}`)
+        log.warn?.(`[personality] 生成用户模型块失败：${error.message}`)
         return ''
       }
     },
@@ -653,11 +653,11 @@ export function apply(ctx, inlineConfig = {}) {
               const agentId = exec?.agent?.id ?? agent.id
               worklogBuffer.record(agentId, exec?.name, exec?.arguments)
             } catch (error) {
-              log.warn?.(`[leinao] 记录工具调用失败：${error.message}`)
+              log.warn?.(`[personality] 记录工具调用失败：${error.message}`)
             }
           })
         } catch (error) {
-          log.warn?.(`[leinao] 订阅 tools/result 失败：${error.message}`)
+          log.warn?.(`[personality] 订阅 tools/result 失败：${error.message}`)
         }
         try {
           offStop = agent.ctx.on('agent/turn-stopping', (payload) => {
@@ -665,23 +665,23 @@ export function apply(ctx, inlineConfig = {}) {
             try {
               flushWorklog(target)
             } catch (error) {
-              log.warn?.(`[leinao] 回合结束时写工作记录失败：${error.message}`)
+              log.warn?.(`[personality] 回合结束时写工作记录失败：${error.message}`)
             }
             try {
               for (const episode of episodeBuffer.flushAll(Date.now())) writeEpisode(episode)
             } catch (error) {
-              log.warn?.(`[leinao] 回合结束时封情节失败：${error.message}`)
+              log.warn?.(`[personality] 回合结束时封情节失败：${error.message}`)
             }
             try {
               armDistill()
               armBasisCheck()
               autoDefragIndex()
             } catch (error) {
-              log.warn?.(`[leinao] 安排自动巩固失败：${error.message}`)
+              log.warn?.(`[personality] 安排自动巩固失败：${error.message}`)
             }
           })
         } catch (error) {
-          log.warn?.(`[leinao] 订阅 agent/turn-stopping 失败：${error.message}`)
+          log.warn?.(`[personality] 订阅 agent/turn-stopping 失败：${error.message}`)
         }
         return () => {
           try {
@@ -700,7 +700,7 @@ export function apply(ctx, inlineConfig = {}) {
       if (typeof agent.ctx.effect === 'function') agent.ctx.effect(install)
       else install()
     } catch (error) {
-      log.warn?.(`[leinao] 挂回合收口失败：${error.message}`)
+      log.warn?.(`[personality] 挂回合收口失败：${error.message}`)
     }
   }
 
@@ -720,7 +720,7 @@ export function apply(ctx, inlineConfig = {}) {
           trackerLocal?.attach(agent)
         }
       } catch (error) {
-        log.warn?.(`[leinao] 遍历已有会话失败：${error.message}`)
+        log.warn?.(`[personality] 遍历已有会话失败：${error.message}`)
       }
     }
     attachExisting()
@@ -752,11 +752,11 @@ export function apply(ctx, inlineConfig = {}) {
             return () => nudge.dispose()
           })
         } catch (error) {
-          log.warn?.(`[leinao] 挂主动开口失败：${error.message}`)
+          log.warn?.(`[personality] 挂主动开口失败：${error.message}`)
         }
       })
     } catch (error) {
-      log.warn?.(`[leinao] 订阅 agent/created 失败：${error.message}`)
+      log.warn?.(`[personality] 订阅 agent/created 失败：${error.message}`)
     }
     return () => {
       try {
@@ -766,15 +766,15 @@ export function apply(ctx, inlineConfig = {}) {
       }
       trackerLocal.dispose()
     }
-  }, 'leinao.agent-hooks()')
+  }, 'personality.agent-hooks()')
 
   // ── 会话命令 ─────────────────────────────────────────────────────────
-  // `/leinao proactive on|off|status|clear`：只影响当前会话，不动全局配置。
+  // `/personality proactive on|off|status|clear`：只影响当前会话，不动全局配置。
   ctx.inject?.(['commands'], (cmdCtx) => {
     const register = () =>
       cmdCtx.commands?.register?.({
-        name: 'leinao',
-        description: '类脑：本会话的主动开口开关（/leinao proactive on|off|status）',
+        name: 'personality',
+        description: '人格：本会话的主动开口开关（/personality proactive on|off|status）',
         handler: ({ agent, rawInput } = {}) => {
           try {
             const id = agent?.id
@@ -810,7 +810,7 @@ export function apply(ctx, inlineConfig = {}) {
               }
               return { kind: 'success', text: off ? '此工作区默认关闭主动开口。' : '此工作区默认开启主动开口。' }
             }
-            return { kind: 'error', text: '用法：/leinao proactive on | off | status | clear | workspace on | workspace off' }
+            return { kind: 'error', text: '用法：/personality proactive on | off | status | clear | workspace on | workspace off' }
           } catch (error) {
             return { kind: 'error', text: `会话开关失败：${error.message}` }
           }
@@ -820,18 +820,18 @@ export function apply(ctx, inlineConfig = {}) {
       cmdCtx.effect(() => {
         const dispose = register()
         return () => dispose?.()
-      }, 'leinao.command()')
+      }, 'personality.command()')
     } else {
       register()
     }
   })
 
   // ── 设置页 ────────────────────────────────────────────────────────────
-  // 客户端读写的就是 $DSH_HOME/leinao.json；写完 reload 把 cfg 就地更新，下一轮生效。
+  // 客户端读写的就是 $DSH_HOME/personality.json；写完 reload 把 cfg 就地更新，下一轮生效。
   // dataDir / deviceId / prompt.order / journal.git 启动时已经定下，UI 上标「需重启」。
   function reloadConfig() {
     Object.assign(cfg, loadConfig(inlineConfig))
-    log.info?.(`[leinao] 配置已重载：${cfg.configFile}`)
+    log.info?.(`[personality] 配置已重载：${cfg.configFile}`)
   }
 
   installSettingsApi(ctx, {
@@ -943,7 +943,7 @@ export function apply(ctx, inlineConfig = {}) {
       noteCue(text)
       maybeNudge(text)
     } catch (error) {
-      log.warn?.(`[leinao] 处理对话事件失败：${error.message}`)
+      log.warn?.(`[personality] 处理对话事件失败：${error.message}`)
     }
   })
 
@@ -982,7 +982,7 @@ export function apply(ctx, inlineConfig = {}) {
         try {
           checked = checkBasis(page, { repo: page.basis?.repo ?? lastRepo, limits: options })
         } catch (error) {
-          log.warn?.(`[leinao] 核对依据失败：${error.message}`)
+          log.warn?.(`[personality] 核对依据失败：${error.message}`)
           continue
         }
         if (checked.state === 'none') continue
@@ -1011,7 +1011,7 @@ export function apply(ctx, inlineConfig = {}) {
             maxTokens: 200,
             temperature: 0,
             signal: controller.signal,
-            purpose: 'leinao-basis',
+            purpose: 'personality-basis',
           })) {
             if (chunk?.type === 'text-delta') text += chunk.text ?? ''
           }
@@ -1027,9 +1027,9 @@ export function apply(ctx, inlineConfig = {}) {
               why: `依据没了：${verdict.why}`.slice(0, 200),
             })
           }
-          log.info?.(`[leinao] 核对依据：${page.path} → ${verdict.decision}`)
+          log.info?.(`[personality] 核对依据：${page.path} → ${verdict.decision}`)
         } catch (error) {
-          log.warn?.(`[leinao] 复核依据失败（没改任何东西）：${error.message}`)
+          log.warn?.(`[personality] 复核依据失败（没改任何东西）：${error.message}`)
         } finally {
           clearTimeout(timer)
         }
@@ -1085,7 +1085,7 @@ export function apply(ctx, inlineConfig = {}) {
     const draft = buildFoldDraft(state, picked, lines, now, cfg.distill)
     record({ ...draft, why: 'auto-queue' })
     lastAutoDefragAt = now
-    log.info?.(`[leinao] 索引排队，自动合并 ${picked.length} 条到 ${draft.into}`)
+    log.info?.(`[personality] 索引排队，自动合并 ${picked.length} 条到 ${draft.into}`)
   }
 
   function armDistill() {
@@ -1111,7 +1111,7 @@ export function apply(ctx, inlineConfig = {}) {
     try {
       pages = pickCandidates(refresh().state, Date.now(), options)
     } catch (error) {
-      log.warn?.(`[leinao] 巩固挑选失败：${error.message}`)
+      log.warn?.(`[personality] 巩固挑选失败：${error.message}`)
       return
     }
     if (pages.length < Number(options.minCandidates)) return
@@ -1120,7 +1120,7 @@ export function apply(ctx, inlineConfig = {}) {
     const provider = selection?.provider ?? selection?.selection?.provider
     const model = selection?.model ?? selection?.selection?.model
     if (!llm?.stream || !provider || !model) {
-      log.warn?.('[leinao] 没有可用的模型，自动巩固跳过')
+      log.warn?.('[personality] 没有可用的模型，自动巩固跳过')
       return
     }
     distillBusy = true
@@ -1137,7 +1137,7 @@ export function apply(ctx, inlineConfig = {}) {
         maxTokens: 600,
         temperature: 0.3,
         signal: controller.signal,
-        purpose: 'leinao-distill',
+        purpose: 'personality-distill',
       })) {
         if (chunk?.type === 'text-delta') text += chunk.text ?? ''
       }
@@ -1146,9 +1146,9 @@ export function apply(ctx, inlineConfig = {}) {
       const draft = buildFoldDraft(refresh().state, pages, lines, Date.now(), options)
       record(draft)
       writeJsonAtomic(distillFile, nextCounter(counter, Date.now()))
-      log.info?.(`[leinao] 自动巩固了 ${pages.length} 条旧记忆 → ${draft.title}`)
+      log.info?.(`[personality] 自动巩固了 ${pages.length} 条旧记忆 → ${draft.title}`)
     } catch (error) {
-      log.warn?.(`[leinao] 自动巩固失败（没写任何东西）：${error.message}`)
+      log.warn?.(`[personality] 自动巩固失败（没写任何东西）：${error.message}`)
     } finally {
       clearTimeout(timer)
       distillBusy = false
@@ -1179,9 +1179,9 @@ export function apply(ctx, inlineConfig = {}) {
       writeExportZip: (state) => writeExportZip(dataDir, state, Date.now(), { mood: cfg.mood, userName: cfg.userName }),
       userName: () => cfg.userName,
     })
-    log.info?.('[leinao] 工具已注册：persona_state / persona_seed / persona_pin / persona_bond / persona_shift / persona_remember / persona_observe / persona_recall / persona_digest / persona_forget / persona_reset / persona_export')
+    log.info?.('[personality] 工具已注册：persona_state / persona_seed / persona_pin / persona_bond / persona_shift / persona_remember / persona_observe / persona_recall / persona_digest / persona_forget / persona_reset / persona_export')
   } catch (error) {
-    log.warn?.('[leinao] 工具注册失败：' + error.message)
+    log.warn?.('[personality] 工具注册失败：' + error.message)
   }
 
   // 启动时把已有 journal 落成 state + PROFILE（首次运行会生成 view/PROFILE.md）
@@ -1196,12 +1196,12 @@ export function apply(ctx, inlineConfig = {}) {
     if (vectorTimer) clearTimeout(vectorTimer)
     persistNow()
     if (cfg.journal.git) {
-      commitAll(dataDir, 'leinao: shutdown flush')
+      commitAll(dataDir, 'personality: shutdown flush')
       doPush()
     }
   })
 
-  log.info?.(`[leinao] 就绪：${dataDir}（设备 ${deviceId}，阶段 ${current.state.phase}）`)
+  log.info?.(`[personality] 就绪：${dataDir}（设备 ${deviceId}，阶段 ${current.state.phase}）`)
 }
 
 // 两种 inject 声明方式都写上：bundle loader 读 apply.inject，cordis 也认命名导出。

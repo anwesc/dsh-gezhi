@@ -58,11 +58,11 @@ test('define-tool: 已是对象根 schema 时原样使用', () => {
   assert.equal(tool.parameters, parameters)
 })
 
-test('define-tool: 类脑的 13 个工具都能编译成合法定义', () => {
+test('define-tool: 人格的 13 个工具都能编译成合法定义', () => {
   const tools = new Map()
   const ctx = { tools: { register: (definition) => { tools.set(definition.name, definition); return () => {} } } }
   registerPersonaTools(ctx, defineTool, {
-    dataDir: 'D:/tmp-leinao-define',
+    dataDir: 'D:/tmp-personality-define',
     deviceId: 'dev',
     refresh: () => ({ state: { phase: 'seed', pages: {}, observations: {}, profile: {} } }),
     record: () => ({}),

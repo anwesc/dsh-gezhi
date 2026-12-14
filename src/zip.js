@@ -2,7 +2,7 @@ import { deflateRawSync } from 'node:zlib'
 
 /**
  * 最小 ZIP 打包器：只用 node:zlib，不引第三方依赖。
- * 只做「写」——类脑导出记忆用，不需要读回。
+ * 只做「写」——人格导出记忆用，不需要读回。
  */
 
 export const ZIP = {

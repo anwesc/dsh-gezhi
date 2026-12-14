@@ -1,5 +1,5 @@
 /**
- * 主动 followup：对话安静下来之后，让类脑自己想起一件事，主动说一句。
+ * 主动 followup：对话安静下来之后，让人格自己想起一件事，主动说一句。
  *
  * 和记忆插件那套一样，只有三个零件：
  * 1. 每个 root agent 挂一个守卫：`agent.ctx.on('agent/turn-stopping')` + 轮询（完全空闲的
@@ -66,7 +66,7 @@ export function buildRecallMessage(page, profile = {}) {
   const userName = String(profile?.userCall ?? '').trim() || '你'
   const gist = String(page?.gist ?? '').trim() || String(page?.content ?? '').split('\n')[0] || ''
   return {
-    id: `leinao-recall-${randomUUID()}`,
+    id: `personality-recall-${randomUUID()}`,
     role: 'user',
     content: [
       {
@@ -79,7 +79,7 @@ export function buildRecallMessage(page, profile = {}) {
         ].join('\n'),
       },
     ],
-    source: { kind: 'plugin:leinao' },
+    source: { kind: 'plugin:personality' },
   }
 }
 
@@ -163,7 +163,7 @@ class ActivityTracker {
       try {
         entry.stop?.()
       } catch (error) {
-        this.logger?.warn?.(`[leinao] 解绑会话监听失败：${error.message}`)
+        this.logger?.warn?.(`[personality] 解绑会话监听失败：${error.message}`)
       }
     }
     this.states.clear()
@@ -222,7 +222,7 @@ export class ProactiveNudge {
     try {
       this.onTurnStopped()
     } catch (error) {
-      this.logger?.warn?.(`[leinao] 主动开口检查失败（${this.agent?.id}）：${error.message}`)
+      this.logger?.warn?.(`[personality] 主动开口检查失败（${this.agent?.id}）：${error.message}`)
     }
   }
 
@@ -257,12 +257,12 @@ export class ProactiveNudge {
 
     const claim = claimProactiveLock({
       path: this.lockPath,
-      speaker: 'leinao',
+      speaker: 'personality',
       cooldownSeconds: config.cooldownSeconds,
       now,
     })
     if (!claim.ok) {
-      this.logger?.info?.(`[leinao] 主动开口让给 ${claim.deferredBy}，下一轮再试`)
+      this.logger?.info?.(`[personality] 主动开口让给 ${claim.deferredBy}，下一轮再试`)
       return
     }
 
@@ -274,8 +274,8 @@ export class ProactiveNudge {
       // 记一次召回：同一条以后不会反复被主动提起，也会让它在索引里更稳
       this.record?.({ kind: 'recall', path: page.path, via: 'proactive' })
     } catch (error) {
-      this.logger?.warn?.(`[leinao] 记录主动召回失败：${error.message}`)
+      this.logger?.warn?.(`[personality] 记录主动召回失败：${error.message}`)
     }
-    this.logger?.info?.(`[leinao] 主动想起「${page.title}」（第 ${this.sent} 次）`)
+    this.logger?.info?.(`[personality] 主动想起「${page.title}」（第 ${this.sent} 次）`)
   }
 }

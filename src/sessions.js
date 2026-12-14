@@ -3,7 +3,7 @@
  * "这儿别主动开口"。
  *
  * 优先级：全局 `proactive.enabled` > 会话覆盖 > 工作区默认 > 默认开。
- * 落在 `<dshHome>/leinao-sessions.json`：
+ * 落在 `<dshHome>/personality-sessions.json`：
  *   { version: 1, sessions: { [id]: { proactive, at } }, workspaces: { [cwd]: { proactive, at } } }
  * 会话条目带时间戳、超过 TTL 自动清掉——免得几个月后翻出一堆早已结束的会话；
  * 工作区条目是长期偏好，不参与 TTL。

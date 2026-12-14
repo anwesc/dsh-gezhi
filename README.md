@@ -1,11 +1,11 @@
-# dsh-leinao（类脑）
+# dsh-personality（人格）
 
-类脑：从名字开始，慢慢长成自己的插件。**性格是慢变量，心情是快变量，语气是它们的投影。**
+人格：从名字开始，慢慢长成自己的插件。**性格是慢变量，心情是快变量，语气是它们的投影。**
 
 它不替你记流水账：只记你明说值得记的，和它自己整理过的；剩下的就是让"我"随长期相处慢慢变成一个有脾气、有状态的家伙：
 初始只有名字 / 性别 / 它对你的称呼，其余全靠你们聊出来。
 
-当前版本 **v0.2.4**：事件溯源内核 + 首次引导 + 启发式心情 + 注入 + 关系台阶 / 性格突变 + 疙瘩自动缓和（mend）+ 记忆页（索引注入 / 召回 / 折叠 / 软删 / 互链）+ 全量对话记录与字面检索 + 情节层（连续对话归纳成段）+ 用户模型（`subject`、带原话证据的观察、独立的 `view/USER.md`、可管理列表）+ 主动开口（跨插件礼貌锁、会话/工作区两级开关、`/leinao` 命令）+ 工作记录（动过手就自动留一笔）+ 记忆图谱与记忆健康 + 本地 git + 设置页（两栏 / 搜索 / 锚点 / 心情数值）。
+当前版本 **v0.3.0**：事件溯源内核 + 首次引导 + 启发式心情 + 注入 + 关系台阶 / 性格突变 + 疙瘩自动缓和（mend）+ 记忆页（索引注入 / 召回 / 折叠 / 软删 / 互链）+ 全量对话记录与字面检索 + 情节层（连续对话归纳成段）+ 用户模型（`subject`、带原话证据的观察、独立的 `view/USER.md`、可管理列表）+ 主动开口（跨插件礼貌锁、会话/工作区两级开关、`/personality` 命令）+ 工作记录（动过手就自动留一笔）+ 记忆图谱与记忆健康 + 本地 git + 设置页（两栏 / 搜索 / 锚点 / 心情数值）。
 
 ---
 
@@ -35,22 +35,22 @@
 发布到 npm 后：
 
 ```bash
-npm install dsh-leinao
+npm install dsh-personality
 ```
 
 v0.1.0 还没发到 npm，先从 GitHub 装：
 
 ```bash
-npm install "github:anwesc/dsh-leinao"
+npm install "github:anwesc/dsh-personality"
 ```
 
 本地开发时也可以直接指向目录：
 
 ```bash
-npm install "D:/01_Code/github/dsh-leinao"
+npm install "D:/01_Code/github/dsh-personality"
 ```
 
-> 插件叫「类脑」，配置、数据目录、接口也统一用 leinao 命名：`$DSH_HOME/leinao.json`、`~/.leinao`、`/dsh-leinao/config`。只有内部数据模型还叫 *persona*（人格），所以工具前缀是 `persona_*`——它描述的是「记的是人格数据」，不是产品名。
+> 插件叫「人格」，配置、数据目录、接口也统一用 personality 命名：`$DSH_HOME/personality.json`、`~/.personality`、`/dsh-personality/config`。只有内部数据模型还叫 *persona*（人格），所以工具前缀是 `persona_*`——它描述的是「记的是人格数据」，不是产品名。
 
 或在 DSH 里用 `plugin_manager install_bundle` / 插件市场装进 current profile。
 装完重启 DSH，插件会自己出现（`cordis.patch.yml` 里 insert 了 `persona`，不带 config，方便你在设置页改）。
@@ -65,13 +65,13 @@ npm install "D:/01_Code/github/dsh-leinao"
 ## 数据在哪
 
 ```
-~/.leinao/                         ← 数据仓库（可以 git 同步、可以备份）
+~/.personality/                         ← 数据仓库（可以 git 同步、可以备份）
   journal/
     <deviceId>/
       2026-11.jsonl               ← 唯一真源：事件流，每台设备只写自己目录
   .gitattributes / .gitignore     ← 自动创建
 
-$DSH_HOME/leinao/                 ← 派生 / 本机私有不入库
+$DSH_HOME/personality/                 ← 派生 / 本机私有不入库
   device.json                     ← 本机 id
   state.json                      ← 重放缓存（journal 变了自动重建）
   view/PROFILE.md                 ← 人话版状态
@@ -92,11 +92,11 @@ $DSH_HOME/leinao/                 ← 派生 / 本机私有不入库
 
 ## 配置
 
-放 `$DSH_HOME/leinao.json`（默认 `~/.dsh/leinao.json`），只写你想改的键，其余用默认值：
+放 `$DSH_HOME/personality.json`（默认 `~/.dsh/personality.json`），只写你想改的键，其余用默认值：
 
 ```json
 {
-  "dataDir": "~/.leinao",
+  "dataDir": "~/.personality",
   "journal": { "git": true, "push": false, "remote": "" },
   "mood": { "debounceMs": 2000, "halfLifeHours": 6 },
   "memory": { "indexMaxLines": 12, "foldEveryTurns": 30 }
@@ -106,8 +106,8 @@ $DSH_HOME/leinao/                 ← 派生 / 本机私有不入库
 | 键 | 默认 | 说明 |
 |---|---|---|
 | `enabled` | `true` | 关掉后插件完全不介入 |
-| `dataDir` | `~/.leinao` | 数据目录（git 仓库根） |
-| `deviceId` | 自动 | 本机 id，写进 `$DSH_HOME/leinao/device.json`；一般别手填 |
+| `dataDir` | `~/.personality` | 数据目录（git 仓库根） |
+| `deviceId` | 自动 | 本机 id，写进 `$DSH_HOME/personality/device.json`；一般别手填 |
 | `userName` | `老大` | 默认怎么称呼用户；出生（seed）时它自己问到的称呼优先 |
 | `journal.git` | `true` | 是否在数据目录做 git 提交 |
 | `journal.push` | `false` | 是否 push 到远端（远端要你自己先配好） |
@@ -166,22 +166,22 @@ $DSH_HOME/leinao/                 ← 派生 / 本机私有不入库
 | `basis.checkMinutes` | `60` | 多久巡一次（0 = 不巡） |
 | `basis.maxReviews` | `1` | 一次最多让模型复核几条（0 = 只标记不复核） |
 
-环境变量：`DSH_LEINAO_DIR`（换数据目录）、`DSH_LEINAO_CONFIG`（换配置文件路径）。
+环境变量：`DSH_PERSONALITY_DIR`（换数据目录）、`DSH_PERSONALITY_CONFIG`（换配置文件路径）。
 
 边界情况按"宁可少做"处理：被 `enabled: false` 关掉时不注册任何东西；目录写不进去就一直 warn，不会让一轮对话失败。
 
 ## 设置页
 
-DSH 设置里会多一张「类脑」卡片（`client/client.js`，由宿主模块加载器直接加载，不打包）：
+DSH 设置里会多一张「人格」卡片（`client/client.js`，由宿主模块加载器直接加载，不打包）：
 
 - 九组：基本 / 主动开口 / 记忆索引 / 整理旧记忆 / 写记忆提醒 / 对话检索 / 注入 / 心情 / 日记与同步；顶部一条运行状态（阶段、轮次、记忆条数、心情数值、数据目录、配置文件），下面「记忆图谱」与「记忆健康」两张卡片。
 - 宽屏是顶部横向目录（带未保存计数），一次只显示当前组；窄屏自动退回单栏手风琴；
 - 「基本」组里的「默认称呼」就是 `userName`：出生时它问到的称呼优先，这里只是兜底；
 - 顶部有搜索框（按标签 / 键名 / 说明过滤，命中项自动展开）与「高级」开关：阈值、半衰期、节流这类内部参数默认收起，搜索时仍能找到；窄屏另有一排分组锚点；
 - 图谱与健康默认折叠成一行摘要（页数 / 关系数 / 健康分），点开才展开；
-- 只写你改过的键：保存时把 diff 发给宿主，宿主合并进 `$DSH_HOME/leinao.json`，**不会把默认值钉死**。
+- 只写你改过的键：保存时把 diff 发给宿主，宿主合并进 `$DSH_HOME/personality.json`，**不会把默认值钉死**。
 - 保存后立刻热重载，多数项下一轮生效；`enabled` / `dataDir` / `deviceId` / `journal.git` / `memory.recallEnabled` / `memory.embedding.*` 标了「重启」，要等下次 DSH 启动。
-- 后端是 `src/settings.js` 注册的同源接口 `GET/PUT /dsh-leinao/config`：白名单、类型/范围校验、原子写（tmp + rename），只接受本机回环来源；数值超范围会被夹到区间里。
+- 后端是 `src/settings.js` 注册的同源接口 `GET/PUT /dsh-personality/config`：白名单、类型/范围校验、原子写（tmp + rename），只接受本机回环来源；数值超范围会被夹到区间里。
 - 设置页里的行与 `src/settings.js` 的 `EDITABLE` 一一对应，新增配置项要两边一起加（`test/settings.test.js` 会盯着白名单）。
 
 ---
@@ -325,7 +325,7 @@ basis: "src/memory.js#strengthOf"
 工作记录换一条路：**只要真的动了手，就自动留一笔**。
 
 - 采集点是宿主的 `tools/result` 事件（一次工具调用结束），只认真的改动：写文件、跑命令、查网页、派子 agent、排定时任务；读文件、grep、`persona_*` 这类不算；
-- 动作先按会话攒在内存里，回合结束（`agent/turn-stopping`）才落盘，落成一条 page：`worklog/<YYYY-MM-DD>/<仓库目录名>`，标题 `11-23 · dsh-leinao`，标签「工作记录」，权重 3（冷记忆，不抢占索引）；
+- 动作先按会话攒在内存里，回合结束（`agent/turn-stopping`）才落盘，落成一条 page：`worklog/<YYYY-MM-DD>/<仓库目录名>`，标题 `11-23 · dsh-personality`，标签「工作记录」，权重 3（冷记忆，不抢占索引）；
 - 正文是结构化的几行：`- 09:05 改 worklog.js；跑 npm test`。同一天同一个仓库再来一轮，就往后追加，不会一天散成几十条；
 - 一轮里没动过手（只是聊天、只是查记忆），一条都不写；少于 `worklog.minActions` 步也不写；
 - 不推断语义、不额外发请求、不花钱 —— 它记的是「做过什么」，不是「为什么做」；
@@ -381,7 +381,7 @@ basis: "src/memory.js#strengthOf"
 字面检索抓不住「啰嗦 → 太长」这种同义词。想要语义召回，可以接一个 OpenAI 兼容的 embedding 服务：
 
 1. 设置页「记忆」组里打开「向量检索」，填 `baseUrl`（如 `https://api.siliconflow.cn/v1` 或本机 `http://127.0.0.1:11434/v1`）和 `model`（如 `BAAI/bge-m3`）；
-2. 密钥只从环境变量读：`DSH_LEINAO_EMBED_KEY`（不写进设置文件、不进 git）；
+2. 密钥只从环境变量读：`DSH_PERSONALITY_EMBED_KEY`（不写进设置文件、不进 git）；
 3. 重启 DSH。之后新消息会异步补向量，存 `<dataDir>/index/vectors.json`（旁路文件，删了会自动重建）。
 
 - 检索时字面 BM25 和向量结果用 RRF 融合，各取所长；接口失败、超时、没算好，都静默退回纯字面，不挡对话；
@@ -395,7 +395,7 @@ basis: "src/memory.js#strengthOf"
 
 - 每条都能删，顶部有「清空观察」（两步确认）；
 - 删除不是改文件，而是记一条事件（`observation-drop` / `observation-clear` / `forget`），journal 里留痕，重放能重建；
-- 接口：`GET /dsh-leinao/user-model` 读，`POST` 传 `{action: 'drop-observation', key}` / `{action: 'clear-observations'}` / `{action: 'forget-page', path}`；
+- 接口：`GET /dsh-personality/user-model` 读，`POST` 传 `{action: 'drop-observation', key}` / `{action: 'clear-observations'}` / `{action: 'forget-page', path}`；
 - 同一份内容还会写进 `view/USER.md`，可以整份拷走。
 
 ## 导出 / 换机
@@ -404,7 +404,7 @@ basis: "src/memory.js#strengthOf"
 
 1. 把人格、性格、关系、记忆写成 `view/EXPORT.md`（给人看）；
 2. 把用户模型单独写成 `view/USER.md`（可以只拷这一份）；
-3. 打一个整包：`view/exports/leinao-<时间戳>.zip`，里面有 `manifest.json`、`PROFILE.md`、`USER.md`、`state.json` 和整个 `journal/`。
+3. 打一个整包：`view/exports/personality-<时间戳>.zip`，里面有 `manifest.json`、`PROFILE.md`、`USER.md`、`state.json` 和整个 `journal/`。
 
 换机器时把 zip 解开、把 `journal/` 放进新的 `dataDir`，启动后插件会重放 journal 自己重建状态——`state.json` 只是缓存，丢了不心疼。zip 是手写的（store / deflate 两种方式，零第三方依赖），只留最近 `keep=10` 份，旧的自动清。
 
@@ -417,7 +417,7 @@ basis: "src/memory.js#strengthOf"
 - 连线就是 `links` 互链，没有关系的页就是球面上的孤点；
 - 拖动旋转、滚轮 0.55–2.6 倍缩放、点节点看标题 / 路径 / 强度 / 摘要 / 标签；
 - 搜索框按标题 / 路径 / 标签过滤，命中的点描橙圈、其余变暗，回车或点结果会把那个点转到正前方（480ms 缓动）；
-- 最多画 150 个节点（按强度挑），点「刷新」现算；数据走同源 `GET /dsh-leinao/graph`，不落盘、不缓存；
+- 最多画 150 个节点（按强度挑），点「刷新」现算；数据走同源 `GET /dsh-personality/graph`，不落盘、不缓存；
 - 零依赖：canvas 手绘，不引第三方图库，也不额外发模型请求。
 
 ## 记忆健康
@@ -441,13 +441,13 @@ basis: "src/memory.js#strengthOf"
 - **有节奏**：两次之间随机 40–120 分钟；第一个空闲点只校准节奏、不开口；一次会话最多 2 次；
 - **有素材才说**：只从强度 ≥ 0.35 的 `self` 记忆里挑，越久没被想起越优先；同一条 14 天内不再提；挑不出来就不说话——沉默比硬找话更像人；
 - **有礼貌**：发之前抢 `$DSH_HOME/proactive-cooldown.json`（`{version:1, speaker, at}`，原子写）；别的主动插件刚说过话，这一轮就让掉；
-- **不额外花钱**：消息以 `user` 角色投进当前会话（`source.kind = 'plugin:leinao'`），由正在跑的模型自己决定接不接，插件不发额外请求。
+- **不额外花钱**：消息以 `user` 角色投进当前会话（`source.kind = 'plugin:personality'`），由正在跑的模型自己决定接不接，插件不发额外请求。
 
 关掉：`proactive.enabled: false`，或设置页「主动开口 → 允许主动开口」。
 
 **单个会话 / 工作区的开关**（全局仍开着，只让这一处安静）：
 
-对话输入框左边有一个「● 类脑」小按钮，点开分两组：
+对话输入框左边有一个「● 人格」小按钮，点开分两组：
 
 - **本会话**：开 / 关。只影响当前这个会话；
 - **此工作区默认**：开 / 关。对这个目录以后新建的会话都生效。
@@ -458,15 +458,15 @@ basis: "src/memory.js#strengthOf"
 命令也行：
 
 ```
-/leinao proactive status          # 看本会话是开还是关、有没有显式覆盖
-/leinao proactive off             # 本会话别主动开口
-/leinao proactive on              # 恢复
-/leinao proactive clear           # 清掉覆盖，回到全局默认
-/leinao proactive workspace off   # 这个工作区以后默认关
-/leinao proactive workspace on    # 这个工作区以后默认开
+/personality proactive status          # 看本会话是开还是关、有没有显式覆盖
+/personality proactive off             # 本会话别主动开口
+/personality proactive on              # 恢复
+/personality proactive clear           # 清掉覆盖，回到全局默认
+/personality proactive workspace off   # 这个工作区以后默认关
+/personality proactive workspace on    # 这个工作区以后默认开
 ```
 
-覆盖记在 `$DSH_HOME/leinao-sessions.json`（`{version:1, sessions:{[会话id]:{…}}, workspaces:{[目录]:{…}}}`）；
+覆盖记在 `$DSH_HOME/personality-sessions.json`（`{version:1, sessions:{[会话id]:{…}}, workspaces:{[目录]:{…}}}`）；
 会话条目按 `proactive.sessionTtlDays` 过期清理，工作区条目是长期偏好、不参与过期。
 
 ## 工具
@@ -501,7 +501,7 @@ basis: "src/memory.js#strengthOf"
 同步 = 两台机器各自 `git push` / `git pull`，或
 
 ```bash
-cd ~/.leinao && git remote add origin git@github.com:you/leinao-data.git && git push -u origin main
+cd ~/.personality && git remote add origin git@github.com:you/personality-data.git && git push -u origin main
 ```
 
 然后把 `journal.push` 打开，插件就会在提交后顺手尝试 push。
@@ -512,6 +512,13 @@ cd ~/.leinao && git remote add origin git@github.com:you/leinao-data.git && git 
 - **v0.3**：跨端合并后的冲突体检、更多设备体验优化。
 
 ## 更新记录
+
+### v0.3.0 — 2026-12-14
+
+- **改名**：`dsh-leinao` → `dsh-personality`，显示名统一为「人格」；包名、设置接口、复核命令、日志前缀、配置与数据目录一起换。
+- 配置 `$DSH_HOME/leinao.json` → `$DSH_HOME/personality.json`；数据 `~/.leinao` → `~/.personality`；会话开关 `leinao-sessions.json` → `personality-sessions.json`；设备目录 `$DSH_HOME/leinao/` → `$DSH_HOME/personality/`。
+- 环境变量 `DSH_LEINAO_CONFIG` / `DSH_LEINAO_DIR` → `DSH_PERSONALITY_CONFIG` / `DSH_PERSONALITY_DIR`。
+- 升级时把这些旧路径手动改到新名字（或复制一份）即可，journal 格式没变，历史不用迁移。
 
 ### v0.2.4 — 2026-12-14
 
@@ -578,7 +585,7 @@ cd ~/.leinao && git remote add origin git@github.com:you/leinao-data.git && git 
 
 ### v0.1.3 — 2026-11-23
 
-- 包名从 `dsh-plugin-leinao` 改成 `dsh-leinao`（DSH 不要求 `dsh-plugin-` 前缀；列表里显示的就是包名，短一点更清楚）。客户端模块名、`cordis.patch.yml` 的 insert name 同步改；profile 里的依赖键与链接要跟着改，改完重启 DSH。
+- 包名从 `dsh-plugin-personality` 改成 `dsh-personality`（DSH 不要求 `dsh-plugin-` 前缀；列表里显示的就是包名，短一点更清楚）。客户端模块名、`cordis.patch.yml` 的 insert name 同步改；profile 里的依赖键与链接要跟着改，改完重启 DSH。
 
 ### v0.1.2 — 2026-11-23
 
@@ -600,7 +607,7 @@ cd ~/.leinao && git remote add origin git@github.com:you/leinao-data.git && git 
 - **心情**：愉悦 / 精力 / 紧绷三维，默认 6 小时半衰，启发式情绪标签，六档语气注入。
 - **关系**：`生疏 → 熟络 → 亲近 → 信任` 四级台阶；升级要 30 轮 + 3 天且无未解疙瘩，退级掉一级并留疙瘩；道歉 / 示好会把它一点点浇凉（`mend`）。
 - **记忆**：`page` / `recall` / `fold` / `forget` / `observation` 事件，索引每轮 ≤3 行 / 300 字，召回取全文，整理只提醒、由对话里的模型决定怎么压，软删保留原文；`subject` 把人格记忆和用户模型分开，后者单独投影成 `view/USER.md`。
-- **设置页**：DSH 设置里的「类脑 · 人格」卡片，七组可折叠配置、白名单校验、保存后热重载、需重启项有标记。
+- **设置页**：DSH 设置里的「人格 · 人格」卡片，七组可折叠配置、白名单校验、保存后热重载、需重启项有标记。
 - **主动开口**：空闲时从旧记忆里挑一条主动说一句；有节奏、有上限、有跨插件冷却，挑不出合适的就沉默。
 - **本地 git**：不交互、离线可写、`pull --rebase` 失败只退避不强推；commit / push 各自防抖。
 

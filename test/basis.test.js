@@ -13,7 +13,7 @@ import {
   pickChecks,
 } from '../src/basis.js'
 
-const repo = () => mkdtempSync(join(tmpdir(), 'leinao-basis-'))
+const repo = () => mkdtempSync(join(tmpdir(), 'personality-basis-'))
 
 test('basis: 依据指针丢掉行号、留下路径和符号', () => {
   assert.deepEqual(

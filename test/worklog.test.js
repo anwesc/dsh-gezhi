@@ -67,11 +67,11 @@ test('mergeWorklog 追加多轮记录，超长只留最近的整行', () => {
 })
 
 test('worklogPath / worklogSlug 给出稳定的路径', () => {
-  assert.equal(worklogSlug('Dsh-Leinao'), 'dsh-leinao')
+  assert.equal(worklogSlug('Dsh-Personality'), 'dsh-personality')
   assert.equal(worklogSlug('我的 项目!!'), 'workspace')
   assert.equal(worklogSlug(''), 'workspace')
 
   const at = new Date(2026, 10, 23, 9, 5, 0).getTime()
-  assert.equal(worklogPath('D:\\01_Code\\github\\dsh-leinao', at), 'worklog/2026-11-23/dsh-leinao')
+  assert.equal(worklogPath('D:\\01_Code\\github\\dsh-personality', at), 'worklog/2026-11-23/dsh-personality')
   assert.equal(worklogPath('', at), 'worklog/2026-11-23/workspace')
 })

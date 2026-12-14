@@ -1,9 +1,9 @@
 /**
- * 配置：默认值 + $DSH_HOME/leinao.json 覆盖。
+ * 配置：默认值 + $DSH_HOME/personality.json 覆盖。
  *
  * 刻意不用 schemastery：一个小插件只需要一个 JSON 文件，少一个运行时依赖。
- * 读取顺序：默认值 ← $DSH_HOME/leinao.json（或 DSH_LEINAO_CONFIG 指定） ← 行内 config。
- * 环境变量 DSH_LEINAO_DIR 可直接改数据目录（测试用）。
+ * 读取顺序：默认值 ← $DSH_HOME/personality.json（或 DSH_PERSONALITY_CONFIG 指定） ← 行内 config。
+ * 环境变量 DSH_PERSONALITY_DIR 可直接改数据目录（测试用）。
  */
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -12,10 +12,10 @@ import { join, resolve } from 'node:path'
 export const DEFAULT_CONFIG = {
   enabled: true,
   /** 数据目录（git 仓库）：跨端同步的就是它 */
-  dataDir: join(homedir(), '.leinao'),
+  dataDir: join(homedir(), '.personality'),
   /** DSH home；留空自动取 $DSH_HOME 或 ~/.dsh */
   dshHome: '',
-  /** 设备 id；留空自动生成并写入 $DSH_HOME/leinao/device.json */
+  /** 设备 id；留空自动生成并写入 $DSH_HOME/personality/device.json */
   deviceId: '',
   /** 默认怎么称呼用户；seed 时问到的 user_call 优先，这里只是兜底 */
   userName: '老大',
@@ -163,11 +163,11 @@ export function resolveDshHome(config = {}, env = process.env) {
   return join(homedir(), '.dsh')
 }
 
-/** 配置文件位置：DSH_LEINAO_CONFIG 优先，否则 $DSH_HOME/leinao.json。设置页要用同一个路径。 */
+/** 配置文件位置：DSH_PERSONALITY_CONFIG 优先，否则 $DSH_HOME/personality.json。设置页要用同一个路径。 */
 export function configFilePath(config = {}, env = process.env) {
-  const explicit = env.DSH_LEINAO_CONFIG
+  const explicit = env.DSH_PERSONALITY_CONFIG
   if (explicit) return resolve(explicit)
-  return join(resolveDshHome(config, env), 'leinao.json')
+  return join(resolveDshHome(config, env), 'personality.json')
 }
 
 export function loadConfig(inline = {}, env = process.env) {
@@ -179,12 +179,12 @@ export function loadConfig(inline = {}, env = process.env) {
   } catch (error) {
     if (error?.code !== 'ENOENT') {
       // 配置坏了不应该让插件起不来：退回默认值，并在启动日志里留一条。
-      console.warn(`[leinao] 读取 ${file} 失败，使用默认配置：${error.message}`)
+      console.warn(`[personality] 读取 ${file} 失败，使用默认配置：${error.message}`)
     }
   }
   const merged = mergeConfig(mergeConfig(DEFAULT_CONFIG, fromFile), inline)
   merged.dshHome = dshHome
-  if (env.DSH_LEINAO_DIR) merged.dataDir = env.DSH_LEINAO_DIR
+  if (env.DSH_PERSONALITY_DIR) merged.dataDir = env.DSH_PERSONALITY_DIR
   merged.dataDir = resolve(String(merged.dataDir).replace(/^~(?=$|[\\\\/])/, homedir()))
   /** 实际读到的配置文件；设置页写回同一处 */
   merged.configFile = file

@@ -110,7 +110,7 @@ export function writeExportZip(dataDir, state, nowMs = Date.now(), options = {})
 
   const { files, manifest } = buildExportFiles(dataDir, state, nowMs, options)
   const buffer = buildZip(files, new Date(nowMs))
-  const file = join(dir, `leinao-${exportStamp(nowMs)}.zip`)
+  const file = join(dir, `personality-${exportStamp(nowMs)}.zip`)
   writeFileSync(file, buffer)
 
   pruneExports(dir, Number(options.keep ?? EXPORT.keep))
@@ -122,7 +122,7 @@ function pruneExports(dir, keep) {
   let files = []
   try {
     files = readdirSync(dir)
-      .filter((name) => /^leinao-.*\.zip$/.test(name))
+      .filter((name) => /^personality-.*\.zip$/.test(name))
       .map((name) => ({ name, at: safeMtime(join(dir, name)) }))
       .sort((a, b) => b.at - a.at)
   } catch {

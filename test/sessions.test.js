@@ -10,9 +10,9 @@ const DAY = 86400000
 const NOW = Date.parse('2026-11-10T12:00:00+08:00')
 
 function withDir(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'leinao-sessions-'))
+  const dir = mkdtempSync(join(tmpdir(), 'personality-sessions-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  return join(dir, 'leinao-sessions.json')
+  return join(dir, 'personality-sessions.json')
 }
 
 test('SessionGate：默认不覆盖；设了 off 只影响这个会话，clear 能回到默认', (t) => {
@@ -75,9 +75,9 @@ test('SessionGate：过期条目在加载时清掉，坏文件当空处理', (t)
 })
 
 test('SessionGate：没有文件时写入会建目录，路径为空时安静地不写', (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'leinao-sessions-'))
+  const dir = mkdtempSync(join(tmpdir(), 'personality-sessions-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const path = join(dir, 'nested', 'leinao-sessions.json')
+  const path = join(dir, 'nested', 'personality-sessions.json')
   const gate = new SessionGate({ path, ttlDays: 0, now: () => NOW })
   assert.equal(gate.setOverride('s1', true), true)
   assert.equal(JSON.parse(readFileSync(path, 'utf8')).sessions.s1.proactive, true)
