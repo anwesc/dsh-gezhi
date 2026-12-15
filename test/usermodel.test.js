@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import { applyEvent, emptyState } from '../src/replay.js'
+import { observationLines, observationStats } from '../src/observations.js'
 import { buildUserModel } from '../src/userModel.js'
 
 const at = '2026-11-01T10:00:00.000Z'
@@ -27,6 +28,16 @@ test('observation-drop 删掉一条观察，observation-clear 清空', () => {
 
   applyEvent(state, { kind: 'observation-clear', at })
   assert.deepEqual(Object.keys(state.observations), [])
+})
+
+test('提示词、统计和用户模型对缺值及 0.5 边界的判断一致', () => {
+  // 直接构造状态，避免重放时自动补齐置信度。
+  for (const [confidence, confident] of [[undefined, false], [null, false], [0.49, false], [0.5, true]]) {
+    const state = { observations: { 作息: { key: '作息', value: '常熬夜', confidence } } }
+    assert.deepEqual(observationLines(state), [confident ? '- 作息：常熬夜' : '- 作息：常熬夜（不太确定）'])
+    assert.equal(observationStats(state).confident, Number(confident))
+    assert.equal(buildUserModel(state).counts.confident, Number(confident))
+  }
 })
 
 test('buildUserModel 只收可见的 user 页，按更新时间倒序', () => {

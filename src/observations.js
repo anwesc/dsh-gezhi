@@ -31,17 +31,22 @@ export function observationList(state) {
   })
 }
 
+/** 读取已有状态时，缺少置信度的观察不算「较确定」。 */
+export function isConfidentObservation(item) {
+  return (item.confidence ?? 0) >= 0.5
+}
+
 /** 注入用：一行一条，低置信度的标出来，别当事实 */
 export function observationLines(state, { limit = OBSERVATION.maxLines } = {}) {
   return observationList(state)
     .slice(0, Math.max(0, limit))
-    .map((item) => `- ${item.key}：${item.value}${(item.confidence ?? 1) < 0.5 ? '（不太确定）' : ''}`)
+    .map((item) => `- ${item.key}：${item.value}${isConfidentObservation(item) ? '' : '（不太确定）'}`)
 }
 
 export function observationStats(state) {
   const all = Object.values(state?.observations ?? {})
   return {
     count: all.length,
-    confident: all.filter((item) => (item.confidence ?? 0) >= 0.5).length,
+    confident: all.filter(isConfidentObservation).length,
   }
 }

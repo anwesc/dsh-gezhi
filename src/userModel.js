@@ -5,7 +5,7 @@
  * 这样 UI 上删掉的东西在 journal 里也留痕，重放能重建。
  */
 import { isVisible, subjectOf } from './memory.js'
-import { observationList } from './observations.js'
+import { isConfidentObservation, observationList } from './observations.js'
 
 export const USER_MODEL = { maxPages: 50 }
 
@@ -35,7 +35,7 @@ export function buildUserModel(state) {
     pages,
     counts: {
       observations: observations.length,
-      confident: observations.filter((item) => item.confidence >= 0.5).length,
+      confident: observations.filter(isConfidentObservation).length,
       pages: pages.length,
     },
   }
