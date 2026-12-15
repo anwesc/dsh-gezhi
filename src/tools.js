@@ -99,10 +99,12 @@ export function registerPersonaTools(ctx, defineTool, rt) {
         `历史检索：${debug.skipped ? `跳过（${debug.skipped}）` : debug.project ? '当前项目及本会话旧消息' : '当前会话'}`,
         ...(debug.skipped ? [] : [
           `历史候选：${debug.candidates}；字面命中：${debug.bmHits}；向量命中：${debug.vectorHits}`,
+          `近期回答排除：${debug.recentExcluded}；弱向量过滤：${debug.weakVectors}；低收益过滤：${debug.lowValue}`,
           `去重过滤：${debug.deduped}；选中：${debug.finalHits}`,
         ]),
+        `跨轮过滤：${debug.crossTurn}；跨渠道过滤：${debug.crossChannel}；情节去重：${debug.episodeDuplicates}`,
         `【相关】最终注入：${debug.injected}${debug.finalHits > debug.injected ? '（预算裁剪）' : ''}`,
-        `【上次】情节命中：${debug.episodes}；最终注入：${debug.episodeInjected}${debug.episodes > debug.episodeInjected ? '（预算裁剪）' : ''}`,
+        `【上次】情节命中：${debug.episodes}；最终注入：${debug.episodeInjected}${debug.episodeSelected > debug.episodeInjected ? '（预算裁剪）' : ''}`,
       ].join('\n'))
     },
   }))

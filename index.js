@@ -37,7 +37,7 @@ import { foldCandidates, isVisible, memoryIndex, memoryStats, strengthOf, trunca
 import { band, baseline, decay, moodSummary } from './src/mood.js'
 import { AUTO, autoDraft, detectMemorySignal, hasSensitive, nudgeLine, shouldNudge } from './src/remind.js'
 import { createMessageIndex, recallLinesDetailed, scopeIndex } from './src/indexer.js'
-import { beginQuery, createRecallContexts } from './src/recallContext.js'
+import { beginQuery, createRecallContexts, createRecallFilter } from './src/recallContext.js'
 import { createEmbedder } from './src/embed.js'
 import { loadVectors, searchVectors, syncVectors } from './src/vectors.js'
 import { buildGraph } from './src/graph.js'
@@ -322,7 +322,7 @@ export function apply(ctx, inlineConfig = {}) {
 
   // ── 对话索引 ─────────────────────────────────────────────────────────
   const messageIndexNow = createMessageIndex()
-  function recallFor(session, entry) {
+  function recallFor(session, entry, acceptHistory) {
     const { query, kind } = entry
     let skipped = ''
     if (!query.text) skipped = kind === 'ack' ? '确认语' : '无有效主题'
@@ -333,7 +333,7 @@ export function apply(ctx, inlineConfig = {}) {
       session?.header?.id ?? session?.id, query.messageId)
     const vectorHits = query.vector
       ? searchVectors(vectorStore, query.vector, undefined, new Set(index.docs.map(doc => doc.id))) : []
-    return recallLinesDetailed(index, query.text, cfg.memory, { vectorHits })
+    return recallLinesDetailed(index, query.text, cfg.memory, { vectorHits, acceptHistory })
   }
 
   /**
@@ -580,12 +580,14 @@ export function apply(ctx, inlineConfig = {}) {
         const nudge = entry.pendingNudge ? nudgeLine(entry.pendingNudge) : ''
         entry.pendingNudge = null
         const reminder = foldReminder(state, now)
-        const { text: recall, ...counts } = recallFor(session, entry)
+        const filter = createRecallFilter(entry)
+        const { text: recall, ...counts } = recallFor(session, entry, filter.acceptHistory)
         const options = { reminder, nudge, mood: cfg.mood, userName: cfg.userName }
         // 这句话聊到过的旧情节：给一行「上次聊到」，比只给记忆目录更有上下文
         const episodeHits = lastCue ? findEpisodes(state, lastCue, { nowMs: now, limit: 2, minScore: 0.34 }) : []
-        if (episodeHits.length) {
-          options.episode = `【上次】${episodeHits.map((item) => episodeRecallLine(item, now)).join('；')}`
+        const selectedEpisodes = episodeHits.filter(filter.acceptEpisode)
+        if (selectedEpisodes.length) {
+          options.episode = `【上次】${selectedEpisodes.map((item) => episodeRecallLine(item, now)).join('；')}`
         }
         options.loop = loopHint(state, now)
         // 预算裁剪交给 buildInjection：按段落优先级丢，超了也是先丢提醒、再丢情节、最后才硬截
@@ -597,12 +599,13 @@ export function apply(ctx, inlineConfig = {}) {
         })
         // 两段均整块裁剪。只保存本插件最终返回的计数，不保存提示词或候选原文。
         if (entry.turn && state.phase === 'active') {
+          const injected = recall && prompt.includes(recall) ? counts.finalHits : 0
+          const episodeInjected = options.episode && prompt.includes(options.episode) ? selectedEpisodes.length : 0
+          filter.finish(injected > 0, episodeInjected > 0)
           entry.debug = {
-            ...counts, turn: entry.turn, kind: entry.kind, topicTurn: entry.query.turn,
+            ...counts, ...filter.counts, turn: entry.turn, kind: entry.kind, topicTurn: entry.query.turn,
             project: entry.project, at: new Date(now).toISOString(),
-            injected: recall && prompt.includes(recall) ? counts.finalHits : 0,
-            episodes: episodeHits.length,
-            episodeInjected: options.episode && prompt.includes(options.episode) ? episodeHits.length : 0,
+            injected, episodes: episodeHits.length, episodeSelected: selectedEpisodes.length, episodeInjected,
           }
         }
         return prompt

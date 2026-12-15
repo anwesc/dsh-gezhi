@@ -149,9 +149,28 @@ test('诊断：选中不等于通过预算裁剪；关闭检索不误报零命�
   send('a', '索引重建需要排队')
   assert.doesNotMatch(send('a', '索引重建需要多久'), /【相关】/)
   assert.match(await inspect('a'), /选中：1[\s\S]*【相关】最终注入：0（预算裁剪）/)
+  send('a', '继续')
+  assert.match(await inspect('a'), /选中：1[\s\S]*跨轮过滤：0[\s\S]*最终注入：0（预算裁剪）/)
   const disabled = await debugFixture(t, { memory: { recallEnabled: false } })
   disabled.send('a', '索引重建')
   assert.match(await disabled.inspect('a'), /跳过（历史召回已关闭）/)
+})
+
+test('连续继承：同轮刷新不丢片段，跨轮只补新内容，明确重问重置去重', async t => {
+  const { send, inspect, ctx } = await debugFixture(t, { memory: { recallMaxLines: 1 } })
+  const query = '索引重建需要多久'
+  send('a', '索引重建需要排队')
+  assert.match(send('b', query), /需要排队/)
+  const refresh = () => ctx.prompt.text({ session: { header: { id: 'b', cwd: '/work/demo' } } })
+  assert.match(refresh(), /需要排队/)
+  assert.doesNotMatch(send('b', '继续'), /【相关】/)
+  assert.match(await inspect('b'), /跨轮过滤：1[\s\S]*【相关】最终注入：0/)
+  assert.doesNotMatch(send('b', '继续下一步'), /【相关】/)
+  send('a', '索引重建耗时三秒')
+  assert.match(send('b', '可以，继续'), /耗时三秒/)
+  assert.match(refresh(), /耗时三秒/)
+  assert.doesNotMatch(send('b', '继续'), /【相关】/)
+  assert.match(send('b', query), /【相关】/)
 })
 
 test('plugin: 出生前注入引导，出生后注入人格与档位', async (t) => {
@@ -672,7 +691,7 @@ test('plugin: 回合结束把攒下的对话收成一段情节', async (t) => {
   assert.match(Object.values(state.episodes)[0].title, /记忆索引/)
 })
 
-test('情节接进注入：这句话聊到过的旧情节给一行「上次」', async (t) => {
+async function episodeRecallFixture(t, recallEnabled) {
   const agent = {
     id: 'agent-epi-recall',
     session: { id: 's-epi-recall', header: { id: 's-epi-recall' } },
@@ -695,7 +714,7 @@ test('情节接进注入：这句话聊到过的旧情节给一行「上次」',
     for (const dispose of agentDisposers) dispose?.()
   })
 
-  const { ctx } = setup(t, { episode: { gapMinutes: 0, minMessages: 1 } }, (fake) => {
+  const { ctx } = setup(t, { memory: { recallEnabled }, episode: { gapMinutes: 0, minMessages: 1 } }, (fake) => {
     fake.agents = { list: () => [agent], roots: () => [agent], get: (id) => (id === agent.id ? agent : undefined) }
   })
   ctx.handlers.get('agent/created')({ agent })
@@ -707,12 +726,34 @@ test('情节接进注入：这句话聊到过的旧情节给一行「上次」',
   for (const handler of agentHandlers.get('agent/turn-stopping') ?? []) handler()
   await wait(40)
 
-  // 第二句换了说法但聊的是同一件事：注入里应该带上「上次」
+  // 第二句换了说法但聊的是同一件事。
   fire({ id: 's-epi-recall' }, { type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: '情节层的切段逻辑还要改' }] } })
   await wait(20)
-  const text = ctx.prompts.persona.text({ session: { id: 's-epi-recall' } })
+  const prompt = () => ctx.prompts.persona.text({ session: agent.session })
+  const inspect = () => ctx.registered.find(tool => tool.name === 'persona_recall_debug').execute({}, { agent: { id: agent.session.id } })
+  return { prompt, inspect, next: () => fire(agent.session, { type: 'user/message', data: { source: { kind: 'user' }, content: '继续' } }) }
+}
+
+test('同一片段在相关和上次都命中时只注入历史，诊断不误报预算裁剪', async t => {
+  const { prompt, inspect } = await episodeRecallFixture(t, true)
+  const text = prompt()
+  assert.match(text, /【相关】/)
+  assert.equal(text.match(/情节层怎么切段/g)?.length, 1)
+  assert.doesNotMatch(text, /【上次】/)
+  const debug = await inspect()
+  assert.match(debug, /跨渠道过滤：1/)
+  assert.match(debug, /情节命中：1；最终注入：0/)
+  assert.doesNotMatch(debug, /预算裁剪/)
+})
+
+test('关闭历史检索时仍有「上次」，连续继承不重复显示旧情节', async t => {
+  const { prompt, inspect, next } = await episodeRecallFixture(t, false)
+  const text = prompt()
   assert.match(text, /【上次】/)
   assert.match(text, /情节层怎么切段/)
+  next()
+  assert.doesNotMatch(prompt(), /情节层怎么切段/)
+  assert.match(await inspect(), /跨轮过滤：1/)
 })
 
 test('plugin: 索引满了，不调模型也会把同标签的页合成摘要', async (t) => {

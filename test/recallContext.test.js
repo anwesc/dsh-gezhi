@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { beginQuery, createRecallContexts } from '../src/recallContext.js'
+import { beginQuery, createRecallContexts, createRecallFilter } from '../src/recallContext.js'
+import { episodeRecallLine } from '../src/episode.js'
 import { buildIndex, recallLines } from '../src/indexer.js'
 import { memoryIndex } from '../src/memory.js'
 
@@ -48,6 +49,52 @@ test('向量和字面召回都排除当前 ID', () => {
   const text = '插件审查优化方案'
   const index = buildIndex([{ id: 'now', text }])
   assert.equal(recallLines(index, text, {}, { excludeId: 'now', vectorHits: [{ id: 'now' }] }), '')
+})
+
+test('长标题只按展示内容去重，前缀相同但结论不同的历史仍可召回', () => {
+  const entry = createRecallContexts()({ id: 'a' })
+  const prefix = '索引重建的兼容性测试与发布策略'.repeat(3)
+  const v1 = `${prefix}：采用 v1`
+  const v2 = `${prefix}：采用 v2`
+  const episode = { title: v1, startAt: new Date(0).toISOString() }
+  assert.match(episodeRecallLine(episode, 60000), /…」/)
+  beginQuery(entry, '索引重建')
+  const first = createRecallFilter(entry)
+  assert.ok(first.acceptHistory(v1))
+  assert.equal(first.acceptEpisode(episode), false)
+  assert.equal(first.counts.crossChannel, 1)
+  first.finish(true, false)
+  beginQuery(entry, '继续')
+  const next = createRecallFilter(entry)
+  assert.equal(next.acceptHistory(v1), false)
+  assert.ok(next.acceptHistory(v2))
+  assert.equal(next.acceptEpisode({ ...episode, title: v2 }), false)
+  assert.equal(next.counts.crossTurn, 2)
+})
+
+test('仅展示标题不会屏蔽完整历史；去重不跨会话或工作目录', () => {
+  const get = createRecallContexts()
+  const a = get({ id: 'a' })
+  const b = get({ id: 'b' })
+  const send = (entry, text, project = 'p') => beginQuery(entry, text, null, null, null, project)
+  const title = '索引重建需要先读取日志并且保留旧索引'.repeat(3)
+  send(a, '索引重建')
+  const first = createRecallFilter(a)
+  assert.ok(first.acceptEpisode({ title }))
+  assert.equal(first.acceptEpisode({ title, turns: 2 }), false)
+  assert.equal(first.counts.episodeDuplicates, 1)
+  first.finish(false, true)
+  send(a, '好的')
+  send(a, '继续')
+  const next = createRecallFilter(a)
+  assert.equal(next.acceptEpisode({ title }), false)
+  assert.ok(next.acceptHistory(title))
+  send(b, '索引重建')
+  send(b, '继续')
+  assert.ok(createRecallFilter(b).acceptEpisode({ title }))
+  send(a, '继续', 'other')
+  assert.equal(a.query.text, '')
+  assert.ok(createRecallFilter(a).acceptEpisode({ title }))
 })
 
 test('项目按完整目录段匹配，保留置顶、全局和主动点名的项目', () => {

@@ -12,6 +12,7 @@
  */
 
 import { tokenize } from './indexer.js'
+import { visibleEpisodeTitle } from './recallContext.js'
 
 export const EPISODE = {
   /** 相邻两条消息隔这么久，就当换了新的一段 */
@@ -282,7 +283,7 @@ export function findEpisodes(state, cue, options = {}) {
 /** 一句话交代：上次聊过什么、多久以前。 */
 export function episodeRecallLine(episode, nowMs = Date.now()) {
   if (!episode) return ''
-  const title = clip(episode.title, 40)
+  const title = visibleEpisodeTitle(episode.title)
   const turns = Number(episode.turns ?? 0)
   const turnText = turns > 1 ? `，当时聊了 ${turns} 轮` : ''
   return `「${title}」（${elapsedLabel(Date.parse(episode.startAt), nowMs)}${turnText}）`

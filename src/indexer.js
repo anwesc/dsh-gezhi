@@ -1,9 +1,5 @@
 /**
- * 对话索引：把全量消息存进 journal 之后，用中文二元组做倒排索引。
- *
- * 为什么不用向量：插件拿不到 embedding 接口（只有 systemPrompt / tools / agents），
- * 本地跑模型又太重。二元组字面匹配在同义词上会漏，但零依赖、可重建、够快，
- * 先把「召回范围从整理过的页扩到所有对话」这一步走通。
+ * 对话索引：中文二元组字面检索，可选融合向量结果。自动注入前再按片段价值筛选。
  *
  * 索引不落盘：同一事件数组只追加，换机器、git pull 或乱序重放后重建。
  */
@@ -15,12 +11,11 @@ export const INDEXER = {
   maxTextChars: 2000,
   maxLines: 2,
   minScore: 0.35,
+  minSemanticScore: 0.65,
   snippetChars: 100,
 }
 
 const STOP_SINGLE = new Set('的了是在我你他她它也就都而不吗呢啊吧有和与或这那个上下来去说要会能可以很太更最没'.split(''))
-
-const CJK = /[\u3400-\u9fff]/
 
 /**
  * 中文按二元组切，英文/数字按词切；单字停用词丢掉。
@@ -104,9 +99,27 @@ export function createMessageIndex(options) {
 
 // 共享窗口与词频统计，只让当前项目的候选进入两路排名。无项目的旧消息只认原会话。
 export function scopeIndex(index, project, session, excludeId) {
-  const docs = index.docs.filter(doc => !doc.lowInfo && doc.id !== excludeId && (doc.project
+  const scoped = index.docs.filter(doc => !doc.lowInfo && (doc.project
     ? doc.project === project : Boolean(session && doc.session === session)))
-  return { ...index, docs }
+  // 本会话最近两个实质问题之后的回答通常仍在上下文中。「继续」不推进窗口。
+  // 保留用户原话（当前主题本身除外），不误伤交错写入的其他会话。
+  let start = scoped.length
+  if (session) {
+    let questions = 0
+    for (let i = scoped.length - 1; i >= 0; i--) {
+      if (scoped[i].session !== session || scoped[i].role !== 'user') continue
+      start = i
+      if (++questions === 2) break
+    }
+  }
+  let recentExcluded = 0
+  const docs = scoped.filter((doc, i) => {
+    if (doc.id === excludeId) return false
+    if (i < start || doc.session !== session || doc.role !== 'assistant') return true
+    recentExcluded++
+    return false
+  })
+  return { ...index, docs, recentExcluded }
 }
 
 /**
@@ -190,22 +203,57 @@ export function recallLines(index, cue, config = {}, extra = {}) {
   return recallLinesDetailed(index, cue, config, extra).text
 }
 
+// 只对入围的可见片段做轻量判断，不把全文里没展示的结论算到片段头上。
+function rankExcerpts(hits, cue, vectorHits) {
+  const terms = new Set(tokenize(cue))
+  const semantic = new Map(vectorHits.map(hit => [hit.id, hit.score]))
+  const wantsSteps = /怎么|如何|操作|步骤|教程|复现|验证|测试流程|how to|steps/i.test(cue)
+  const ranked = []
+  for (const hit of hits) {
+    if (hit.lowInfo) continue
+    const excerpt = snippet(hit.text, cue)
+    const matches = new Set(tokenize(excerpt).filter(term => terms.has(term)))
+    const identifier = [...matches].some(term => /^[a-z][a-z0-9_]{2,}$/.test(term))
+    // 长问题只重合一个常见二元组时，不能仅靠词频排名入选。短词和语义强匹配例外。
+    const enoughWords = matches.size >= (terms.size >= 4 ? 2 : 1) || identifier
+    if (!enoughWords && !(semantic.get(hit.id) >= INDEXER.minSemanticScore)) continue
+
+    let weight = 1
+    if (hit.role === 'assistant') {
+      const conclusion = /结论|根因|原因是|决定|约定|采用|改为|实测|必须|因为|因此|取舍/.test(excerpt)
+      const steps = /依次发送|按顺序发送|按以下步骤|操作步骤|重启后.{0,24}发送|第[一二三]步[：:]/.test(excerpt)
+      const progress = /^(?:…|老大[，, ]*)?(?:我(?:先|会|再|去|现在|接下来|正在)|接下来我|正在(?:检查|核对|运行))/.test(excerpt)
+      if (!conclusion && (progress || (steps && !wantsSteps))) continue
+      if (steps) weight = wantsSteps ? 1.2 : 0.7
+      else if (conclusion) weight = 1.25
+    }
+    ranked.push({ hit, excerpt, score: hit.score * weight })
+  }
+  return ranked.sort((a, b) => b.score - a.score)
+}
+
 export function recallLinesDetailed(index, cue, config = {}, extra = {}) {
-  const empty = { text: '', candidates: 0, bmHits: 0, vectorHits: 0, deduped: 0, finalHits: 0 }
+  const empty = {
+    text: '', candidates: 0, bmHits: 0, vectorHits: 0, deduped: 0, finalHits: 0,
+    recentExcluded: index?.recentExcluded ?? 0, lowValue: 0, weakVectors: 0,
+  }
   if (config.recallEnabled === false || cueKind(cue) !== 'topic') return empty
   const limit = Math.max(0, Number(config.recallMaxLines ?? INDEXER.maxLines))
   if (!limit) return empty
   const bmHits = searchIndex(index, cue, { limit: Math.max(limit * 3, 8), minScore: INDEXER.minScore, excludeId: extra.excludeId })
   const vectorHits = Array.isArray(extra.vectorHits) ? extra.vectorHits.filter((hit) => hit.id !== extra.excludeId) : []
-  const hits = vectorHits.length ? fuseHits(index, bmHits, vectorHits, bmHits.length + vectorHits.length) : bmHits
+  const supported = vectorHits.filter(hit => hit.score >= INDEXER.minSemanticScore)
+  const hits = supported.length ? fuseHits(index, bmHits, supported, bmHits.length + supported.length) : bmHits
+  const ranked = rankExcerpts(hits, cue, supported)
   const result = { ...empty, candidates: index?.docs.length ?? 0, bmHits: bmHits.length, vectorHits: vectorHits.length }
+  result.lowValue = hits.length - ranked.length
+  result.weakVectors = vectorHits.length - supported.length
   const seen = []
   const lines = []
-  for (const hit of hits) {
-    if (hit.lowInfo) continue
-    const excerpt = snippet(hit.text, cue)
+  for (const { hit, excerpt } of ranked) {
     const key = excerpt.normalize('NFKC').toLowerCase().replace(/[\s，,。!！]+/gu, '')
     if (seen.some(prev => similarExcerpt(prev, key))) { result.deduped += 1; continue }
+    if (extra.acceptHistory && !extra.acceptHistory(excerpt)) continue
     seen.push(key)
     lines.push(`- ${hit.role === 'user' ? '你' : '我'}：${excerpt}`)
     if (lines.length >= limit) break

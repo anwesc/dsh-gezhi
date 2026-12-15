@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+
 // 不持有宿主 Session；限制长期运行时保留的临时查询数量。
 export function createRecallContexts() {
   const entries = new Map()
@@ -32,6 +34,13 @@ export function cueKind(text) {
 
 export function beginQuery(entry, text, messageId, embedder, onError, project) {
   const kind = cueKind(text)
+  // 只在用户发下一条消息时结算。宿主同轮多次组装时，使用最后一次裁剪后的结果。
+  if (entry.topic && kind !== 'topic' && entry.project === project) {
+    const shown = entry.topic.shown
+    for (const key of entry.pendingShown ?? []) shown.add(key)
+    while (shown.size > 64) shown.delete(shown.values().next().value)
+  }
+  entry.pendingShown = []
   if (entry.project !== project) {
     entry.topic = null
     entry.debug = null
@@ -47,11 +56,57 @@ export function beginQuery(entry, text, messageId, embedder, onError, project) {
     return entry.query
   }
   // 每次替换对象；即使连续两句相同，旧请求也只能写回自己的对象。
-  const query = { text: String(text ?? '').slice(0, 400), messageId, vector: null, turn: entry.turn }
+  const query = { text: String(text ?? '').slice(0, 400), messageId, vector: null, turn: entry.turn, shown: new Set() }
   entry.query = query
   entry.topic = query
   if (embedder && query.text) {
     embedder.embed([query.text]).then(([vec]) => { query.vector = vec ?? null }).catch(onError)
   }
   return query
+}
+
+// 与【上次】的展示共用截断规则。只比较标题，不包括相对时间和轮数。
+export function visibleEpisodeTitle(text) {
+  const value = String(text ?? '').replace(/\s+/g, ' ').trim()
+  return value.length > 40 ? `${value.slice(0, 39)}…` : value
+}
+
+function fingerprint(text) {
+  const key = String(text ?? '').normalize('NFKC').toLowerCase().trim()
+    .replace(/\s+/gu, ' ').replace(/[。!?,]+$/u, '').replace(/(?<!\.)\.$/u, '')
+  return createHash('sha256').update(key).digest('hex').slice(0, 24)
+}
+
+export function createRecallFilter(entry) {
+  const history = new Set()
+  const episodes = new Set()
+  const counts = { crossTurn: 0, crossChannel: 0, episodeDuplicates: 0 }
+  function repeated(key) {
+    if (!entry.query.shown?.has(key)) return false
+    counts.crossTurn++
+    return true
+  }
+  return {
+    counts,
+    acceptHistory(excerpt) {
+      const key = fingerprint(excerpt)
+      if (repeated(key)) return false
+      history.add(key)
+      // 长片段也覆盖它的标题，但仅展示过标题不能挡住后半段有新信息的长片段。
+      const title = visibleEpisodeTitle(excerpt)
+      if (title !== excerpt) history.add(fingerprint(title))
+      return true
+    },
+    acceptEpisode(episode) {
+      const key = fingerprint(visibleEpisodeTitle(episode.title))
+      if (repeated(key)) return false
+      if (history.has(key)) { counts.crossChannel++; return false }
+      if (episodes.has(key)) { counts.episodeDuplicates++; return false }
+      episodes.add(key)
+      return true
+    },
+    finish(historyVisible, episodesVisible) {
+      entry.pendingShown = [...(historyVisible ? history : []), ...(episodesVisible ? episodes : [])]
+    },
+  }
 }
