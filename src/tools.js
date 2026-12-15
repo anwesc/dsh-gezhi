@@ -81,6 +81,33 @@ export function registerPersonaTools(ctx, defineTool, rt) {
   const tools = []
 
   tools.push(defineTool({
+    name: 'persona_recall_debug',
+    description: '只读查看历史召回、主题继承、去重及裁剪后的注入计数，不返回原文。',
+    parameters: {
+      session_id: { type: 'string', description: '同工作目录的会话 ID，默认当前会话。' },
+      previous: { type: 'boolean', description: '查上一条用户消息时设为 true，默认查本条。' },
+    },
+    output: TEXT_OUTPUT,
+    execute(args, exec) {
+      const debug = rt.getRecallDebug?.(exec?.agent?.id, args?.session_id, args?.previous)
+      if (!debug) return Promise.resolve('没有可见的召回诊断。仅保留同工作目录会话最近两条用户消息的内存快照，重载后清空。')
+      const inherited = debug.kind !== 'continue' ? '不适用' : debug.topicTurn ? '成功' : '无可继承主题'
+      return Promise.resolve([
+        `会话内第 ${debug.turn} 条（本次加载后） · ${debug.at}`,
+        `输入类型：${debug.kind}`,
+        `主题继承：${inherited}；主题来源：${debug.topicTurn ? `第 ${debug.topicTurn} 条` : '无'}`,
+        `历史检索：${debug.skipped ? `跳过（${debug.skipped}）` : debug.project ? '当前项目及本会话旧消息' : '当前会话'}`,
+        ...(debug.skipped ? [] : [
+          `历史候选：${debug.candidates}；字面命中：${debug.bmHits}；向量命中：${debug.vectorHits}`,
+          `去重过滤：${debug.deduped}；选中：${debug.finalHits}`,
+        ]),
+        `【相关】最终注入：${debug.injected}${debug.finalHits > debug.injected ? '（预算裁剪）' : ''}`,
+        `【上次】情节命中：${debug.episodes}；最终注入：${debug.episodeInjected}${debug.episodes > debug.episodeInjected ? '（预算裁剪）' : ''}`,
+      ].join('\n'))
+    },
+  }))
+
+  tools.push(defineTool({
     name: 'persona_state',
     description: '查看当前人格状态：名字、六轴性格、此刻心情、相处轮次与亲密度。用户问"你现在什么状态/什么心情"，或你要校准语气时调用。',
     parameters: {},

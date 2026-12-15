@@ -58,7 +58,7 @@ test('define-tool: 已是对象根 schema 时原样使用', () => {
   assert.equal(tool.parameters, parameters)
 })
 
-test('define-tool: 人格的 13 个工具都能编译成合法定义', () => {
+test('define-tool: 人格工具都能编译成合法定义', () => {
   const tools = new Map()
   const ctx = { tools: { register: (definition) => { tools.set(definition.name, definition); return () => {} } } }
   registerPersonaTools(ctx, defineTool, {
@@ -74,7 +74,10 @@ test('define-tool: 人格的 13 个工具都能编译成合法定义', () => {
     writeExportZip: () => '',
     userName: () => '老大',
   })
-  assert.equal(tools.size, 13)
+  assert.equal(tools.size, 14)
+  const debug = tools.get('persona_recall_debug').parameters
+  assert.equal(debug.properties.session_id.type, 'string')
+  assert.equal(debug.properties.previous.type, 'boolean')
   for (const [name, tool] of tools) {
     assert.equal(tool.parameters.type, 'object', name)
     assert.equal(typeof tool.description, 'string', name)

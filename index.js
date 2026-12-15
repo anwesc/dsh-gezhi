@@ -36,7 +36,7 @@ import { detectMend } from './src/bond.js'
 import { foldCandidates, isVisible, memoryIndex, memoryStats, strengthOf, truncate } from './src/memory.js'
 import { band, baseline, decay, moodSummary } from './src/mood.js'
 import { AUTO, autoDraft, detectMemorySignal, hasSensitive, nudgeLine, shouldNudge } from './src/remind.js'
-import { createMessageIndex, recallLines, scopeIndex } from './src/indexer.js'
+import { createMessageIndex, recallLinesDetailed, scopeIndex } from './src/indexer.js'
 import { beginQuery, createRecallContexts } from './src/recallContext.js'
 import { createEmbedder } from './src/embed.js'
 import { loadVectors, searchVectors, syncVectors } from './src/vectors.js'
@@ -322,13 +322,18 @@ export function apply(ctx, inlineConfig = {}) {
 
   // ── 对话索引 ─────────────────────────────────────────────────────────
   const messageIndexNow = createMessageIndex()
-  function recallFor(session, query) {
-    if (!query.text || cfg.memory.recallEnabled === false) return ''
+  function recallFor(session, entry) {
+    const { query, kind } = entry
+    let skipped = ''
+    if (!query.text) skipped = kind === 'ack' ? '确认语' : '无有效主题'
+    else if (cfg.memory.recallEnabled === false) skipped = '历史召回已关闭'
+    else if (Number(cfg.memory.recallMaxLines ?? 2) <= 0) skipped = '行数上限为零'
+    if (skipped) return { text: '', skipped }
     const index = scopeIndex(messageIndexNow(current.scan.events), projectId(session?.header?.cwd),
       session?.header?.id ?? session?.id, query.messageId)
     const vectorHits = query.vector
       ? searchVectors(vectorStore, query.vector, undefined, new Set(index.docs.map(doc => doc.id))) : []
-    return recallLines(index, query.text, cfg.memory, { vectorHits })
+    return recallLinesDetailed(index, query.text, cfg.memory, { vectorHits })
   }
 
   /**
@@ -432,7 +437,7 @@ export function apply(ctx, inlineConfig = {}) {
   // 免得每轮都刷一条事件。常被提起的事，强度会慢慢升上去。
   function noteCue(text, session, messageId) {
     const { text: lastCue } = beginQuery(recallContext(session), text, messageId, embedder,
-      (error) => log.warn?.(`[personality] 查询向量失败：${error.message}`))
+      (error) => log.warn?.(`[personality] 查询向量失败：${error.message}`), projectId(session?.header?.cwd))
     if (!lastCue) return
     const { state } = refresh()
     const index = memoryIndex(state, Date.now(), lastCue, { ...cfg.memory, cwd: session?.header?.cwd })
@@ -575,21 +580,32 @@ export function apply(ctx, inlineConfig = {}) {
         const nudge = entry.pendingNudge ? nudgeLine(entry.pendingNudge) : ''
         entry.pendingNudge = null
         const reminder = foldReminder(state, now)
-        const recall = recallFor(session, entry.query)
+        const { text: recall, ...counts } = recallFor(session, entry)
         const options = { reminder, nudge, mood: cfg.mood, userName: cfg.userName }
         // 这句话聊到过的旧情节：给一行「上次聊到」，比只给记忆目录更有上下文
-        const episodeHits = findEpisodes(state, lastCue, { nowMs: now, limit: 2, minScore: 0.34 })
+        const episodeHits = lastCue ? findEpisodes(state, lastCue, { nowMs: now, limit: 2, minScore: 0.34 }) : []
         if (episodeHits.length) {
           options.episode = `【上次】${episodeHits.map((item) => episodeRecallLine(item, now)).join('；')}`
         }
         options.loop = loopHint(state, now)
         // 预算裁剪交给 buildInjection：按段落优先级丢，超了也是先丢提醒、再丢情节、最后才硬截
-        return buildInjection(state, now, {
+        const prompt = buildInjection(state, now, {
           ...options,
           memory: index.text,
           recall,
           maxChars: Number(cfg.prompt.maxChars) || 0,
         })
+        // 两段均整块裁剪。只保存本插件最终返回的计数，不保存提示词或候选原文。
+        if (entry.turn && state.phase === 'active') {
+          entry.debug = {
+            ...counts, turn: entry.turn, kind: entry.kind, topicTurn: entry.query.turn,
+            project: entry.project, at: new Date(now).toISOString(),
+            injected: recall && prompt.includes(recall) ? counts.finalHits : 0,
+            episodes: episodeHits.length,
+            episodeInjected: options.episode && prompt.includes(options.episode) ? episodeHits.length : 0,
+          }
+        }
+        return prompt
       } catch (error) {
         log.warn?.(`[personality] 生成注入块失败：${error.message}`)
         return ''
@@ -1168,6 +1184,7 @@ export function apply(ctx, inlineConfig = {}) {
       },
       writeUserModel: (state) => writeUserModel(dataDir, state, Date.now(), { mood: cfg.mood, userName: cfg.userName }),
       repo: () => lastRepo,
+      getRecallDebug: recallContext.readDebug,
       writeExportZip: (state) => writeExportZip(dataDir, state, Date.now(), { mood: cfg.mood, userName: cfg.userName }),
       userName: () => cfg.userName,
     })

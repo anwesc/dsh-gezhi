@@ -8,6 +8,8 @@
  * 索引不落盘：同一事件数组只追加，换机器、git pull 或乱序重放后重建。
  */
 
+import { cueKind } from './recallContext.js'
+
 export const INDEXER = {
   maxDocs: 3000,
   maxTextChars: 2000,
@@ -77,7 +79,7 @@ function appendDoc(index, message, i) {
   const tokens = tokenize(text)
   docs.push({ id: String(message.id ?? i), role: message.role === 'assistant' ? 'assistant' : 'user',
     text: text.slice(0, INDEXER.maxTextChars), at: message.at ?? null, tokens,
-    project: message.project, session: message.session })
+    project: message.project, session: message.session, lowInfo: cueKind(text) !== 'topic' })
   for (const token of new Set(tokens)) df.set(token, (df.get(token) ?? 0) + 1)
   index.lengthSum += tokens.length
   index.total = docs.length
@@ -102,7 +104,7 @@ export function createMessageIndex(options) {
 
 // 共享窗口与词频统计，只让当前项目的候选进入两路排名。无项目的旧消息只认原会话。
 export function scopeIndex(index, project, session, excludeId) {
-  const docs = index.docs.filter(doc => doc.id !== excludeId && (doc.project
+  const docs = index.docs.filter(doc => !doc.lowInfo && doc.id !== excludeId && (doc.project
     ? doc.project === project : Boolean(session && doc.session === session)))
   return { ...index, docs }
 }
@@ -185,13 +187,43 @@ export function fuseHits(index, bmHits = [], vectorHits = [], limit = INDEXER.ma
  * @param {{vectorHits?:Array, excludeId?:string}} [extra]
  */
 export function recallLines(index, cue, config = {}, extra = {}) {
-  if (config.recallEnabled === false) return ''
+  return recallLinesDetailed(index, cue, config, extra).text
+}
+
+export function recallLinesDetailed(index, cue, config = {}, extra = {}) {
+  const empty = { text: '', candidates: 0, bmHits: 0, vectorHits: 0, deduped: 0, finalHits: 0 }
+  if (config.recallEnabled === false || cueKind(cue) !== 'topic') return empty
   const limit = Math.max(0, Number(config.recallMaxLines ?? INDEXER.maxLines))
-  if (!limit) return ''
+  if (!limit) return empty
   const bmHits = searchIndex(index, cue, { limit: Math.max(limit * 3, 8), minScore: INDEXER.minScore, excludeId: extra.excludeId })
   const vectorHits = Array.isArray(extra.vectorHits) ? extra.vectorHits.filter((hit) => hit.id !== extra.excludeId) : []
-  const hits = vectorHits.length ? fuseHits(index, bmHits, vectorHits, limit) : bmHits.slice(0, limit)
-  if (!hits.length) return ''
-  const lines = hits.map((hit) => `- ${hit.role === 'user' ? '你' : '我'}：${snippet(hit.text, cue)}`)
-  return `【相关】你这句话，以前的对话里提过：\n${lines.join('\n')}`
+  const hits = vectorHits.length ? fuseHits(index, bmHits, vectorHits, bmHits.length + vectorHits.length) : bmHits
+  const result = { ...empty, candidates: index?.docs.length ?? 0, bmHits: bmHits.length, vectorHits: vectorHits.length }
+  const seen = []
+  const lines = []
+  for (const hit of hits) {
+    if (hit.lowInfo) continue
+    const excerpt = snippet(hit.text, cue)
+    const key = excerpt.normalize('NFKC').toLowerCase().replace(/[\s，,。!！]+/gu, '')
+    if (seen.some(prev => similarExcerpt(prev, key))) { result.deduped += 1; continue }
+    seen.push(key)
+    lines.push(`- ${hit.role === 'user' ? '你' : '我'}：${excerpt}`)
+    if (lines.length >= limit) break
+  }
+  result.finalHits = lines.length
+  result.text = lines.length ? `【相关】你这句话，以前的对话里提过：\n${lines.join('\n')}` : ''
+  return result
+}
+
+// 短片段只合并完全相同的内容；不同版本号、标识符或否定词不要合并。
+function similarExcerpt(a, b) {
+  if (a === b) return true
+  if (Math.min(a.length, b.length) < 12) return false
+  const markers = s => (s.match(/[a-z0-9_.+-]+|不|未|没|无|禁|否/g) ?? []).join('|')
+  if (markers(a) !== markers(b)) return false
+  const left = new Set(tokenize(a))
+  const right = new Set(tokenize(b))
+  let shared = 0
+  for (const token of left) if (right.has(token)) shared++
+  return shared >= 6 && 2 * shared / (left.size + right.size) >= 0.9
 }

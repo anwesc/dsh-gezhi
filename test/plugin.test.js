@@ -87,12 +87,71 @@ test('plugin: 注册了 prompt 上下文和 session/event 监听', async (t) => 
     'persona_observe',
     'persona_pin',
     'persona_recall',
+    'persona_recall_debug',
     'persona_remember',
     'persona_reset',
     'persona_seed',
     'persona_shift',
     'persona_state',
   ])
+})
+
+async function debugFixture(t, extra) {
+  const { ctx, dir } = setup(t, extra)
+  const tool = name => ctx.registered.find(item => item.name === name)
+  await tool('persona_seed').execute({ name: '阿鱼' })
+  const send = (id, content, cwd = '/work/demo') => {
+    const session = { header: { id, cwd } }
+    ctx.handlers.get('session/event')(session, { type: 'user/message', data: { source: { kind: 'user' }, content } })
+    return ctx.prompt.text({ session })
+  }
+  const inspect = (id, args = {}) => tool('persona_recall_debug').execute(args, { agent: { id } })
+  return { ctx, dir, send, inspect }
+}
+
+test('诊断：区分跳过和零命中，刷新不覆盖上一条，查询不写日志', async t => {
+  const { ctx, dir, send, inspect } = await debugFixture(t)
+  send('a', '继续')
+  assert.match(await inspect('a'), /输入类型：continue[\s\S]*跳过（无有效主题）/)
+  send('a', '内置 Harness 如何升级版本')
+  assert.match(await inspect('a'), /历史候选：0；字面命中：0/)
+  send('a', '可以，继续')
+  send('a', '好的')
+  ctx.prompt.text({ session: { header: { id: 'a', cwd: '/work/demo' } } })
+  const before = scanEvents(dir).events.length
+  assert.match(await inspect('a'), /输入类型：ack[\s\S]*跳过（确认语）/)
+  const prev = await inspect('a', { previous: true })
+  assert.match(prev, /输入类型：continue[\s\S]*主题继承：成功；主题来源：第 2 条/)
+  assert.match(prev, /历史候选：0；字面命中：0/)
+  assert.doesNotMatch(prev, /Harness|\/work\/demo/)
+  assert.equal(scanEvents(dir).events.length, before)
+})
+
+test('诊断：仅同目录能指定会话，统计使用过滤后的候选和去重结果', async t => {
+  const { send, inspect } = await debugFixture(t)
+  send('other', '索引重建需要排队', '/work/other')
+  send('a', '索引重建需要排队')
+  send('a', '索引重建需要排队')
+  const prompt = send('b', '索引重建需要多久')
+  assert.match(prompt, /【相关】/)
+  const out = await inspect('a', { session_id: 'b' })
+  assert.match(out, /历史候选：2；字面命中：2/)
+  assert.match(out, /去重过滤：1；选中：1/)
+  assert.match(out, /【相关】最终注入：1/)
+  assert.doesNotMatch(out, /排队|索引重建/)
+  for (const id of ['other', 'unknown', undefined]) {
+    assert.match(await inspect(id, { session_id: 'b' }), /没有可见/)
+  }
+})
+
+test('诊断：选中不等于通过预算裁剪；关闭检索不误报零命中', async t => {
+  const { send, inspect } = await debugFixture(t, { prompt: { maxChars: 80 } })
+  send('a', '索引重建需要排队')
+  assert.doesNotMatch(send('a', '索引重建需要多久'), /【相关】/)
+  assert.match(await inspect('a'), /选中：1[\s\S]*【相关】最终注入：0（预算裁剪）/)
+  const disabled = await debugFixture(t, { memory: { recallEnabled: false } })
+  disabled.send('a', '索引重建')
+  assert.match(await disabled.inspect('a'), /跳过（历史召回已关闭）/)
 })
 
 test('plugin: 出生前注入引导，出生后注入人格与档位', async (t) => {
