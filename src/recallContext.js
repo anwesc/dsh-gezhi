@@ -25,15 +25,27 @@ export function createRecallContexts() {
   return context
 }
 
-export function cueKind(text) {
-  const key = String(text ?? '').normalize('NFKC').toLowerCase().replace(/[\s，,。.!！、]+/gu, '')
+// 仅匹配完整短句。不能用 startsWith：「接下来怎么做蓝牙测试」有自己的检索主题。
+function cueIntent(text) {
+  const key = String(text ?? '').normalize('NFKC').toLowerCase().replace(/[\s,。.!、]+/gu, '')
   if (!key || /^(?:好[的啊吧]?|可以|行|嗯+|收到|明白了?|谢谢|ok|okay)$/.test(key)) return 'ack'
-  if (/^(?:好的?|可以|行|ok)?(?:请)?(?:继续(?:下一步|下去)?|下一步|接着来|goon|continue)(?:吧)?$/.test(key)) return 'continue'
+  const followUp = key.replace(/\?+$/, '')
+    .replace(/^(?:好的?|可以|行|ok)?(?:那就|那么|那)?(?:请)?(?:当前插件|这个插件)?/, '')
+  if (/^(?:继续(?:下一步|下去)?|下一步|接下来|然后|接着来|goon|continue)(?:吧|呢)?$/.test(followUp)) return 'continue'
+  if (/^(?:接下来|下一步|然后|接着)?(?:应该|该|要)?(?:(?:怎么|如何)(?:做|操作|处理|验证|测试|继续|推进)|做什么|做啥)(?:呢|啊)?$/.test(followUp)) return 'steps'
   return 'topic'
 }
 
+export function cueKind(text) {
+  const intent = cueIntent(text)
+  return intent === 'steps' ? 'continue' : intent
+}
+
 export function beginQuery(entry, text, messageId, embedder, onError, project) {
-  const kind = cueKind(text)
+  const intent = cueIntent(text)
+  // 步骤意图只影响本轮排序，不修改共享的主题对象。
+  entry.wantsSteps = intent === 'steps'
+  const kind = entry.wantsSteps ? 'continue' : intent
   // 只在用户发下一条消息时结算。宿主同轮多次组装时，使用最后一次裁剪后的结果。
   if (entry.topic && kind !== 'topic' && entry.project === project) {
     const shown = entry.topic.shown

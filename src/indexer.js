@@ -204,10 +204,10 @@ export function recallLines(index, cue, config = {}, extra = {}) {
 }
 
 // 只对入围的可见片段做轻量判断，不把全文里没展示的结论算到片段头上。
-function rankExcerpts(hits, cue, vectorHits) {
+function rankExcerpts(hits, cue, vectorHits, stepFollowUp) {
   const terms = new Set(tokenize(cue))
   const semantic = new Map(vectorHits.map(hit => [hit.id, hit.score]))
-  const wantsSteps = /怎么|如何|操作|步骤|教程|复现|验证|测试流程|how to|steps/i.test(cue)
+  const wantsSteps = stepFollowUp || /怎么|如何|操作|步骤|教程|复现|验证|测试流程|how to|steps/i.test(cue)
   const ranked = []
   for (const hit of hits) {
     if (hit.lowInfo) continue
@@ -244,7 +244,7 @@ export function recallLinesDetailed(index, cue, config = {}, extra = {}) {
   const vectorHits = Array.isArray(extra.vectorHits) ? extra.vectorHits.filter((hit) => hit.id !== extra.excludeId) : []
   const supported = vectorHits.filter(hit => hit.score >= INDEXER.minSemanticScore)
   const hits = supported.length ? fuseHits(index, bmHits, supported, bmHits.length + supported.length) : bmHits
-  const ranked = rankExcerpts(hits, cue, supported)
+  const ranked = rankExcerpts(hits, cue, supported, extra.wantsSteps)
   const result = { ...empty, candidates: index?.docs.length ?? 0, bmHits: bmHits.length, vectorHits: vectorHits.length }
   result.lowValue = hits.length - ranked.length
   result.weakVectors = vectorHits.length - supported.length

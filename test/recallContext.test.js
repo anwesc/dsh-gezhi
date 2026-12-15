@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { beginQuery, createRecallContexts, createRecallFilter } from '../src/recallContext.js'
+import { beginQuery, createRecallContexts, createRecallFilter, cueKind } from '../src/recallContext.js'
 import { episodeRecallLine } from '../src/episode.js'
 import { buildIndex, recallLines } from '../src/indexer.js'
 import { memoryIndex } from '../src/memory.js'
@@ -32,6 +32,33 @@ test('确认语不检索，继续仅继承本会话最近主题且复用向量',
   const next = send('USB')
   assert.equal(send('下一步'), next)
   assert.equal(next.text, 'USB')
+})
+
+test('整句追问才继承，有具体目标、否定或版本号时独立检索', () => {
+  for (const text of ['那接下来 怎么做？', '下一步呢？', '当前插件继续下一步', '那该怎么验证?', '好的，继续吧']) {
+    assert.equal(cueKind(text), 'continue', text)
+  }
+  for (const text of ['接下来怎么做蓝牙测试？', '当前插件继续下一步，检查索引', '怎么验证 USB？', '不要继续', '继续 0.3.5']) {
+    assert.equal(cueKind(text), 'topic', text)
+  }
+})
+
+test('步骤追问复用向量但意图仅保留一轮，不能跨目录或会话继承', async () => {
+  const get = createRecallContexts()
+  const a = get({ id: 'a' })
+  const calls = []
+  const embedder = { async embed([text]) { calls.push(text); return [[1]] } }
+  const send = (entry, text, cwd = 'p') => beginQuery(entry, text, text, embedder, assert.fail, cwd)
+  const query = send(a, '索引重建原理')
+  await Promise.resolve()
+  assert.equal(send(a, '怎么验证？'), query)
+  assert.equal(a.wantsSteps, true)
+  assert.deepEqual(query.vector, [1])
+  assert.equal(send(a, '下一步呢？'), query)
+  assert.equal(a.wantsSteps, false)
+  assert.equal(send(get({ id: 'b' }), '怎么验证？').text, '')
+  assert.equal(send(a, '那接下来怎么做？', 'new').text, '')
+  assert.deepEqual(calls, ['索引重建原理'])
 })
 
 test('混合召回去掉确认语和近重复片段，补齐不同版本的候选', () => {

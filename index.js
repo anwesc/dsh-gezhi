@@ -333,7 +333,7 @@ export function apply(ctx, inlineConfig = {}) {
       session?.header?.id ?? session?.id, query.messageId)
     const vectorHits = query.vector
       ? searchVectors(vectorStore, query.vector, undefined, new Set(index.docs.map(doc => doc.id))) : []
-    return recallLinesDetailed(index, query.text, cfg.memory, { vectorHits, acceptHistory })
+    return recallLinesDetailed(index, query.text, cfg.memory, { vectorHits, acceptHistory, wantsSteps: entry.wantsSteps })
   }
 
   /**

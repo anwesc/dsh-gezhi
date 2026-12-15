@@ -156,6 +156,27 @@ test('诊断：选中不等于通过预算裁剪；关闭检索不误报零命�
   assert.match(await disabled.inspect('a'), /跳过（历史召回已关闭）/)
 })
 
+test('泛问沿用原主题和去重记录，步骤可补位，具体任务切换主题', async t => {
+  const { ctx, send, inspect } = await debugFixture(t)
+  const session = { header: { id: 'history', cwd: '/work/demo' } }
+  const answer = content => ctx.handlers.get('session/event')(session, {
+    type: 'assistant/message', data: { message: { content } },
+  })
+  answer('索引重建采用增量更新')
+  answer('索引重建操作步骤：追加一条消息并检查计数')
+  answer('蓝牙测试先确认音频连接')
+  const first = send('a', '索引重建原理')
+  assert.match(first, /采用增量更新/)
+  assert.doesNotMatch(first, /追加一条消息/)
+  const follow = send('a', '那接下来 怎么做？')
+  assert.match(follow, /追加一条消息/)
+  assert.doesNotMatch(follow, /采用增量更新/)
+  assert.match(await inspect('a'), /主题继承：成功；主题来源：第 1 条[\s\S]*跨轮过滤：1/)
+  assert.doesNotMatch(send('a', '怎么验证？'), /【相关】/)
+  assert.match(send('a', '接下来怎么做蓝牙测试？'), /音频连接/)
+  assert.match(await inspect('a'), /输入类型：topic[\s\S]*主题来源：第 4 条/)
+})
+
 test('连续继承：同轮刷新不丢片段，跨轮只补新内容，明确重问重置去重', async t => {
   const { send, inspect, ctx } = await debugFixture(t, { memory: { recallMaxLines: 1 } })
   const query = '索引重建需要多久'
