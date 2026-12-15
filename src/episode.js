@@ -12,6 +12,7 @@
  */
 
 import { tokenize } from './indexer.js'
+import { createHash } from 'node:crypto'
 import { visibleEpisodeTitle } from './recallContext.js'
 
 export const EPISODE = {
@@ -105,7 +106,8 @@ export function buildEpisode(input, limits = EPISODE) {
   )
   const mood = input.mood
   return {
-    id: episodeId(startAtMs, session),
+    id: `${episodeId(startAtMs, session)}-${createHash('sha256').update(JSON.stringify([session, input.project, startAtMs, messages[0].id])).digest('hex').slice(0, 16)}`,
+    project: input.project ?? null,
     session,
     startAt: new Date(startAtMs).toISOString(),
     endAt: new Date(endAtMs).toISOString(),
@@ -131,6 +133,7 @@ export function createEpisodeBuffer(limits = EPISODE) {
     return buildEpisode(
       {
         session: state.session,
+        project: state.project,
         startAtMs: state.startAtMs,
         messages: state.messages,
         mood: state.mood,
@@ -149,9 +152,10 @@ export function createEpisodeBuffer(limits = EPISODE) {
       if (!text) return null
       const entry = { id, role: String(message?.role ?? 'user'), text, atMs }
       const current = open.get(session)
-      if (!current) {
+      if (!current || current.project !== message.project) {
         open.set(session, {
           session,
+          project: message.project,
           startAtMs: atMs,
           lastAtMs: atMs,
           messageIds: id ? [id] : [],
@@ -159,7 +163,7 @@ export function createEpisodeBuffer(limits = EPISODE) {
           tokens: tokenize(text),
           mood: mood ?? null,
         })
-        return null
+        return finalize(current)
       }
       const next = {
         session,
@@ -172,6 +176,7 @@ export function createEpisodeBuffer(limits = EPISODE) {
         const closed = finalize(current)
         open.set(session, {
           session,
+          project: message.project,
           startAtMs: atMs,
           lastAtMs: atMs,
           messageIds: id ? [id] : [],
@@ -251,10 +256,11 @@ export function elapsedLabel(startAtMs, nowMs = Date.now()) {
 }
 
 /** state.episodes → 按开始时间倒序的数组，丢掉字段不全的。 */
-export function episodeList(state) {
+export function episodeList(state, scope) {
   const all = Object.values(state?.episodes ?? {})
   return all
     .filter((episode) => episode && episode.id && Number.isFinite(Date.parse(episode.startAt)))
+    .filter(item => !scope || (item.project ? item.project === scope.project : Boolean(scope.session && item.session === scope.session)))
     .sort((a, b) => Date.parse(b.startAt) - Date.parse(a.startAt))
 }
 
@@ -270,7 +276,7 @@ export function findEpisodes(state, cue, options = {}) {
   if (tokens.length === 0) return []
   const now = Number(options.nowMs ?? Date.now())
   const hits = []
-  for (const episode of episodeList(state)) {
+  for (const episode of episodeList(state, options.scope)) {
     const age = now - Date.parse(episode.startAt)
     if (age > maxAgeDays * 86400000) continue
     const score = overlapRatio(episode.terms ?? [], tokens)
@@ -301,7 +307,7 @@ export function openLoops(state, options = {}) {
   const maxAgeDays = Number(options.maxAgeDays ?? 14)
   const minAgeMinutes = Number(options.minAgeMinutes ?? 30)
   const now = Number(options.nowMs ?? Date.now())
-  const all = episodeList(state)
+  const all = episodeList(state, options.scope)
   const candidates = all.filter((episode) => {
     const age = now - Date.parse(episode.startAt)
     if (age < minAgeMinutes * 60000 || age > maxAgeDays * 86400000) return false

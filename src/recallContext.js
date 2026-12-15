@@ -15,6 +15,7 @@ export function createRecallContexts() {
     return entry
   }
   // 只读，不创建条目或改变淘汰顺序。目录未知时仅允许查看自身。
+  context.peek = id => entries.get(id ?? null)
   context.readDebug = (caller, target = caller, previous = false) => {
     if (!caller || !target) return null
     const entry = entries.get(target)

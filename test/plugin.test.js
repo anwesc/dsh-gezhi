@@ -109,6 +109,23 @@ async function debugFixture(t, extra) {
   return { ctx, dir, send, inspect }
 }
 
+test('交错会话不互认证据，关闭消息记录时仍按调用会话绑定代码依据', async t => {
+  const { send, ctx, dir } = await debugFixture(t, { journal: { git: false, recordMessages: false } })
+  const call = (id, name, args) => ctx.registered.find(tool => tool.name === name).execute(args, { agent: { id } })
+  const evidence = '这次你做得很稳'
+  send('a', evidence, join(dir, 'alpha'))
+  send('b', '另一个会话', join(dir, 'beta'))
+  const args = { key: '协作', value: '认可这次配合', evidence, force: true }
+  assert.match(await call('b', 'persona_observe', args), /找不到原话/)
+  assert.match(await call('a', 'persona_observe', args), /记下了观察/)
+  await call('a', 'persona_remember', { path: 'work/test', title: '约定', content: '默认使用增量索引', basis: 'src/indexer.js', force: true })
+  const { events } = scanEvents(dir)
+  assert.equal(events.some(event => event.kind === 'message'), false)
+  assert.equal(events.find(event => event.path === 'work/test').basis.repo, join(dir, 'alpha'))
+  send('a', '切换工作目录', join(dir, 'beta'))
+  assert.match(await call('a', 'persona_observe', args), /找不到原话/)
+})
+
 test('诊断：区分跳过和零命中，刷新不覆盖上一条，查询不写日志', async t => {
   const { ctx, dir, send, inspect } = await debugFixture(t)
   send('a', '继续')

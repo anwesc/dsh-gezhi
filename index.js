@@ -170,13 +170,10 @@ export function apply(ctx, inlineConfig = {}) {
   let currentFp = journalFingerprint(dataDir)
   /** 自动巩固：空闲计时器 + 每日次数（次数落盘，重启不重置） */
   const distillFile = join(dataDir, 'distill.json')
-  // 依据里的相对路径以「最近一次说话的会话目录」为基准——不用用户手填仓库根
-  let lastRepo = null
   let distillTimer = null
   let distillBusy = false
   let basisTimer = null
   let basisBusy = false
-  const evidence = createEvidenceCheck()
   const backoff = createBackoff()
   /** 可选向量检索：默认关；配了地址和模型才建，出错只 warn，永远退回字面检索 */
   const embedder = createEmbedder(cfg.memory?.embedding)
@@ -209,15 +206,10 @@ export function apply(ctx, inlineConfig = {}) {
   }
   const recallContext = createRecallContexts()
   let reminderTurn = null
-  /** 自动草稿：同类信号的出现记录（10 分钟窗口内累计） */
-  const signalSeen = new Map()
   /** 工作记录：这一轮动过手的动作，回合结束时落成 page */
   const worklogBuffer = createWorklogBuffer({ ...WORKLOG, ...(cfg.worklog ?? {}) })
   /** 情节层：连续对话攒成一段事，条件满足时落成 episode 事件（只存摘要） */
   const episodeBuffer = createEpisodeBuffer({ ...EPISODE, ...(cfg.episode ?? {}) })
-  /** 未闭环提醒：按轮数节流，同一段只提一次 */
-  let loopTurn = null
-  const loopSeen = new Set()
   /**
    * 读状态：先比 journal 指纹，没变就直接用内存里的；
    * 变了才重新扫 journal（外部 git pull / 别的进程写过）。
@@ -373,7 +365,6 @@ export function apply(ctx, inlineConfig = {}) {
     if (!clean) return null
     const sessionId = session?.header?.id ?? session?.id ?? null
     const cwd = session?.header?.cwd
-    if (typeof cwd === 'string' && cwd) lastRepo = cwd
     const safe = hasSensitive(clean) ? '[已过滤：含密钥或隐私信息]' : clean
     const event = record({ kind: 'message', role, text: safe, session: sessionId, project: projectId(cwd) })
     scheduleVectorSync()
@@ -387,7 +378,7 @@ export function apply(ctx, inlineConfig = {}) {
     try {
       const closed = episodeBuffer.record(
         sessionId,
-        { id: event.id, role, text, atMs: Date.parse(event.at) || Date.now() },
+        { id: event.id, role, text, project: event.project, atMs: Date.parse(event.at) || Date.now() },
         refresh().state.mood,
       )
       writeEpisode(closed)
@@ -485,7 +476,7 @@ export function apply(ctx, inlineConfig = {}) {
    * 自动草稿：用户说出偏好/习惯/约定/边界时，直接记一条低置信度观察，
    * 原话当证据，对话里什么都不说。同样的 key+value 已存在就跳过。
    */
-  function autoObserve(signal, text) {
+  function autoObserve(signal, text, signalSeen) {
     if (cfg.memory?.autoObservation === false) return
     const now = Date.now()
     const entry = signalSeen.get(signal.key) ?? { count: 0, firstAt: now }
@@ -513,7 +504,7 @@ export function apply(ctx, inlineConfig = {}) {
     const signal = detectMemorySignal(text)
     if (!signal) return
     const now = Date.now()
-    autoObserve(signal, text)
+    autoObserve(signal, text, entry.signalSeen)
     const { state } = refresh()
     const ok = shouldNudge({
       signalKey: signal.key,
@@ -553,15 +544,14 @@ export function apply(ctx, inlineConfig = {}) {
    * 未闭环提醒：上次有件事没接上。
    * 每 loopEveryTurns 轮最多提一次，同一段只提一次；宁可少提，不提错。
    */
-  function loopHint(state, now) {
+  function loopHint(state, now, scope, entry) {
     const every = Number(cfg.memory?.loopEveryTurns ?? 0)
     if (!(every > 0)) return ''
-    const turns = state.stats?.userTurns ?? 0
-    if (turns === 0 || turns % every !== 0 || loopTurn === turns) return ''
-    const loop = openLoops(state, { nowMs: now, maxItems: 1 })[0]
-    if (!loop || loopSeen.has(loop.id)) return ''
-    loopTurn = turns
-    loopSeen.add(loop.id)
+    if (!entry.turn || entry.turn % every !== 0 || entry.loopTurn === entry.turn) return ''
+    const loop = openLoops(state, { nowMs: now, maxItems: 1, scope })[0]
+    if (!loop || entry.loopSeen.has(loop.id)) return ''
+    entry.loopTurn = entry.turn
+    entry.loopSeen.add(loop.id)
     return loopLine(loop, now)
   }
 
@@ -584,12 +574,13 @@ export function apply(ctx, inlineConfig = {}) {
         const { text: recall, ...counts } = recallFor(session, entry, filter.acceptHistory)
         const options = { reminder, nudge, mood: cfg.mood, userName: cfg.userName }
         // 这句话聊到过的旧情节：给一行「上次聊到」，比只给记忆目录更有上下文
-        const episodeHits = lastCue ? findEpisodes(state, lastCue, { nowMs: now, limit: 2, minScore: 0.34 }) : []
+        const scope = { project: projectId(session?.header?.cwd), session: session?.header?.id ?? session?.id }
+        const episodeHits = lastCue ? findEpisodes(state, lastCue, { nowMs: now, limit: 2, minScore: 0.34, scope }) : []
         const selectedEpisodes = episodeHits.filter(filter.acceptEpisode)
         if (selectedEpisodes.length) {
           options.episode = `【上次】${selectedEpisodes.map((item) => episodeRecallLine(item, now)).join('；')}`
         }
-        options.loop = loopHint(state, now)
+        options.loop = loopHint(state, now, scope, entry)
         // 预算裁剪交给 buildInjection：按段落优先级丢，超了也是先丢提醒、再丢情节、最后才硬截
         const prompt = buildInjection(state, now, {
           ...options,
@@ -936,7 +927,18 @@ export function apply(ctx, inlineConfig = {}) {
       const before = refresh().state
       const prevAt = before.stats?.lastEventAt ? Date.parse(before.stats.lastEventAt) : null
       const message = recordMessage('user', text, session)
-      evidence.remember(text)
+      const entry = recallContext(session)
+      const cwd = session?.header?.cwd
+      if (!entry.evidence || entry.cwd !== cwd) {
+        entry.cwd = cwd
+        entry.evidence = createEvidenceCheck()
+        entry.signalSeen = new Map()
+        entry.loopSeen = new Set()
+        entry.pendingNudge = null
+        entry.nudgedKeys.clear()
+        entry.lastNudgeAt = entry.nudgeCount = 0
+      }
+      entry.evidence.remember(text)
       mendFrom(text, 'user')
 
       const { state } = refresh()
@@ -952,7 +954,7 @@ export function apply(ctx, inlineConfig = {}) {
         role: 'user',
       })
       noteCue(text, session, message?.id)
-      maybeNudge(text, recallContext(session))
+      maybeNudge(text, entry)
     } catch (error) {
       log.warn?.(`[personality] 处理对话事件失败：${error.message}`)
     }
@@ -986,12 +988,12 @@ export function apply(ctx, inlineConfig = {}) {
     if (options.enabled === false) return
     basisBusy = true
     try {
-      const pages = pickChecks(refresh().state, Date.now(), options)
+      const pages = pickChecks(refresh().state, Date.now(), { ...options, requireBound: true })
       const dirty = []
       for (const page of pages) {
         let checked
         try {
-          checked = checkBasis(page, { repo: page.basis?.repo ?? lastRepo, limits: options })
+          checked = checkBasis(page, { limits: options })
         } catch (error) {
           log.warn?.(`[personality] 核对依据失败：${error.message}`)
           continue
@@ -1030,7 +1032,7 @@ export function apply(ctx, inlineConfig = {}) {
           if (verdict.decision === 'keep') {
             record({ kind: 'basis-check', path: page.path, state: 'ok' })
           } else if (verdict.decision === 'update') {
-            record({ kind: 'basis-check', path: page.path, state: 'ok', basis: verdict.basis })
+            record({ kind: 'basis-check', path: page.path, state: 'ok', basis: { ...verdict.basis, repo: page.basis.repo } })
           } else if (verdict.decision === 'drop') {
             record({
               kind: 'invalidate',
@@ -1177,7 +1179,7 @@ export function apply(ctx, inlineConfig = {}) {
       deviceId,
       refresh,
       record,
-      verifyEvidence: evidence.verify,
+      verifyEvidence: (quote, id) => recallContext.peek(id)?.evidence?.verify(quote) ?? false,
       getConfig: () => cfg,
       render: (state) => renderProfile(state, Date.now(), { mood: cfg.mood, userName: cfg.userName }),
       writeExport: (text) => {
@@ -1186,7 +1188,7 @@ export function apply(ctx, inlineConfig = {}) {
         return file
       },
       writeUserModel: (state) => writeUserModel(dataDir, state, Date.now(), { mood: cfg.mood, userName: cfg.userName }),
-      repo: () => lastRepo,
+      repo: id => id ? recallContext.peek(id)?.cwd ?? sessionCwd(findAgent(id)) : undefined,
       getRecallDebug: recallContext.readDebug,
       writeExportZip: (state) => writeExportZip(dataDir, state, Date.now(), { mood: cfg.mood, userName: cfg.userName }),
       userName: () => cfg.userName,

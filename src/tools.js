@@ -193,7 +193,7 @@ export function registerPersonaTools(ctx, defineTool, rt) {
       gist: { type: 'string', description: '给以后看的短标签（可空）' },
     },
     output: TEXT_OUTPUT,
-    execute(args) {
+    execute(args, exec) {
       const { state } = rt.refresh()
       if (state.phase !== 'active') return Promise.resolve('还没出生，谈不上关系。')
       const action = String(args?.action ?? '')
@@ -202,7 +202,7 @@ export function registerPersonaTools(ctx, defineTool, rt) {
       const gist = args?.gist ? String(args.gist).trim() : null
       const verdict = checkBond(state, { action, evidence, why }, Date.now())
       if (!verdict.ok) return Promise.resolve(`没有执行：${verdict.message}（${verdict.code}）`)
-      if (rt.verifyEvidence && !rt.verifyEvidence(evidence)) {
+      if (rt.verifyEvidence && !rt.verifyEvidence(evidence, exec?.agent?.id)) {
         return Promise.resolve('没有执行：这段证据在最近的对话里找不到原话（重启后只认本次会话里说过的话），不能拿它当理由。')
       }
       rt.record({ kind: 'bond', action, evidence, why: why || null, gist })
@@ -222,13 +222,13 @@ export function registerPersonaTools(ctx, defineTool, rt) {
       gist: { type: 'string', description: '一句话：为什么变（会显示在 PROFILE 里）' },
     },
     output: TEXT_OUTPUT,
-    execute(args) {
+    execute(args, exec) {
       const { state } = rt.refresh()
       const axis = String(args?.axis ?? '')
       const delta = Number(args?.delta)
       const evidence = String(args?.evidence ?? '').trim()
       const gist = args?.gist ? String(args.gist).trim() : null
-      const verified = rt.verifyEvidence ? rt.verifyEvidence(evidence) : true
+      const verified = rt.verifyEvidence ? rt.verifyEvidence(evidence, exec?.agent?.id) : true
       const verdict = checkShift(state, { axis, delta, evidence, gist }, { verified, nowMs: Date.now() })
       if (!verdict.ok) return Promise.resolve(`没有执行：${verdict.message}（${verdict.code}）`)
       const before = state.traits[axis]?.v ?? 0.5
@@ -254,7 +254,7 @@ export function registerPersonaTools(ctx, defineTool, rt) {
       basis: { type: 'string', description: '这条事实凭什么成立（可选）：文件路径，或 路径#符号名，如 src/memory.js#strengthOf。只挂代码位置，别写行号——行号会漂。以后依据变了会自动核对。' },
     },
     output: TEXT_OUTPUT,
-    execute(args) {
+    execute(args, exec) {
       const { state } = rt.refresh()
       const subject = args?.subject === 'user' ? 'user' : 'self'
       const title = cleanText(args?.title, 40)
@@ -295,7 +295,7 @@ export function registerPersonaTools(ctx, defineTool, rt) {
         tags,
         salience,
         source: 'tool',
-        basis: parseBasis(args?.basis, { at: Date.now(), repo: rt.repo?.() }) ?? undefined,
+        basis: parseBasis(args?.basis, { at: Date.now(), repo: rt.repo?.(exec?.agent?.id) }) ?? undefined,
       }
       if (args?.links !== undefined && args?.links !== null) draft.links = links
       rt.record(draft)
@@ -318,7 +318,7 @@ export function registerPersonaTools(ctx, defineTool, rt) {
       force: { type: 'boolean', description: '确实要记就设 true；否则置信度太低又没原话时会被门控拦下' },
     },
     output: TEXT_OUTPUT,
-    execute(args) {
+    execute(args, exec) {
       const key = normalizeObservationKey(args?.key)
       const value = cleanText(args?.value, OBSERVATION.maxValueChars)
       const evidence = String(args?.evidence ?? '').trim()
@@ -327,7 +327,7 @@ export function registerPersonaTools(ctx, defineTool, rt) {
       if (evidence.length < OBSERVATION.minEvidenceChars) {
         return Promise.resolve(`没有记：evidence 要抄一段用户原话（至少 ${OBSERVATION.minEvidenceChars} 字），没证据的观察会变成瞎猜。`)
       }
-      if (rt.verifyEvidence && !rt.verifyEvidence(evidence)) {
+      if (rt.verifyEvidence && !rt.verifyEvidence(evidence, exec?.agent?.id)) {
         return Promise.resolve('没有记：这段证据在最近的对话里找不到原话。别凭印象写观察——要么抄原话，要么这次不记。')
       }
       const level = Number(args?.confidence)

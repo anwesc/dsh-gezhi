@@ -55,7 +55,7 @@ export function resolveBasisFile(basis, options = {}) {
   if (!basis?.path) return ''
   if (isAbsolute(basis.path)) return basis.path
   const repo = basis.repo || options.repo
-  if (!repo) return basis.path
+  if (!repo || !isAbsolute(repo)) return ''
   return resolve(repo, basis.path)
 }
 
@@ -80,7 +80,8 @@ export function checkBasis(page, options = {}) {
   const basis = page?.basis
   if (!basis?.path) return { state: 'none' }
   const file = resolveBasisFile(basis, options)
-  if (!file || !existsSync(file)) return { state: 'missing', file, label: basisLabel(basis) }
+  if (!file) return { state: 'none' }
+  if (!existsSync(file)) return { state: 'missing', file, label: basisLabel(basis) }
   let stat = null
   try {
     stat = statSync(file)
@@ -106,6 +107,7 @@ export function pickChecks(state, nowMs = Date.now(), options = {}) {
   const out = []
   for (const page of Object.values(state?.pages ?? {})) {
     if (!page?.basis?.path) continue
+    if (options.requireBound && !resolveBasisFile(page.basis)) continue
     if (page.forgottenAt || page.supersededBy) continue
     if (page.kind === 'fold' || page.source === 'digest') continue
     const written = Number(page.basis.at) || Number(Date.parse(page.updatedAt ?? page.at ?? '')) || 0

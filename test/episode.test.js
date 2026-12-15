@@ -21,6 +21,34 @@ import { fold } from '../src/replay.js'
 const t0 = Date.parse('2026-12-01T10:00:00.000Z')
 const at = (minutes) => t0 + minutes * 60_000
 
+test('情节按项目切段，同秒同前缀会话重放不覆盖，旧情节只认原会话', () => {
+  const buf = createEpisodeBuffer({ minMessages: 1, gapMinutes: 0 })
+  const msg = { role: 'user', atMs: t0, text: '记忆索引如何重建？' }
+  buf.record('session-a', { ...msg, id: 'a', project: 'p' })
+  const first = buf.record('session-a', { ...msg, id: 'b', project: 'q' })
+  buf.record('session-b', { ...msg, id: 'c', project: 'p' })
+  const episodes = [first, ...buf.flushAll(at(1))]
+  assert.equal(episodes.length, 3)
+  const events = episodes.map(({ id, ...data }, i) => ({ ...data, episodeId: id, kind: 'episode', id: `event-${i}`, at: data.endAt }))
+  const { state } = fold(events)
+  assert.equal(Object.keys(state.episodes).length, 3)
+  state.episodes.legacy = { ...first, id: 'legacy', project: undefined }
+  const ids = scope => findEpisodes(state, msg.text, { scope, limit: 10, nowMs: at(2) }).map(e => e.id)
+  assert.equal(ids({ project: 'p', session: 'session-c' }).length, 2)
+  assert.deepEqual(ids({ session: 'session-a' }), ['legacy'])
+  assert.deepEqual(ids({ project: 'x', session: 'session-c' }), [])
+})
+
+test('其他项目的跟进不能关闭当前项目的未完成事项', () => {
+  const open = { id: 'a', project: 'p', startAt: new Date(at(-90)).toISOString(), title: '索引待定', terms: ['索引'] }
+  const reply = { ...open, id: 'b', project: 'q', startAt: new Date(at(-60)).toISOString(), title: '索引已完成' }
+  const state = { episodes: { open, reply } }
+  const options = { scope: { project: 'p' }, nowMs: t0 }
+  assert.deepEqual(openLoops(state, options), [open])
+  reply.project = 'p'
+  assert.deepEqual(openLoops(state, options), [])
+})
+
 test('overlapRatio 用较小集合做分母，短消息不吃亏', () => {
   assert.equal(overlapRatio(['a', 'b'], ['a', 'b', 'c', 'd']), 1)
   assert.equal(overlapRatio(['a', 'b'], ['c', 'd']), 0)

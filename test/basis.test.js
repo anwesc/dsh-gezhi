@@ -40,6 +40,13 @@ test('basis: 文件不在 / 符号没了 / 改过了 三种信号', () => {
   assert.deepEqual(checkBasis({}), { state: 'none' })
 })
 
+test('无仓库的旧相对依据不借用进程目录，也不占用后台核对名额', () => {
+  const legacy = { basis: { path: 'package.json' } }
+  const bound = { basis: { path: 'package.json', repo: process.cwd() } }
+  assert.equal(checkBasis(legacy).state, 'none')
+  assert.deepEqual(pickChecks({ pages: { legacy, bound } }, Date.now(), { requireBound: true, maxPerCheck: 1 }), [bound])
+})
+
 test('basis: 只挑可见、有依据、不是刚写的页', () => {
   const now = Date.now()
   const state = {

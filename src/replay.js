@@ -377,6 +377,7 @@ export function applyEvent(state, event) {
         id,
         session: typeof event.session === 'string' ? event.session : (prev.session ?? null),
         startAt,
+        project: typeof event.project === 'string' ? event.project : null,
         endAt:
           typeof event.endAt === 'string' && !Number.isNaN(Date.parse(event.endAt))
             ? event.endAt
