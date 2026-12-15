@@ -440,9 +440,41 @@ test('plugin: 提到以前说过的事时，召回相关片段进注入', async 
   fire({ id: 's1' }, { type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: '记忆图谱三栏布局现在怎么样' }] } })
   await wait(20)
 
-  const text = ctx.prompts.persona.text()
+  const text = ctx.prompts.persona.text({ session: { id: 's1' } })
   assert.match(text, /【相关】/)
   assert.match(text, /三栏布局/)
+  assert.doesNotMatch(text, /现在怎么样/)
+})
+
+test('plugin: 同目录跨会话召回，异目录同名项目排除', async (t) => {
+  const { ctx } = setup(t)
+  await ctx.registered.find(tool => tool.name === 'persona_seed').execute({ name: '阿鱼' })
+  const send = (id, cwd, content) => {
+    const session = { header: { id, cwd } }
+    ctx.handlers.get('session/event')(session, { type: 'user/message', data: { source: { kind: 'user' }, content } })
+    return ctx.prompt.text({ session })
+  }
+  send('a', 'D:/work/sdk/', '图谱布局采用蓝色')
+  assert.doesNotMatch(send('b', 'D:/other/sdk', '图谱布局采用橙色'), /【相关】/)
+  const text = send('c', 'd:\\WORK\\sdk', '图谱布局采用什么颜色')
+  assert.match(text, /【相关】[^]*蓝色/)
+  assert.doesNotMatch(text, /橙色/)
+})
+
+test('plugin: 首句不召回自身，交错会话独立保留查询和提醒', async (t) => {
+  const { ctx } = setup(t)
+  await ctx.registered.find((tool) => tool.name === 'persona_seed').execute({ name: '阿鱼' })
+  const send = (id, content) => ctx.handlers.get('session/event')({ id }, { type: 'user/message', data: { source: { kind: 'user' }, content } })
+  const prompt = (id) => ctx.prompt.text({ session: { header: { id } } })
+  send('a', '记忆图谱改成三栏布局')
+  assert.doesNotMatch(prompt('a'), /【相关】/)
+  send('a', '记忆图谱改成三栏布局')
+  send('b', '以后周末别给我排活')
+  const a = prompt('a')
+  assert.equal(a.match(/记忆图谱改成三栏布局/g)?.length, 1)
+  assert.doesNotMatch(a, /这句像/)
+  assert.match(prompt('b'), /这句像/)
+  assert.doesNotMatch(ctx.prompt.text(), /【相关】/)
 })
 
 
@@ -619,7 +651,7 @@ test('情节接进注入：这句话聊到过的旧情节给一行「上次」',
   // 第二句换了说法但聊的是同一件事：注入里应该带上「上次」
   fire({ id: 's-epi-recall' }, { type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: '情节层的切段逻辑还要改' }] } })
   await wait(20)
-  const text = ctx.prompts.persona.text()
+  const text = ctx.prompts.persona.text({ session: { id: 's-epi-recall' } })
   assert.match(text, /【上次】/)
   assert.match(text, /情节层怎么切段/)
 })

@@ -203,6 +203,8 @@ export function linkMap(state, options = {}) {
 export function memoryIndex(state, nowMs = Date.now(), cue = '', options = {}) {
   const cfg = { ...MEMORY, ...options }
   const subject = cfg.subject
+  const folders = new Set(String(cfg.cwd ?? '').toLowerCase().split(/[\\/]+/).filter(Boolean))
+  const query = String(cue).toLowerCase()
   const fixed = []
   const rest = []
   for (const page of Object.values(state?.pages ?? {})) {
@@ -210,7 +212,11 @@ export function memoryIndex(state, nowMs = Date.now(), cue = '', options = {}) {
     if (subject && subjectOf(page) !== subject) continue
     const strength = strengthOf(page, nowMs, cfg)
     if (page.pinned || page.salience === 1) fixed.push({ page, strength, hit: 0 })
-    else rest.push({ page, strength, hit: matchScore(page, cue), linked: false })
+    else {
+      const project = /^projects\/([^/]+)/i.exec(page.path)?.[1].toLowerCase()
+      if (folders.size && project && !folders.has(project) && !query.includes(project)) continue
+      rest.push({ page, strength, hit: matchScore(page, cue), linked: false })
+    }
   }
 
   const baseHits = rest.filter((item) => item.hit > 0 && item.strength >= cfg.hideBelow)

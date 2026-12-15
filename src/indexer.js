@@ -5,8 +5,7 @@
  * 本地跑模型又太重。二元组字面匹配在同义词上会漏，但零依赖、可重建、够快，
  * 先把「召回范围从整理过的页扩到所有对话」这一步走通。
  *
- * 索引不落盘：每次从 journal 里的 message 事件重建，缓存放在内存，
- * 靠 journal 指纹判断要不要重建；换机器、git pull 之后也能自己长出来。
+ * 索引不落盘：同一事件数组只追加，换机器、git pull 或乱序重放后重建。
  */
 
 export const INDEXER = {
@@ -51,38 +50,68 @@ export function tokenize(text) {
  * @param {{maxDocs?:number}} [options]
  */
 export function buildIndex(messages = [], options = {}) {
-  const maxDocs = Math.max(1, Number(options.maxDocs ?? INDEXER.maxDocs))
-  const docs = []
-  for (const message of messages) {
-    const text = String(message?.text ?? '').trim()
-    if (!text) continue
-    docs.push({
-      id: String(message.id ?? docs.length),
-      role: message.role === 'assistant' ? 'assistant' : 'user',
-      text: text.slice(0, INDEXER.maxTextChars),
-      at: message.at ?? null,
-      tokens: tokenize(text),
-    })
+  const maxDocs = Math.max(1, Math.floor(Number(options.maxDocs) || INDEXER.maxDocs))
+  const index = { docs: [], df: new Map(), total: 0, avgLen: 1, lengthSum: 0, maxDocs }
+  const recent = []
+  for (let i = messages.length - 1; i >= 0 && recent.length < maxDocs; i--) {
+    const message = messages[i]
+    if (message?.kind && message.kind !== 'message') continue
+    if (String(message?.text ?? '').trim()) recent.push([message, i])
   }
-  const recent = docs.slice(-maxDocs)
-  const df = new Map()
-  for (const doc of recent) {
-    for (const token of new Set(doc.tokens)) df.set(token, (df.get(token) ?? 0) + 1)
-  }
-  return { docs: recent, df, total: recent.length, avgLen: average(recent) }
+  for (const [message, i] of recent.reverse()) appendDoc(index, message, i)
+  return index
 }
 
-function average(docs) {
-  if (!docs.length) return 1
-  const sum = docs.reduce((acc, doc) => acc + doc.tokens.length, 0)
-  return Math.max(1, sum / docs.length)
+function appendDoc(index, message, i) {
+  const text = String(message.text ?? '').trim()
+  if (!text) return
+  const { docs, df } = index
+  if (docs.length === index.maxDocs) {
+    const old = docs.shift()
+    index.lengthSum -= old.tokens.length
+    for (const token of new Set(old.tokens)) {
+      if (df.get(token) === 1) df.delete(token)
+      else df.set(token, df.get(token) - 1)
+    }
+  }
+  const tokens = tokenize(text)
+  docs.push({ id: String(message.id ?? i), role: message.role === 'assistant' ? 'assistant' : 'user',
+    text: text.slice(0, INDEXER.maxTextChars), at: message.at ?? null, tokens,
+    project: message.project, session: message.session })
+  for (const token of new Set(tokens)) df.set(token, (df.get(token) ?? 0) + 1)
+  index.lengthSum += tokens.length
+  index.total = docs.length
+  index.avgLen = Math.max(1, index.lengthSum / index.total)
+}
+
+export function createMessageIndex(options) {
+  let source, index, cursor = 0
+  return (events) => {
+    if (source !== events || events.length < cursor) {
+      index = buildIndex(events, options)
+      source = events
+    } else {
+      for (let i = cursor; i < events.length; i++) {
+        if (events[i].kind === 'message') appendDoc(index, events[i], i)
+      }
+    }
+    cursor = events.length
+    return index
+  }
+}
+
+// 共享窗口与词频统计，只让当前项目的候选进入两路排名。无项目的旧消息只认原会话。
+export function scopeIndex(index, project, session, excludeId) {
+  const docs = index.docs.filter(doc => doc.id !== excludeId && (doc.project
+    ? doc.project === project : Boolean(session && doc.session === session)))
+  return { ...index, docs }
 }
 
 /**
  * BM25 打分；只返回分数过线的文档。
  * @param {ReturnType<typeof buildIndex>} index
  * @param {string} query
- * @param {{limit?:number, minScore?:number}} [options]
+ * @param {{limit?:number, minScore?:number, excludeId?:string}} [options]
  */
 export function searchIndex(index, query, options = {}) {
   const limit = Math.max(1, Number(options.limit ?? 5))
@@ -94,7 +123,7 @@ export function searchIndex(index, query, options = {}) {
   const b = 0.75
   const scored = []
   for (const doc of index.docs) {
-    if (!doc.tokens.length) continue
+    if (!doc.tokens.length || doc.id === options.excludeId) continue
     const tf = new Map()
     for (const token of doc.tokens) tf.set(token, (tf.get(token) ?? 0) + 1)
     let score = 0
@@ -153,14 +182,14 @@ export function fuseHits(index, bmHits = [], vectorHits = [], limit = INDEXER.ma
  * @param {ReturnType<typeof buildIndex>} index
  * @param {string} cue
  * @param {object} [config]
- * @param {{vectorHits?:Array}} [extra]
+ * @param {{vectorHits?:Array, excludeId?:string}} [extra]
  */
 export function recallLines(index, cue, config = {}, extra = {}) {
   if (config.recallEnabled === false) return ''
   const limit = Math.max(0, Number(config.recallMaxLines ?? INDEXER.maxLines))
   if (!limit) return ''
-  const bmHits = searchIndex(index, cue, { limit: Math.max(limit * 3, 8), minScore: INDEXER.minScore })
-  const vectorHits = Array.isArray(extra.vectorHits) ? extra.vectorHits : []
+  const bmHits = searchIndex(index, cue, { limit: Math.max(limit * 3, 8), minScore: INDEXER.minScore, excludeId: extra.excludeId })
+  const vectorHits = Array.isArray(extra.vectorHits) ? extra.vectorHits.filter((hit) => hit.id !== extra.excludeId) : []
   const hits = vectorHits.length ? fuseHits(index, bmHits, vectorHits, limit) : bmHits.slice(0, limit)
   if (!hits.length) return ''
   const lines = hits.map((hit) => `- ${hit.role === 'user' ? '你' : '我'}：${snippet(hit.text, cue)}`)

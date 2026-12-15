@@ -1,6 +1,6 @@
 {
   "name": "dsh-personality",
-  "version": "0.3.0",
+  "version": "0.3.2",
   "repository": { "type": "git", "url": "git+https://github.com/anwesc/dsh-personality.git" },
   "homepage": "https://github.com/anwesc/dsh-personality#readme",
   "bugs": { "url": "https://github.com/anwesc/dsh-personality/issues" },

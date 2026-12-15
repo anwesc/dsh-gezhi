@@ -107,10 +107,11 @@ export function cosine(a, b) {
   return dot / Math.sqrt(na * nb)
 }
 
-export function searchVectors(store, queryVec, limit = VECTORS.queryLimit) {
+export function searchVectors(store, queryVec, limit = VECTORS.queryLimit, allowedIds) {
   if (!store?.items?.length || !queryVec?.length) return []
   const scored = []
   for (const item of store.items) {
+    if (allowedIds && !allowedIds.has(item.id)) continue
     if (!item.vec?.length || item.vec.length !== queryVec.length) continue
     scored.push({ id: item.id, at: item.at, score: cosine(queryVec, item.vec) })
   }

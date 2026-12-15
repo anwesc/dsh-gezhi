@@ -14,7 +14,8 @@
  * 3. 心情不碰性格：appraise 只产出 affect；成长必须有 evidence，且限速。
  * 4. 语气不碰事实：prompt 里明确"不确定就说不确定"优先于任何心情档位。
  */
-import { join } from 'node:path'
+import { join, posix, win32 } from 'node:path'
+import { createHash } from 'node:crypto'
 import { existsSync, writeFileSync } from 'node:fs'
 
 import { DEFAULT_CONFIG, loadConfig } from './src/config.js'
@@ -35,7 +36,8 @@ import { detectMend } from './src/bond.js'
 import { foldCandidates, isVisible, memoryIndex, memoryStats, strengthOf, truncate } from './src/memory.js'
 import { band, baseline, decay, moodSummary } from './src/mood.js'
 import { AUTO, autoDraft, detectMemorySignal, hasSensitive, nudgeLine, shouldNudge } from './src/remind.js'
-import { buildIndex, recallLines } from './src/indexer.js'
+import { createMessageIndex, recallLines, scopeIndex } from './src/indexer.js'
+import { beginQuery, createRecallContexts } from './src/recallContext.js'
 import { createEmbedder } from './src/embed.js'
 import { loadVectors, searchVectors, syncVectors } from './src/vectors.js'
 import { buildGraph } from './src/graph.js'
@@ -128,6 +130,13 @@ function textOf(content) {
     .trim()
 }
 
+function projectId(cwd) {
+  if (!cwd) return undefined
+  const windows = /^[a-z]:|^\\\\/i.test(cwd)
+  const path = windows ? win32.normalize(cwd).toLowerCase().replace(/\\+$/, '') : posix.normalize(cwd).replace(/\/+$/, '') || '/'
+  return createHash('sha256').update(path).digest('hex').slice(0, 24)
+}
+
 export function apply(ctx, inlineConfig = {}) {
   const cfg = loadConfig(inlineConfig)
   const log = pickLogger(ctx)
@@ -172,8 +181,6 @@ export function apply(ctx, inlineConfig = {}) {
   /** 可选向量检索：默认关；配了地址和模型才建，出错只 warn，永远退回字面检索 */
   const embedder = createEmbedder(cfg.memory?.embedding)
   let vectorStore = embedder ? loadVectors(dataDir, embedder.id) : null
-  let cueVec = null
-  let cueForVec = ''
   let vectorTimer = null
   let vectorBusy = false
   /** 会话级开关：某个会话可以单独关掉主动开口（全局仍开） */
@@ -200,14 +207,8 @@ export function apply(ctx, inlineConfig = {}) {
     const roots = typeof agents.roots === 'function' ? agents.roots() : []
     return roots.find((agent) => agent.id === id || agent.session?.header?.id === id || agent.session?.id === id)
   }
-  /** 最近一句用户原话：记忆索引靠它做弱命中 */
-  let lastCue = ''
+  const recallContext = createRecallContexts()
   let reminderTurn = null
-  /** 写记忆提醒：待注入的那一条，以及本会话的去重/冷却状态 */
-  let pendingNudge = null
-  const nudgedKeys = new Set()
-  let lastNudgeAt = 0
-  let nudgeCount = 0
   /** 自动草稿：同类信号的出现记录（10 分钟窗口内累计） */
   const signalSeen = new Map()
   /** 工作记录：这一轮动过手的动作，回合结束时落成 page */
@@ -320,15 +321,14 @@ export function apply(ctx, inlineConfig = {}) {
   }
 
   // ── 对话索引 ─────────────────────────────────────────────────────────
-  // 全量消息只进 journal（供索引），不进 state.json；索引按 journal 指纹缓存在内存，
-  // 换机器/git pull 之后也能从 journal 自己长出来。
-  let messageIndexCache = { fp: '', index: null }
-  function messageIndexNow() {
-    const base = refresh()
-    if (messageIndexCache.index && messageIndexCache.fp === currentFp) return messageIndexCache.index
-    const docs = (base.scan?.events ?? []).filter((event) => event.kind === 'message')
-    messageIndexCache = { fp: currentFp, index: buildIndex(docs) }
-    return messageIndexCache.index
+  const messageIndexNow = createMessageIndex()
+  function recallFor(session, query) {
+    if (!query.text || cfg.memory.recallEnabled === false) return ''
+    const index = scopeIndex(messageIndexNow(current.scan.events), projectId(session?.header?.cwd),
+      session?.header?.id ?? session?.id, query.messageId)
+    const vectorHits = query.vector
+      ? searchVectors(vectorStore, query.vector, undefined, new Set(index.docs.map(doc => doc.id))) : []
+    return recallLines(index, query.text, cfg.memory, { vectorHits })
   }
 
   /**
@@ -370,7 +370,7 @@ export function apply(ctx, inlineConfig = {}) {
     const cwd = session?.header?.cwd
     if (typeof cwd === 'string' && cwd) lastRepo = cwd
     const safe = hasSensitive(clean) ? '[已过滤：含密钥或隐私信息]' : clean
-    const event = record({ kind: 'message', role, text: safe, session: sessionId })
+    const event = record({ kind: 'message', role, text: safe, session: sessionId, project: projectId(cwd) })
     scheduleVectorSync()
     noteEpisode(sessionId ?? 'default', role, safe, event)
     return event
@@ -430,22 +430,12 @@ export function apply(ctx, inlineConfig = {}) {
   // ── 记忆 ─────────────────────────────────────────────────────────────
   // 索引里被"这句话"带出来的页，记一次弱召回；同一页 6 小时内只记一次，
   // 免得每轮都刷一条事件。常被提起的事，强度会慢慢升上去。
-  function noteCue(text) {
-    lastCue = String(text ?? '').slice(0, 400)
+  function noteCue(text, session, messageId) {
+    const { text: lastCue } = beginQuery(recallContext(session), text, messageId, embedder,
+      (error) => log.warn?.(`[personality] 查询向量失败：${error.message}`))
     if (!lastCue) return
-    // 查询向量异步算：prompt 是同步的，算好之前这一轮就先用字面结果
-    if (embedder) {
-      cueForVec = lastCue
-      cueVec = null
-      embedder
-        .embed([lastCue])
-        .then(([vec]) => {
-          if (cueForVec === lastCue) cueVec = vec ?? null
-        })
-        .catch((error) => log.warn?.(`[personality] 查询向量失败：${error.message}`))
-    }
     const { state } = refresh()
-    const index = memoryIndex(state, Date.now(), lastCue, cfg.memory)
+    const index = memoryIndex(state, Date.now(), lastCue, { ...cfg.memory, cwd: session?.header?.cwd })
     const now = Date.now()
     for (const item of index.selected) {
       if (item.via !== 'hit') continue
@@ -513,7 +503,8 @@ export function apply(ctx, inlineConfig = {}) {
     log.debug?.(`[personality] 自动记了一条观察：${draft.key}`)
   }
 
-  function maybeNudge(text) {
+  function maybeNudge(text, entry) {
+    const { lastNudgeAt, nudgedKeys, nudgeCount } = entry
     const signal = detectMemorySignal(text)
     if (!signal) return
     const now = Date.now()
@@ -531,9 +522,9 @@ export function apply(ctx, inlineConfig = {}) {
     })
     if (!ok) return
     nudgedKeys.add(signal.key)
-    lastNudgeAt = now
-    nudgeCount += 1
-    pendingNudge = { key: signal.key, label: signal.label }
+    entry.lastNudgeAt = now
+    entry.nudgeCount += 1
+    entry.pendingNudge = { key: signal.key, label: signal.label }
   }
 
   /**
@@ -574,17 +565,17 @@ export function apply(ctx, inlineConfig = {}) {
     name: 'persona',
     order: cfg.prompt.order,
     interpolate: false,
-    text: () => {
+    text: ({ session } = {}) => {
       try {
         const { state } = refresh()
         const now = Date.now()
-        const index = memoryIndex(state, now, lastCue, { ...cfg.memory, subject: 'self' })
-        const nudge = pendingNudge ? nudgeLine(pendingNudge) : ''
-        pendingNudge = null
+        const entry = recallContext(session)
+        const { text: lastCue } = entry.query
+        const index = memoryIndex(state, now, lastCue, { ...cfg.memory, subject: 'self', cwd: session?.header?.cwd })
+        const nudge = entry.pendingNudge ? nudgeLine(entry.pendingNudge) : ''
+        entry.pendingNudge = null
         const reminder = foldReminder(state, now)
-        const recall = recallLines(messageIndexNow(), lastCue, cfg.memory, {
-          vectorHits: embedder && cueVec ? searchVectors(vectorStore, cueVec) : [],
-        })
+        const recall = recallFor(session, entry.query)
         const options = { reminder, nudge, mood: cfg.mood, userName: cfg.userName }
         // 这句话聊到过的旧情节：给一行「上次聊到」，比只给记忆目录更有上下文
         const episodeHits = findEpisodes(state, lastCue, { nowMs: now, limit: 2, minScore: 0.34 })
@@ -611,12 +602,13 @@ export function apply(ctx, inlineConfig = {}) {
     name: 'about-user',
     order: Number(cfg.prompt.userOrder) || 131,
     interpolate: false,
-    text: () => {
+    text: ({ session } = {}) => {
       try {
         const { state } = refresh()
         if (state.phase === 'seed') return ''
-        const index = memoryIndex(state, Date.now(), lastCue, {
+        const index = memoryIndex(state, Date.now(), recallContext(session).query.text, {
           ...cfg.memory,
+          cwd: session?.header?.cwd,
           subject: 'user',
           header: `【关于${userCall(state, cfg.userName)}】你观察到的事（不是他自己说的）：`,
         })
@@ -924,7 +916,7 @@ export function apply(ctx, inlineConfig = {}) {
       // 先取上一轮时间，再记录消息：否则记录本身会刷新 lastEventAt，把"隔了多久"的信号抹掉
       const before = refresh().state
       const prevAt = before.stats?.lastEventAt ? Date.parse(before.stats.lastEventAt) : null
-      recordMessage('user', text, session)
+      const message = recordMessage('user', text, session)
       evidence.remember(text)
       mendFrom(text, 'user')
 
@@ -940,8 +932,8 @@ export function apply(ctx, inlineConfig = {}) {
         why: signal.why,
         role: 'user',
       })
-      noteCue(text)
-      maybeNudge(text)
+      noteCue(text, session, message?.id)
+      maybeNudge(text, recallContext(session))
     } catch (error) {
       log.warn?.(`[personality] 处理对话事件失败：${error.message}`)
     }
