@@ -60,19 +60,32 @@ export async function syncVectors(input) {
   const maxItems = input.maxItems ?? VECTORS.maxItems
   const base = input.store && input.store.embedderId === embedder.id ? input.store : loadVectors(dataDir, embedder.id)
   const byId = new Map((base.items ?? []).map((item) => [item.id, item]))
-  const pending = []
+  // 先合并缓存和输入再选窗口，避免每轮都给即将淘汰的历史消息算向量。
+  const candidates = new Map(byId)
   for (const message of messages ?? []) {
     const text = String(message?.text ?? '').trim()
     if (!text) continue
     const id = String(message.id ?? '')
     if (!id) continue
-    const hash = textHash(text)
-    const hit = byId.get(id)
-    if (hit && hit.hash === hash) continue
-    pending.push({ id, at: message.at ?? null, hash, text })
+    candidates.set(id, { id, at: message.at ?? null, text })
   }
 
+  const recent = [...candidates.values()]
+    .sort((a, b) => String(a.at ?? '').localeCompare(String(b.at ?? '')))
+    .slice(Math.max(0, candidates.size - maxItems))
+  const pending = []
   let changed = false
+  for (const { id, at, text } of recent) {
+    if (!text) continue // 仅存在于缓存中的条目
+    const hash = textHash(text)
+    const hit = byId.get(id)
+    if (hit?.hash !== hash) {
+      pending.push({ id, at, hash, text })
+    } else if (hit.at !== at) {
+      byId.set(id, { ...hit, at })
+      changed = true
+    }
+  }
   if (pending.length) {
     const vectors = await embedder.embed(pending.map((item) => item.text))
     pending.forEach((item, index) => {
@@ -83,9 +96,7 @@ export async function syncVectors(input) {
     })
   }
 
-  const items = [...byId.values()]
-    .sort((a, b) => String(a.at ?? '').localeCompare(String(b.at ?? '')))
-    .slice(-maxItems)
+  const items = recent.map(({ id }) => byId.get(id)).filter(Boolean)
   const next = { embedderId: embedder.id, dims: embedder.dims || base.dims || 0, items }
   if (changed || items.length !== (base.items ?? []).length || next.dims !== base.dims) {
     saveVectors(dataDir, next)

@@ -105,9 +105,15 @@ export function createVectorSync({ embedder, dataDir, refresh, log }) {
   let store = embedder ? loadVectors(dataDir, embedder.id) : null
   let timer = null
   let busy = false
+  let rerun = false
+  let disposed = false
 
   async function run() {
-    if (!embedder || busy) return
+    if (disposed || !embedder) return
+    if (busy) {
+      rerun = true
+      return
+    }
     busy = true
     try {
       const messages = (refresh().scan?.events ?? []).filter((event) => event.kind === 'message')
@@ -117,11 +123,15 @@ export function createVectorSync({ embedder, dataDir, refresh, log }) {
       log.warn?.(`[personality] 向量同步失败（继续用字面检索）：${error.message}`)
     } finally {
       busy = false
+      if (rerun) {
+        rerun = false
+        schedule(0)
+      }
     }
   }
 
   function schedule(delayMs = 1500) {
-    if (!embedder || timer) return
+    if (disposed || !embedder || timer || rerun) return
     timer = setTimeout(() => {
       timer = null
       void run()
@@ -130,6 +140,8 @@ export function createVectorSync({ embedder, dataDir, refresh, log }) {
   }
 
   function dispose() {
+    disposed = true
+    rerun = false
     if (timer) clearTimeout(timer)
     timer = null
   }
