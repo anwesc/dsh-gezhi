@@ -1,0 +1,43 @@
+/**
+ * 工具注册：把 persona_* 工具接到状态核心、召回上下文和导出上。
+ * 注册必须同步：宿主 defineTool 解析不到时退回本地实现，
+ * 绝不能让工具静默消失（注入还在、模型却写不了记忆）。
+ */
+import { join } from 'node:path'
+
+import { writeExportZip } from '../bundle.js'
+import { renderProfile, writeUserModel } from '../render.js'
+import { writeFileAtomic } from '../store.js'
+import { registerPersonaTools } from '../tools.js'
+
+/**
+ * @param {{ ctx: any, toolFactory: Function, cfg: object, dataDir: string, deviceId: string, paths: { view: string },
+ *   refresh: Function, record: Function, recallContext: any, findAgent: Function, sessionCwd: Function, log: any }} deps
+ */
+export function registerToolsWire({ ctx, toolFactory, cfg, dataDir, deviceId, paths, refresh, record, recallContext, findAgent, sessionCwd, log }) {
+  const view = () => ({ mood: cfg.mood, userName: cfg.userName })
+  try {
+    registerPersonaTools(ctx, toolFactory, {
+      dataDir,
+      deviceId,
+      refresh,
+      record,
+      verifyEvidence: (quote, id) => recallContext.peek(id)?.evidence?.verify(quote) ?? false,
+      getConfig: () => cfg,
+      render: (state) => renderProfile(state, Date.now(), view()),
+      writeExport: (text) => {
+        const file = join(paths.view, 'EXPORT.md')
+        writeFileAtomic(file, text)
+        return file
+      },
+      writeUserModel: (state) => writeUserModel(dataDir, state, Date.now(), view()),
+      repo: id => id ? recallContext.peek(id)?.cwd ?? sessionCwd(findAgent(id)) : undefined,
+      getRecallDebug: recallContext.readDebug,
+      writeExportZip: (state) => writeExportZip(dataDir, state, Date.now(), view()),
+      userName: () => cfg.userName,
+    })
+    log.info?.('[personality] 工具已注册：persona_state / persona_seed / persona_pin / persona_bond / persona_shift / persona_remember / persona_observe / persona_recall / persona_digest / persona_forget / persona_reset / persona_export')
+  } catch (error) {
+    log.warn?.('[personality] 工具注册失败：' + error.message)
+  }
+}
