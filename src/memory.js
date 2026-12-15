@@ -101,6 +101,24 @@ export function subjectOf(page) {
 }
 
 /**
+ * 这条记忆属于哪个项目：projects/<名>/… 直接取；摘要/折叠页看来源，
+ * 认不出项目的来源（如 notes/…）不参与判断；剩下的来源全落在同一个项目才算它的，
+ * 混了或一个都认不出就当全局（返回 null）。
+ */
+export function projectOf(page, pages = {}, seen = new Set()) {
+  if (!page || seen.has(page.path)) return null
+  seen.add(page.path)
+  const direct = /^projects\/([^/]+)/i.exec(page.path ?? '')?.[1]
+  if (direct) return direct.toLowerCase()
+  const sources = page.sources ?? []
+  if (!sources.length) return null
+  const found = new Set(
+    sources.map((path) => projectOf(pages[path] ?? { path }, pages, seen)).filter(Boolean),
+  )
+  return found.size === 1 ? [...found][0] : null
+}
+
+/**
  * 强度：分级权重 × 时间衰减 + 召回加成，封顶 1。
  * salience 1 或 pinned 恒为 1——"重要的永远在"。
  */
@@ -211,12 +229,13 @@ export function memoryIndex(state, nowMs = Date.now(), cue = '', options = {}) {
     if (!isActive(page)) continue
     if (subject && subjectOf(page) !== subject) continue
     const strength = strengthOf(page, nowMs, cfg)
-    if (page.pinned || page.salience === 1) fixed.push({ page, strength, hit: 0 })
-    else {
-      const project = /^projects\/([^/]+)/i.exec(page.path)?.[1].toLowerCase()
+    // 只有手动置顶的跨项目保留；最高重要度和摘要页也按项目筛
+    if (!page.pinned) {
+      const project = projectOf(page, state.pages)
       if (folders.size && project && !folders.has(project) && !query.includes(project)) continue
-      rest.push({ page, strength, hit: matchScore(page, cue), linked: false })
     }
+    if (page.pinned || page.salience === 1) fixed.push({ page, strength, hit: 0 })
+    else rest.push({ page, strength, hit: matchScore(page, cue), linked: false })
   }
 
   const baseHits = rest.filter((item) => item.hit > 0 && item.strength >= cfg.hideBelow)

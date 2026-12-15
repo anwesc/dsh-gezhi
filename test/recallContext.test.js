@@ -133,3 +133,20 @@ test('项目按完整目录段匹配，保留置顶、全局和主动点名的�
   assert.deepEqual(selected('/work/sdk2', '看看 SDK 的进度'), [...paths].sort())
   assert.deepEqual(selected(undefined), [...paths].sort())
 })
+
+test('摘要页按来源归项目，最高重要度也按项目筛，混合来源当全局，认不出的来源不参与', () => {
+  const now = new Date().toISOString()
+  const page = (path, extra = {}) => ({ path, title: path, updatedAt: now, ...extra })
+  const pages = Object.fromEntries([
+    page('projects/mist-sdk/a', { supersededBy: 'digest/mist-sdk-1' }),
+    page('projects/other/b', { supersededBy: 'digest/mix' }),
+    page('digest/mist-sdk-1', { kind: 'fold', sources: ['projects/mist-sdk/a'] }),
+    page('digest/mix', { kind: 'fold', sources: ['projects/mist-sdk/a', 'projects/other/b'] }),
+    page('digest/notes-mist', { kind: 'fold', sources: ['notes/x', 'projects/mist-sdk/a'] }),
+    page('digest/notes-only', { kind: 'fold', sources: ['notes/y'] }),
+    page('projects/mist-sdk/top', { salience: 1 }),
+  ].map(p => [p.path, p]))
+  const got = memoryIndex({ pages }, Date.now(), '', { cwd: 'D:\\code\\dsh-personality', strongThreshold: 0 })
+    .selected.map(x => x.path)
+  assert.deepEqual(got.sort(), ['digest/mix', 'digest/notes-only'])
+})
