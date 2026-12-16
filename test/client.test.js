@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { EDITABLE } from '../src/settings.js'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -83,14 +84,43 @@ test('client: 导出 name/inject，并注册设置页与会话 chip 两个 slot'
   assert.equal(chip.order, 100)
 })
 
-test('client: 设置菜单按改动频次排，日志放最后', () => {
+test('client: 五组设置覆盖全部界面字段且不重复，高级默认收起', () => {
   const client = loadClient()
   const { groupOrder, advancedKeys, rowKeys } = client.__test
-  assert.deepEqual(groupOrder(), ['basic', 'proactive', 'index', 'fold', 'nudge', 'recall', 'prompt', 'mood', 'journal'])
+  assert.deepEqual(groupOrder(), ['basic', 'proactive', 'memory', 'journal', 'advanced'])
+  const advanced = client.__test.matchingGroups('').at(-1)
+  assert.equal(advanced.open, false)
+  assert.deepEqual(advanced.rows.map(row => row.key), advancedKeys())
   assert.ok(advancedKeys().includes('memory.strongThreshold'))
   const keys = rowKeys()
+  assert.deepEqual(keys.sort(), Object.keys(EDITABLE).filter(key => !['dataDir', 'deviceId'].includes(key)).sort())
   assert.ok(!keys.includes('memory.foldMaxPrompts'), '整理提醒上限应该删掉')
   assert.ok(!keys.includes('prompt.order') && !keys.includes('prompt.userOrder'))
+})
+
+test('client: 搜索只返回匹配的导航和字段，包括折叠的高级参数', () => {
+  const { matchingGroups } = loadClient().__test
+  const groups = matchingGroups('常驻阈值')
+  assert.deepEqual(groups.map(g => g.id), ['advanced'])
+  assert.deepEqual(groups[0].rows.map(row => row.key), ['memory.strongThreshold'])
+  assert.deepEqual(matchingGroups('没有这个字段'), [])
+})
+
+test('client: 保存期间保留新编辑，底栏优先显示未保存，补丁只含新改动', () => {
+  const { mergeSavedDraft, changesOf, saveStatus } = loadClient().__test
+  const flat = { 'prompt.maxChars': 800, enabled: true }
+  const next = mergeSavedDraft(flat, { ...flat, 'prompt.maxChars': '800' }, { ...flat, 'prompt.maxChars': '900' })
+  assert.deepEqual(changesOf(flat, next), { count: 1, patch: { prompt: { maxChars: 900 } } })
+  assert.equal(saveStatus(1, new Date()), '1 项未保存')
+  assert.match(saveStatus(0, new Date()), /^已保存/)
+})
+
+test('client: 重启提示区分待保存和已保存，恢复初始值并保存后清除', () => {
+  const { restartNotice } = loadClient().__test
+  const initial = { enabled: true }, edited = { enabled: false }
+  assert.match(restartNotice(['enabled'], initial, initial, edited), /保存后需重启 DSH：启用人格/)
+  assert.match(restartNotice(['enabled'], initial, edited, edited), /已保存，需重启 DSH 生效：启用人格/)
+  assert.equal(restartNotice(['enabled'], initial, initial, initial), '')
 })
 
 test('client: rowMatches 只匹配标签/键名/说明，忽略大小写', () => {

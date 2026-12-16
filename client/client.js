@@ -32,7 +32,7 @@ window.__ModuleLoader__.load({
     const MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
 
     /** 字段表：一行一个可配项。`key` 与服务端 EDITABLE 白名单一一对应。 */
-    const GROUPS = [
+    const SECTIONS = [
       {
         id: 'basic',
         title: '基本',
@@ -41,7 +41,7 @@ window.__ModuleLoader__.load({
         rows: [
           { key: 'enabled', kind: 'switch', label: '启用人格', hint: '关掉后不再注入人格，也不记事件', restart: true },
           { key: 'userName', kind: 'text', label: '默认称呼', hint: '怎么称呼用户；seed 时问到的称呼优先，这里只是兜底', placeholder: '老大' },
-          { key: 'debug', kind: 'switch', label: '调试日志', hint: '把每条事件写进宿主日志，排查用' },
+          { key: 'debug', kind: 'switch', label: '调试日志', hint: '把每条事件写进宿主日志，排查用', advanced: true },
         ],
       },
       {
@@ -123,7 +123,7 @@ window.__ModuleLoader__.load({
           { key: 'memory.gateEnabled', kind: 'switch', label: '写入门控', hint: '只记长期成立的事：一次性的事、猜测、模糊评价直接拦下' },
           { key: 'memory.gateMinConfidence', kind: 'number', min: 0, max: 1, step: 0.05, label: '观察最低置信度', advanced: true, hint: '低于这个值又没原话证据的观察不写' },
           { key: 'memory.autoLinkNeighbors', kind: 'number', label: '自动连边', hint: '同标签的页自动连成邻居，0 表示只认手写的 links', unit: '条', min: 0, max: 10, step: 1, advanced: true },
-          { key: 'memory.nudgeCooldownMinutes', kind: 'number', label: '提醒冷却', hint: '两次提醒之间至少隔多久', unit: '分钟', min: 0, max: 1440, step: 5 },
+          { key: 'memory.nudgeCooldownMinutes', kind: 'number', label: '提醒冷却', hint: '两次提醒之间至少隔多久', unit: '分钟', min: 0, max: 1440, step: 5, advanced: true },
           { key: 'memory.nudgeRecentWriteHours', kind: 'number', label: '刚写完就不提', hint: '这么多小时内写过记忆，就不再提醒你记', unit: '小时', min: 0, max: 720, step: 1, advanced: true },
           { key: 'memory.nudgeMaxPerSession', kind: 'number', label: '写记忆提醒上限', hint: '每次会话最多提醒几次；0 表示不限，同类信号本身只提一次', unit: '次', min: 0, max: 50, step: 1 },
         ],
@@ -159,10 +159,22 @@ window.__ModuleLoader__.load({
       },
     ]
 
-    // 菜单按「多久会动一次」排，不按开发顺序：先总开关，再记忆三块（索引→整理→提醒），
-    // 然后是对话两块（检索→注入），心情与日记一年改不了两次，排最后。
-    const GROUP_ORDER = ['basic', 'proactive', 'index', 'fold', 'nudge', 'recall', 'prompt', 'mood', 'journal']
-    GROUPS.sort((a, b) => GROUP_ORDER.indexOf(a.id) - GROUP_ORDER.indexOf(b.id))
+    // 字段只声明一次；高级项保留来源小标题，方便定位同类参数。
+    function groupOf(id, title, hint, sections, open = false) {
+      const rows = sections.flatMap((key) => {
+        const section = SECTIONS.find((item) => item.id === key)
+        return section.rows.filter((row) => Boolean(row.advanced) === (id === 'advanced'))
+          .map((row) => ({ ...row, section: section.title }))
+      })
+      return { id, title, hint, rows, open }
+    }
+    const GROUPS = [
+      groupOf('basic', '人格与心情', '启用、称呼、心情恢复速度和提示词长度。', ['basic', 'mood', 'prompt'], true),
+      groupOf('proactive', '主动开口', '设置主动消息的频率和写入记忆的提醒。', ['proactive', 'nudge']),
+      groupOf('memory', '记忆', '管理记忆目录、历史对话检索和旧记忆整理。', ['index', 'recall', 'fold']),
+      groupOf('journal', '日记与同步', '选择记录哪些内容，以及是否用 Git 同步。', ['journal']),
+      groupOf('advanced', '高级设置', '调试、阈值、冷却和同步参数。', SECTIONS.map((section) => section.id)),
+    ]
 
     const ROW_INDEX = new Map(GROUPS.flatMap((group) => group.rows.map((row) => [row.key, row])))
 
@@ -204,6 +216,37 @@ window.__ModuleLoader__.load({
         count += 1
       }
       return { patch, count }
+    }
+
+    function saveStatus(count, savedAt) {
+      if (count) return `${count} 项未保存`
+      return savedAt ? `已保存 · ${savedAt.toLocaleTimeString()}` : '暂无改动'
+    }
+
+    // 保存请求发出后的编辑不应被响应覆盖。
+    function mergeSavedDraft(flat, submitted, current) {
+      const next = { ...flat }
+      for (const key of ROW_INDEX.keys()) {
+        if (current[key] !== submitted[key]) next[key] = current[key]
+      }
+      return next
+    }
+
+    // 接口没有启动时快照，只追踪本次打开设置页以来的变化。
+    function restartNotice(keys, initial, base, draft) {
+      if (!initial || !Array.isArray(keys)) return ''
+      const saved = []
+      const pending = []
+      for (const key of keys) {
+        const row = ROW_INDEX.get(key)
+        if (!row) continue
+        if (String(base[key]) !== String(initial[key])) saved.push(row.label)
+        if (String(draft[key]) !== String(base[key]) && String(draft[key]) !== String(initial[key])) pending.push(row.label)
+      }
+      return [
+        saved.length ? `已保存，需重启 DSH 生效：${saved.join('、')}` : '',
+        pending.length ? `保存后需重启 DSH：${pending.join('、')}` : '',
+      ].filter(Boolean).join('。')
     }
 
     const S = {
@@ -429,7 +472,13 @@ window.__ModuleLoader__.load({
       pitch: Math.atan2(-point.y, -Math.hypot(point.x, point.z)),
     })
 
-    function Card({ group, draft, changed, onToggle, filter = '', openSignal = 0, registerRef, alwaysOpen = false, advanced = false, wide = true }) {
+    function matchingGroups(needle) {
+      if (!needle) return GROUPS
+      return GROUPS.map((group) => ({ ...group, rows: group.rows.filter((row) => rowMatches(row, needle)) }))
+        .filter((group) => group.rows.length)
+    }
+
+    function Card({ group, draft, changed, onToggle, filter = '', openSignal = 0, registerRef, alwaysOpen = false, wide = true }) {
       const [open, setOpen] = React.useState(() => {
         try {
           const saved = window.localStorage?.getItem(`dsh-personality:card:${group.id}`)
@@ -441,7 +490,7 @@ window.__ModuleLoader__.load({
         return Boolean(group.open)
       })
       const needle = String(filter ?? '').trim().toLowerCase()
-      const rows = group.rows.filter((row) => (row.advanced ? advanced || needle : true) && rowMatches(row, needle))
+      const rows = group.rows
 
       React.useEffect(() => {
         if (openSignal) setOpen(true)
@@ -462,7 +511,7 @@ window.__ModuleLoader__.load({
       return h(
         'section',
         { id: `dsh-personality-group-${group.id}`, ref: registerRef, style: S.card },
-        alwaysOpen
+        alwaysOpen || needle
           ? h(
               'div',
               { style: S.cardHeader },
@@ -490,13 +539,11 @@ window.__ModuleLoader__.load({
           ? h(
               'div',
               { style: S.body },
-              rows.map((row, index) => h(Row, {
-                key: row.key,
-                row,
-                value: draft[row.key],
-                onChange: (value) => onToggle(row.key, value),
-                compact: !wide,
-              })),
+              rows.map((row, index) => h(React.Fragment, { key: row.key },
+                row.section !== group.title && row.section !== rows[index - 1]?.section
+                  ? h('h4', { style: { margin: '12px 0 4px', fontSize: 13, color: ACCENT } }, row.section) : null,
+                h(Row, { row, value: draft[row.key], onChange: (value) => onToggle(row.key, value), compact: !wide }),
+              )),
             )
           : null,
       )
@@ -1088,13 +1135,7 @@ window.__ModuleLoader__.load({
       const [filter, setFilter] = React.useState('')
       const [jump, setJump] = React.useState({ id: null, n: 0 })
       const [active, setActive] = React.useState(GROUPS[0].id)
-      const [showAdvanced, setShowAdvanced] = React.useState(() => {
-        try {
-          return window.localStorage?.getItem(`${NS}:advanced`) === '1'
-        } catch {
-          return false
-        }
-      })
+      const initialConfig = React.useRef(null)
       const [wide, setWide] = React.useState(() => {
         try {
           return window.innerWidth >= 760
@@ -1124,6 +1165,7 @@ window.__ModuleLoader__.load({
           const payload = await response.json().catch(() => null)
           if (!response.ok) throw new Error(payload?.error ?? `HTTP ${response.status}`)
           const flat = flatten(payload?.config ?? {})
+          initialConfig.current ??= flat
           setSnapshot(payload)
           setBase(flat)
           setDraft(flat)
@@ -1162,7 +1204,7 @@ window.__ModuleLoader__.load({
           const flat = flatten(payload?.config ?? {})
           setSnapshot(payload)
           setBase(flat)
-          setDraft(flat)
+          setDraft((current) => mergeSavedDraft(flat, draft, current))
           setSavedAt(new Date())
         } catch (error) {
           setSaveError(String(error?.message ?? error))
@@ -1171,16 +1213,11 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const restartChanged = React.useMemo(() => {
-        const list = Array.isArray(snapshot?.restart) ? snapshot.restart : []
-        return list.filter((key) => String(draft[key]) !== String(base[key]))
-      }, [draft, base, snapshot])
+      const restart = restartNotice(snapshot?.restart, initialConfig.current, base, draft)
 
       const needle = filter.trim().toLowerCase()
-      const rowShown = (row) => (row.advanced ? showAdvanced || Boolean(needle) : true) && rowMatches(row, needle)
-      const visibleGroups = needle
-        ? GROUPS.filter((group) => group.rows.some(rowShown))
-        : GROUPS.filter((group) => group.rows.some(rowShown))
+      const visibleGroups = matchingGroups(needle)
+      const changedCount = (group) => group.rows.filter(({ key }) => String(draft[key]) !== String(base[key])).length
 
       const activeGroupId = visibleGroups.some((group) => group.id === active) ? active : visibleGroups[0]?.id
 
@@ -1194,11 +1231,7 @@ window.__ModuleLoader__.load({
 
       const status = snapshot?.status ?? {}
       const overridden = Array.isArray(snapshot?.overridden) ? snapshot.overridden : []
-      const statusLine = savedAt
-        ? `已保存 · ${savedAt.toLocaleTimeString()}`
-        : count
-          ? `${count} 项未保存`
-          : '暂无改动'
+      const statusLine = saveStatus(count, savedAt)
 
       return h(
         'div',
@@ -1215,41 +1248,12 @@ window.__ModuleLoader__.load({
             onChange: (event) => setFilter(event.target.value),
             style: { ...S.input, flex: '1 1 auto', minWidth: 0, textAlign: 'left', padding: '7px 10px', boxSizing: 'border-box' },
           }),
-          h(
-            'button',
-            {
-              type: 'button',
-              onClick: () => {
-                const next = !showAdvanced
-                setShowAdvanced(next)
-                try {
-                  window.localStorage?.setItem(`${NS}:advanced`, next ? '1' : '0')
-                } catch {
-                  /* 忽略 */
-                }
-              },
-              title: '阈值、节流这类内部参数，平时不用动',
-              style: {
-                flex: '0 0 auto',
-                padding: '6px 10px',
-                borderRadius: 999,
-                border: `1px solid ${showAdvanced ? ACCENT : BORDER}`,
-                background: showAdvanced ? 'rgba(76,110,245,.10)' : 'transparent',
-                color: 'inherit',
-                font: 'inherit',
-                fontSize: 12,
-                cursor: 'pointer',
-                whiteSpace: 'nowrap',
-              },
-            },
-            showAdvanced ? '隐藏高级' : '高级',
-          ),
         ),
 
         wide ? null : h(
           'div',
           { style: { ...S.chips, gap: 6 } },
-          GROUPS.map((group) => h(
+          visibleGroups.map((group) => h(
             'button',
             {
               key: group.id,
@@ -1310,7 +1314,7 @@ window.__ModuleLoader__.load({
                   },
                   ...visibleGroups.map((group) => {
                     const isActive = group.id === activeGroupId
-                    const groupChanged = group.rows.filter((row) => rowShown(row) && String(draft[row.key]) !== String(base[row.key])).length
+                    const groupChanged = changedCount(group)
                     return h(
                       'button',
                       {
@@ -1349,12 +1353,11 @@ window.__ModuleLoader__.load({
                       filter,
                       wide,
                       alwaysOpen: true,
-                      advanced: showAdvanced,
                       registerRef: (node) => {
                         if (node) cardsRef.current[group.id] = node
                         else delete cardsRef.current[group.id]
                       },
-                      changed: group.rows.filter((row) => rowShown(row) && String(draft[row.key]) !== String(base[row.key])).length,
+                      changed: changedCount(group),
                       onToggle: change,
                     })),
                 ),
@@ -1366,12 +1369,11 @@ window.__ModuleLoader__.load({
                 filter,
                 wide,
                 openSignal: jump.id === group.id ? jump.n : 0,
-                advanced: showAdvanced,
                 registerRef: (node) => {
                   if (node) cardsRef.current[group.id] = node
                   else delete cardsRef.current[group.id]
                 },
-                changed: group.rows.filter((row) => rowShown(row) && String(draft[row.key]) !== String(base[row.key])).length,
+                changed: changedCount(group),
                 onToggle: change,
               }))
           : null,
@@ -1390,9 +1392,7 @@ window.__ModuleLoader__.load({
         overridden.length
           ? h('p', { style: S.notice }, `这些键在插件配置里被行内 config 覆盖，改文件不会生效：${overridden.join('、')}`)
           : null,
-        restartChanged.length
-          ? h('p', { style: S.notice }, `有 ${restartChanged.length} 项要重启 DSH 才生效：${restartChanged.join('、')}`)
-          : null,
+        restart ? h('p', { style: S.notice, role: 'status' }, restart) : null,
 
         h(
           'div',
@@ -1597,7 +1597,12 @@ window.__ModuleLoader__.load({
     }
 
     // 纯逻辑给单测用；运行时形态不变（客户端拿不到本地模块，只能这样暴露）
-    const __test = { rowMatches, layoutNodes, projectPoint, flyAngles, groupOrder: () => GROUPS.map((group) => group.id), advancedKeys: () => GROUPS.flatMap((group) => group.rows.filter((row) => row.advanced).map((row) => row.key)), rowKeys: () => GROUPS.flatMap((group) => group.rows.map((row) => row.key)) }
+    const __test = {
+      rowMatches, layoutNodes, projectPoint, flyAngles, matchingGroups, changesOf, saveStatus, mergeSavedDraft, restartNotice,
+      groupOrder: () => GROUPS.map((group) => group.id),
+      advancedKeys: () => GROUPS.flatMap((group) => group.rows.filter((row) => row.advanced).map((row) => row.key)),
+      rowKeys: () => GROUPS.flatMap((group) => group.rows.map((row) => row.key)),
+    }
 
     return { name, inject, apply, __test }
   },
