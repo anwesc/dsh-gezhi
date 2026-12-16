@@ -183,6 +183,36 @@ test('settings: GET 返回配置与状态，PUT 写盘并重载', async () => {
   assert.equal(putResponse.json().config.mood.halfLifeHours, 12)
 })
 
+test('settings: 数字不接受空值或布尔值，允许明确的零', () => {
+  for (const value of ['', '  ', null, false, []]) {
+    assert.equal(sanitizePatch({ proactive: { minMinutes: value } }).ok, false)
+  }
+  for (const value of [0, '0']) {
+    assert.equal(sanitizePatch({ proactive: { minMinutes: value } }).patch.proactive.minMinutes, 0)
+  }
+})
+
+test('settings: 保存再打开仍返回启动基线，重新挂载后更新基线', async () => {
+  const file = tempFile({ journal: { git: false } })
+  const cfg = { journal: { git: false } }
+  const deps = { file, getConfig: () => cfg, getDefaults: () => ({}),
+    reload: () => { cfg.journal.git = JSON.parse(readFileSync(file, 'utf8')).journal.git },
+  }
+  const hosted = hostWithServer(deps)
+  const request = async (host, method, body) => {
+    const res = fakeResponse()
+    await host.route.handler(fakeRequest({ method, body, headers: { host: '127.0.0.1:1' } }), res)
+    assert.equal(res.status, 200)
+    return res.json()
+  }
+  const saved = await request(hosted, 'PUT', { journal: { git: true } })
+  assert.equal(saved.restartBaseline['journal.git'], false)
+  const reopened = await request(hosted, 'GET')
+  assert.equal(reopened.config.journal.git, true)
+  assert.equal(reopened.restartBaseline['journal.git'], false)
+  assert.equal((await request(hostWithServer(deps), 'GET')).restartBaseline['journal.git'], true)
+})
+
 test('settings: 坏 patch 400，跨源 403，写不进去', async () => {
   const file = tempFile({})
   const hosted = hostWithServer({

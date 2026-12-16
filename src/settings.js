@@ -159,6 +159,9 @@ export function sanitizePatch(patch) {
       writePath(nested, key, value)
       continue
     }
+    if (typeof raw !== 'number' && !(typeof raw === 'string' && raw.trim())) {
+      return { ok: false, error: `${key} 需要数字` }
+    }
     const value = Number(raw)
     if (!Number.isFinite(value)) return { ok: false, error: `${key} 需要数字` }
     writePath(nested, key, Math.min(rule.max, Math.max(rule.min, value)))
@@ -262,12 +265,18 @@ export function configSnapshot({ file, config, defaults, status = {}, overridden
  */
 export function installSettingsApi(ctx, { file, getConfig, getDefaults, reload, status, overridden, log } = {}) {
   if (typeof ctx?.inject !== 'function') return false
-  const snapshot = () => configSnapshot({
-    file,
-    config: getConfig(),
-    defaults: getDefaults(),
-    status: typeof status === 'function' ? status() : status,
-    overridden: typeof overridden === 'function' ? overridden() : overridden,
+  // reload 会原地更新配置；只保留启动时需重启的标量值，不写配置文件。
+  const startup = getConfig()
+  const restartBaseline = Object.fromEntries(restartKeys().map(key => [key, readPath(startup, key)]))
+  const snapshot = () => ({
+    restartBaseline,
+    ...configSnapshot({
+      file,
+      config: getConfig(),
+      defaults: getDefaults(),
+      status: typeof status === 'function' ? status() : status,
+      overridden: typeof overridden === 'function' ? overridden() : overridden,
+    }),
   })
 
   const handle = async (request, response) => {

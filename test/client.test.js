@@ -123,6 +123,31 @@ test('client: 重启提示区分待保存和已保存，恢复初始值并保存
   assert.equal(restartNotice(['enabled'], initial, initial, initial), '')
 })
 
+test('client: 宽窄屏均保留数字单位，空输入关联错误提示', () => {
+  const { Row, matchingGroups } = loadClient().__test
+  const row = matchingGroups('proactive.minminutes')[0].rows[0]
+  for (const compact of [true, false]) {
+    const view = Row({ row, compact, value: '' })
+    const [input, unit] = view.children[1].children
+    assert.equal(unit.children[0], '分钟')
+    assert.equal(input.props['aria-invalid'], true)
+    assert.equal(input.props['aria-describedby'], (compact ? view.children[2] : view.children[0].children[2]).props.id)
+  }
+})
+
+test('client: 空数字拦截整次保存，显式零可以保存', () => {
+  const { changesOf } = loadClient().__test
+  const key = 'proactive.minMinutes'
+  const base = { [key]: 5, debug: false }
+  for (const value of ['', '  ', null, 'abc']) {
+    const result = changesOf(base, { [key]: value, debug: true })
+    assert.equal(result.patch, null)
+    assert.equal(result.count, 2)
+    assert.match(result.error, /最短间隔/)
+  }
+  assert.deepEqual(changesOf(base, { [key]: '0' }).patch, { proactive: { minMinutes: 0 } })
+})
+
 test('client: rowMatches 只匹配标签/键名/说明，忽略大小写', () => {
   const { rowMatches } = loadClient().__test
   const row = { key: 'prompt.maxChars', label: '注入上限', hint: 'Character budget' }

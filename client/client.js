@@ -204,18 +204,25 @@ window.__ModuleLoader__.load({
       return object
     }
 
+    const invalidNumber = (value) => !String(value ?? '').trim() || !Number.isFinite(Number(value))
+
     /** 只把改动过的键拼成 patch：没动过的键不写进配置文件。 */
     function changesOf(base, draft) {
       const patch = {}
       let count = 0
+      let error = ''
       for (const [key, value] of Object.entries(draft)) {
         if (String(value) === String(base[key])) continue
         const row = ROW_INDEX.get(key)
         if (!row) continue
-        writePath(patch, key, row.kind === 'number' ? Number(value) : value)
         count += 1
+        if (row.kind === 'number' && invalidNumber(value)) {
+          error ||= `请为「${row.label}」填写有效数字`
+          continue
+        }
+        writePath(patch, key, row.kind === 'number' ? Number(value) : value)
       }
-      return { patch, count }
+      return error ? { patch: null, count, error } : { patch, count }
     }
 
     function saveStatus(count, savedAt) {
@@ -232,7 +239,7 @@ window.__ModuleLoader__.load({
       return next
     }
 
-    // 接口没有启动时快照，只追踪本次打开设置页以来的变化。
+    // 优先使用插件启动时的快照；旧版接口回退到首次读取的配置。
     function restartNotice(keys, initial, base, draft) {
       if (!initial || !Array.isArray(keys)) return ''
       const saved = []
@@ -344,11 +351,15 @@ window.__ModuleLoader__.load({
 
     function Row({ row, value, onChange, compact = false }) {
       const id = `personality-${row.key.replace(/\./g, '-')}`
+      const invalid = row.kind === 'number' && invalidNumber(value)
+      const unit = row.kind === 'number' && row.unit ? h('span', { style: S.unit }, row.unit) : null
       const control = row.kind === 'switch'
         ? h(Switch, { id, checked: Boolean(value), onChange })
         : h('input', {
             id,
             type: row.kind === 'number' ? 'number' : 'text',
+            'aria-invalid': invalid,
+            'aria-describedby': invalid ? `${id}-error` : undefined,
             value: value ?? '',
             min: row.min,
             max: row.max,
@@ -358,12 +369,14 @@ window.__ModuleLoader__.load({
             onChange: (event) => onChange(event.target.value),
           })
 
+      const error = invalid ? h('span', { id: `${id}-error`, style: S.error }, '请填写有效数字') : null
       if (row.kind === 'text' || compact) {
         return h(
           'div',
           { style: { ...S.row, flexDirection: 'column', alignItems: 'stretch', gap: 6 } },
           h('div', { style: { ...S.rowMain, flex: '0 0 auto' } }, h('label', { htmlFor: id, style: S.label }, row.label, row.restart ? h('span', { style: S.restartBadge }, '重启') : null), row.hint ? h('span', { style: S.rowHint }, row.hint) : null),
-          h('div', { style: { ...S.control, marginLeft: 0, justifyContent: 'flex-end' } }, control),
+          h('div', { style: { ...S.control, marginLeft: 0, justifyContent: 'flex-end' } }, control, unit),
+          error,
         )
       }
 
@@ -375,8 +388,9 @@ window.__ModuleLoader__.load({
           { style: S.rowMain },
           h('label', { htmlFor: id, style: S.label }, row.label, row.restart ? h('span', { style: S.restartBadge }, '重启') : null),
           row.hint ? h('span', { style: S.rowHint }, row.hint) : null,
+          error,
         ),
-        h('div', { style: S.control }, control, row.kind === 'number' && row.unit ? h('span', { style: S.unit }, row.unit) : null),
+        h('div', { style: S.control }, control, unit),
       )
     }
 
@@ -1182,7 +1196,8 @@ window.__ModuleLoader__.load({
         void load()
       }, [load])
 
-      const { patch, count } = React.useMemo(() => changesOf(base, draft), [base, draft])
+      const { patch, count, error: inputError } = React.useMemo(() => changesOf(base, draft), [base, draft])
+      const canSave = count > 0 && !saving && !inputError
 
       const change = (key, value) => {
         setDraft((current) => ({ ...current, [key]: value }))
@@ -1190,7 +1205,7 @@ window.__ModuleLoader__.load({
       }
 
       const save = async () => {
-        if (!count || saving) return
+        if (!canSave) return
         setSaving(true)
         setSaveError(null)
         try {
@@ -1213,7 +1228,7 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const restart = restartNotice(snapshot?.restart, initialConfig.current, base, draft)
+      const restart = restartNotice(snapshot?.restart, snapshot?.restartBaseline ?? initialConfig.current, base, draft)
 
       const needle = filter.trim().toLowerCase()
       const visibleGroups = matchingGroups(needle)
@@ -1397,7 +1412,7 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { style: S.footer },
-          h('span', { style: S.footerState }, statusLine),
+          h('span', { style: S.footerState, role: 'status' }, inputError || statusLine),
           h(
             'div',
             { style: { display: 'flex', gap: 8 } },
@@ -1407,8 +1422,8 @@ window.__ModuleLoader__.load({
               'button',
               {
                 type: 'button',
-                style: { ...S.button, ...(saving || !count ? S.buttonDisabled : null) },
-                disabled: saving || !count,
+                style: { ...S.button, ...(!canSave ? S.buttonDisabled : null) },
+                disabled: !canSave,
                 onClick: () => void save(),
               },
               saving ? '保存中…' : '保存',
@@ -1598,7 +1613,7 @@ window.__ModuleLoader__.load({
 
     // 纯逻辑给单测用；运行时形态不变（客户端拿不到本地模块，只能这样暴露）
     const __test = {
-      rowMatches, layoutNodes, projectPoint, flyAngles, matchingGroups, changesOf, saveStatus, mergeSavedDraft, restartNotice,
+      Row, rowMatches, layoutNodes, projectPoint, flyAngles, matchingGroups, changesOf, saveStatus, mergeSavedDraft, restartNotice,
       groupOrder: () => GROUPS.map((group) => group.id),
       advancedKeys: () => GROUPS.flatMap((group) => group.rows.filter((row) => row.advanced).map((row) => row.key)),
       rowKeys: () => GROUPS.flatMap((group) => group.rows.map((row) => row.key)),
