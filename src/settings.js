@@ -81,6 +81,7 @@ export const EDITABLE = {
 }
 
 const CONFIG_PATH = '/dsh-personality/config'
+export const RENAME_PATH = '/dsh-personality/rename'
 const SESSION_PATH = '/dsh-personality/session'
 const GRAPH_PATH = '/dsh-personality/graph'
 const USER_MODEL_PATH = '/dsh-personality/user-model'
@@ -235,13 +236,17 @@ function loopbackAuthority(hostHeader) {
 }
 
 /** 只信本机回环：DSH 的桌面/网页壳都从 127.0.0.1 发请求。 */
-export function isSameOrigin(request) {
+export function isSameOrigin(request, strict = false) {
   try {
     const origin = request?.headers?.origin
     const hostHeader = request?.headers?.host ?? ''
     if (!origin) return true
     const url = new URL(origin)
     if (url.protocol === 'dsh-app:') return true
+    if (strict) {
+      const protocol = request.socket?.encrypted ? 'https:' : 'http:'
+      return url.origin === new URL(`${protocol}//${hostHeader}`).origin
+    }
     return loopbackAuthority(url.host) === loopbackAuthority(hostHeader)
   } catch {
     return false
@@ -263,7 +268,7 @@ export function configSnapshot({ file, config, defaults, status = {}, overridden
  * 注册设置页接口。`reload()` 在写盘后调用，把新配置合进运行中的 cfg。
  * @returns {boolean} 宿主有没有注入能力
  */
-export function installSettingsApi(ctx, { file, getConfig, getDefaults, reload, status, overridden, log } = {}) {
+export function installSettingsApi(ctx, { file, getConfig, getDefaults, reload, status, overridden, rename, log } = {}) {
   if (typeof ctx?.inject !== 'function') return false
   // reload 会原地更新配置；只保留启动时需重启的标量值，不写配置文件。
   const startup = getConfig()
@@ -301,6 +306,24 @@ export function installSettingsApi(ctx, { file, getConfig, getDefaults, reload, 
     }
   }
 
+  const handleRename = async (request, response) => {
+    if (!isSameOrigin(request, true)) return sendJson(response, 403, { error: '只允许同源请求' })
+    if (request.method !== 'POST') return sendJson(response, 405, { error: '不支持的方法' })
+    let body
+    try {
+      body = JSON.parse(await readBody(request))
+    } catch {
+      return sendJson(response, 400, { error: '请求体过大或 JSON 格式错误' })
+    }
+    try {
+      const result = rename(body?.name)
+      return sendJson(response, result.error ? 400 : 200, result)
+    } catch (error) {
+      log?.warn?.(`[personality] 改名失败：${error.message}`)
+      return sendJson(response, 500, { error: '改名失败，请检查人格日志是否可写。' })
+    }
+  }
+
   ctx.inject(['webServer'], (host) => {
     const server = host?.webServer
     if (!server || typeof server.register !== 'function') {
@@ -319,6 +342,11 @@ export function installSettingsApi(ctx, { file, getConfig, getDefaults, reload, 
     }
     if (typeof host.effect === 'function') host.effect(mount, 'personality: settings api')
     else mount()
+    if (rename) {
+      const mountRename = () => server.register({ kind: 'exact', path: RENAME_PATH, handler: handleRename })
+      if (typeof host.effect === 'function') host.effect(mountRename, 'personality: rename api')
+      else mountRename()
+    }
   })
   return true
 }

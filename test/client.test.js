@@ -12,7 +12,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
  * 不能 import 本地模块。这里用最小的 window + React 桩把它跑起来，
  * 只测工厂导出、slot 注册和纯函数（布局 / 投影 / 飞行角度 / 搜索匹配）。
  */
-function loadClient({ react } = {}) {
+function loadClient({ react, fetchImpl } = {}) {
   const source = readFileSync(join(ROOT, 'client', 'client.js'), 'utf8')
   let captured = null
   const window = {
@@ -40,7 +40,7 @@ function loadClient({ react } = {}) {
     throw new Error(`unexpected require: ${name}`)
   }
   // eslint-disable-next-line no-new-func
-  new Function('window', 'require', source)(window, require)
+  new Function('window', 'require', 'fetch', source)(window, require, fetchImpl)
   assert.ok(captured, 'window.__ModuleLoader__.load 必须被调用')
   return captured.factory(require)
 }
@@ -146,6 +146,36 @@ test('client: 空数字拦截整次保存，显式零可以保存', () => {
     assert.match(result.error, /最短间隔/)
   }
   assert.deepEqual(changesOf(base, { [key]: '0' }).patch, { proactive: { minMinutes: 0 } })
+})
+
+test('client: 名片默认折叠详情，首次命名前不提供改名', () => {
+  const { PersonaCard, moodPercent, nameError } = loadClient().__test
+  const card = phase => JSON.stringify(PersonaCard({ status: { phase, name: '小鱼', dataDir: 'hidden-dir', mood: { v: 0.69 } }, draftName: null }))
+  assert.doesNotMatch(card('seed'), /修改人格名称/)
+  assert.match(card('active'), /修改人格名称/)
+  assert.match(card('active'), /69%/)
+  assert.doesNotMatch(card('active'), /hidden-dir/)
+  assert.deepEqual([0, 1, null].map(moodPercent), [0, 100, null])
+  for (const value of ['  ', '鱼\n鱼', '🐟'.repeat(33)]) assert.ok(nameError(value))
+  assert.equal(nameError('🐟'.repeat(32)), '')
+})
+
+test('client: 改名只提交名字，按服务端返回值更新，失败保留草稿', async () => {
+  const calls = []
+  const { PersonaCard } = loadClient({ fetchImpl: async (url, opts) => {
+    calls.push([url, opts.method, JSON.parse(opts.body)])
+    return { ok: calls.length > 1, json: async () => calls.length > 1 ? { name: '新名', events: 42 } : { error: '失败' } }
+  } }).__test
+  const updates = []
+  const card = PersonaCard({ status: { phase: 'active', name: '旧名' }, draftName: ' 新名 ',
+    setRenaming() {}, setDraftName: v => updates.push(v), onRenamed: result => updates.push(result) })
+  const form = card.children.find(node => node?.type === 'form')
+  const submit = () => form.props.onSubmit({ preventDefault() {} })
+  await submit()
+  assert.deepEqual(updates, [])
+  await submit()
+  assert.deepEqual(calls[1], ['/dsh-personality/rename', 'POST', { name: '新名' }])
+  assert.deepEqual(updates, [{ name: '新名', events: 42 }, null])
 })
 
 test('client: rowMatches 只匹配标签/键名/说明，忽略大小写', () => {

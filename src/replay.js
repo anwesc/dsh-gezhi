@@ -14,6 +14,13 @@ import { OBSERVATION, normalizeObservationKey } from './observations.js'
 
 export const STATE_VERSION = 2
 
+export function normalizeRename(value) {
+  // 先检查原文，避免 trim 吞掉首尾的换行或控制字符。
+  if (typeof value !== 'string' || /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.test(value)) return null
+  const name = value.trim()
+  return name && [...name].length <= 32 ? name : null
+}
+
 export function emptyState() {
   const traits = defaultTraits()
   return {
@@ -82,6 +89,12 @@ export function applyEvent(state, event) {
       state.phase = 'active'
       state.stats.seededAt = event.at
       if (!state.bond?.since) state.bond = defaultBond(event.at)
+      break
+    }
+    case 'rename': {
+      const name = normalizeRename(event.name)
+      if (state.phase !== 'active' || !name) return false
+      state.profile.name = name
       break
     }
     case 'observation': {

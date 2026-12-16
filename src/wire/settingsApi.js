@@ -10,6 +10,7 @@ import { memoryStats } from '../memory.js'
 import { band, baseline, decay, moodSummary } from '../mood.js'
 import { buildGraph } from '../graph.js'
 import { buildHealth } from '../health.js'
+import { normalizeRename } from '../replay.js'
 import { installGraphApi, installSessionApi, installSettingsApi, installUserModelApi } from '../settings.js'
 
 /**
@@ -30,6 +31,14 @@ export function registerSettingsApis({
     getConfig: () => cfg,
     getDefaults: () => DEFAULT_CONFIG,
     reload: reloadConfig,
+    rename: (value) => {
+      const name = normalizeRename(value)
+      if (!name) return { error: '名字须为 1–32 个字符，不能包含控制字符或换行。' }
+      const { state } = refresh()
+      if (state.phase !== 'active') return { error: '人格尚未出生，不能改名。' }
+      if (state.profile.name !== name) record({ kind: 'rename', name })
+      return { name, events: getCurrent().state.stats?.events ?? 0 }
+    },
     status: () => {
       const { state } = getCurrent()
       const stats = memoryStats(state)
@@ -42,6 +51,7 @@ export function registerSettingsApis({
       )
       return {
         phase: state.phase,
+        name: state.profile.name,
         turns: state.stats?.userTurns ?? 0,
         events: state.stats?.events ?? 0,
         deviceId,

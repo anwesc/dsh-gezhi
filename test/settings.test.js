@@ -24,6 +24,11 @@ import {
   writeConfigFile,
 } from '../src/settings.js'
 import { SessionGate } from '../src/sessions.js'
+import { createStateCore } from '../src/wire/state.js'
+import { registerSettingsApis } from '../src/wire/settingsApi.js'
+import { buildInjection } from '../src/prompt.js'
+import { loadState } from '../src/store.js'
+import { applyEvent } from '../src/replay.js'
 
 function tempFile(initial) {
   const dir = mkdtempSync(join(tmpdir(), 'personality-settings-'))
@@ -89,6 +94,53 @@ function hostWithServer(deps) {
   installSettingsApi(ctx, deps)
   return hosted
 }
+
+test('settings: 仅已出生的人格可改名，日志重放与新提示词一致', async (t) => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'personality-rename-'))
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }))
+  const routes = new Map()
+  const ctx = { inject(_, callback) {
+    callback({ webServer: { register({ path, handler }) { routes.set(path, handler) } } })
+  } }
+  const deps = { ctx, dataDir, cfg: {}, deviceId: 'dev', log: {} }
+  const core = createStateCore(deps)
+  registerSettingsApis({ ...deps, ...core })
+  const host = '127.0.0.1:1234'
+  async function call(body, method = 'POST', origin = `http://${host}`, path = '/dsh-personality/rename') {
+    const res = fakeResponse()
+    await routes.get(path)(fakeRequest({ method, headers: { host, origin }, body }), res)
+    if (res.status !== 200) assert.ok(res.json().error)
+    return res
+  }
+  const status = async () => (await call(undefined, 'GET', undefined, '/dsh-personality/config')).json().status
+  assert.equal((await status()).name, null)
+  assert.equal((await call({ name: '鱼' })).status, 400)
+  const event = { kind: 'rename', at: new Date().toISOString(), name: '鱼' }
+  assert.equal(applyEvent(core.refresh().state, event), false)
+  core.record({ kind: 'seed', name: '旧名', gender: '女', userCall: '老大' })
+  core.record({ kind: 'observation', key: '口味', value: '清淡' })
+  const before = structuredClone(core.refresh().state)
+  assert.equal((await call({}, 'GET')).status, 405)
+  assert.equal((await call({ name: '鱼' }, 'POST', 'http://127.0.0.1:4321')).status, 403)
+  assert.equal((await call('{')).status, 400)
+  for (const name of [null, 1, [], '  ', '鱼\n', '鱼\0虾', '\u2028鱼', '🐟'.repeat(33)]) {
+    assert.equal((await call({ name })).status, 400)
+    assert.equal(applyEvent(core.refresh().state, { ...event, name }), false)
+  }
+  const name = '🐟'.repeat(32)
+  assert.deepEqual((await call({ name: ` ${name} ` })).json(), { name, events: 3 })
+  assert.deepEqual((await call({ name })).json(), { name, events: 3 })
+  assert.equal((await status()).name, name)
+  const { state, scan } = loadState(dataDir, { forceRebuild: true })
+  assert.deepEqual(scan.events.map(e => e.kind), ['seed', 'observation', 'rename'])
+  assert.deepEqual(state, core.refresh().state)
+  assert.deepEqual(state.profile, { ...before.profile, name })
+  for (const key of ['traits', 'bond', 'mood', 'observations', 'pages']) assert.deepEqual(state[key], before[key])
+  assert.ok(buildInjection(state).includes(name))
+  registerSettingsApis({ ...deps, ...core, record() { throw new Error('模拟写入失败') } })
+  assert.equal((await call({ name: '改名失败' })).status, 500)
+  assert.equal((await status()).name, name)
+})
 
 test('settings: 白名单只放行认识的键，未知键明确报错', () => {
   const { entries, unknown } = flattenPatch({ mood: { halfLifeHours: 8 }, nope: 1, journal: { git: false } })

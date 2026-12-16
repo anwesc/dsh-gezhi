@@ -258,17 +258,17 @@ window.__ModuleLoader__.load({
 
     const S = {
       root: { display: 'flex', flexDirection: 'column', gap: 12, padding: '2px 2px 6px' },
-      intro: { margin: 0, fontSize: 13, lineHeight: 1.7, opacity: 0.86 },
       status: {
-        display: 'flex', flexDirection: 'column', gap: 6, padding: '10px 12px',
-        borderRadius: 12, background: 'var(--dsw-alias-bg-layer-1, rgba(127,127,127,.07))',
+        display: 'flex', flexDirection: 'column', gap: 12, padding: '14px 16px',
+        borderRadius: 14, background: 'var(--dsw-alias-bg-layer-1, transparent)',
+        backgroundImage: `linear-gradient(125deg, color-mix(in srgb, ${ACCENT} 9%, transparent), transparent 65%)`,
+        border: `1px solid ${BORDER}`, fontVariantNumeric: 'tabular-nums',
       },
       chips: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
       chip: {
         display: 'inline-flex', alignItems: 'center', gap: 5, padding: '2px 9px',
         borderRadius: 999, fontSize: 12, border: `1px solid ${BORDER}`, whiteSpace: 'nowrap',
       },
-      chipAccent: { borderColor: 'color-mix(in srgb, var(--dsw-alias-brand-primary, #4c6ef5) 45%, transparent)', color: ACCENT },
       path: { margin: 0, fontSize: 11.5, lineHeight: 1.5, opacity: 0.6, fontFamily: MONO, wordBreak: 'break-all' },
 
       card: { border: `1px solid ${BORDER}`, borderRadius: 14, overflow: 'hidden' },
@@ -1137,6 +1137,88 @@ window.__ModuleLoader__.load({
       )
     }
 
+    function moodPercent(value) {
+      return Number.isFinite(value) ? Math.round(Math.max(0, Math.min(1, value)) * 100) : null
+    }
+
+    function nameError(value) {
+      if (!value.trim() || [...value.trim()].length > 32) return '请输入 1–32 个字符的人格名称'
+      return /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.test(value) ? '名称不能包含换行或控制字符' : ''
+    }
+
+    async function renamePersona(name) {
+      const response = await fetch('/dsh-personality/rename', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: name.trim() }),
+      })
+      const result = await response.json().catch(() => null)
+      if (!response.ok || !result?.name) throw new Error(result?.error || '无法确认改名结果，请重新读取设置')
+      return result
+    }
+
+    function PersonaCard({ status, file, saving, renaming, setRenaming, draftName, setDraftName, onRenamed }) {
+      const [details, setDetails] = React.useState(false)
+      const [error, setError] = React.useState('')
+      const [notice, setNotice] = React.useState('')
+      const editing = draftName !== null
+      const invalid = editing ? nameError(draftName) : ''
+      const disabled = saving || renaming || !!invalid || draftName?.trim() === status.name
+      const cancel = () => { setDraftName(null); setError('') }
+      const submit = async (event) => {
+        event.preventDefault()
+        if (disabled) return
+        setRenaming(true)
+        setError('')
+        try {
+          onRenamed(await renamePersona(draftName))
+          setDraftName(null)
+          setNotice('已改名，下一轮对话生效')
+        } catch (err) {
+          setError(err.message)
+        } finally {
+          setRenaming(false)
+        }
+      }
+      const action = { background: 'none', border: 0, color: 'inherit', font: 'inherit', fontSize: 12, cursor: 'pointer', padding: '5px 4px' }
+      const mood = status.mood
+      return h('section', { style: S.status, 'aria-label': '人格名片' },
+        h('div', { style: { ...S.chips, gap: 10 } },
+          h('span', { 'aria-hidden': true, style: { fontSize: 24, padding: 8, borderRadius: '50%', background: `color-mix(in srgb, ${ACCENT} 12%, transparent)` } }, '🐟'),
+          h('div', { style: { flex: '1 1 110px', minWidth: 0 } },
+            h('div', { style: S.chips },
+              h('strong', { style: { fontSize: 17, overflowWrap: 'anywhere' } }, status.name || '还没起名字'),
+              status.phase === 'active' && !editing ? h('button', {
+                type: 'button', style: action, 'aria-label': '修改人格名称', title: '修改人格名称',
+                onClick: () => { setNotice(''); setDraftName(status.name || '') },
+              }, '✎ 改名') : null),
+            h('p', { style: S.notice }, status.phase === 'seed' ? '请先在对话中给人格取名' : [PHASE_LABEL[status.phase], mood?.label].filter(Boolean).join(' · '))),
+          h('button', { type: 'button', style: action, 'aria-expanded': details, onClick: () => setDetails(!details) }, details ? '收起详情 ▴' : '运行详情 ▾')),
+        details ? h('div', { style: { display: 'grid', gap: 4 } },
+          ...[['事件总数', status.events], ['设备 ID', status.deviceId], ['数据目录', status.dataDir], ['配置文件', file]].map(([key, value]) =>
+            h('p', { key, style: S.path }, `${key}：${value ?? '—'}`))) : null,
+        editing ? h('form', { onSubmit: submit, style: S.chips },
+          h('input', { autoFocus: true, 'aria-label': '人格名称', 'aria-invalid': !!invalid, value: draftName, disabled: renaming,
+            style: { ...S.input, ...S.inputWide, flex: '1 1 140px', minWidth: 0 },
+            onChange: (e) => { setDraftName(e.target.value); setError('') },
+            onKeyDown: (e) => { if (e.key === 'Escape' && !renaming && !e.nativeEvent.isComposing) { e.stopPropagation(); cancel() } },
+          }),
+          h('button', { type: 'submit', disabled, style: { ...S.button, ...(disabled ? S.buttonDisabled : {}) } }, renaming ? '改名中…' : '确认改名'),
+          h('button', { type: 'button', disabled: renaming, onClick: cancel, style: action }, '取消'),
+          h('p', { role: 'status', style: { ...(invalid || error ? S.error : S.notice), flexBasis: '100%' } }, invalid || error || '点「确认改名」单独保存名称，不影响记忆、性格和关系。')) : null,
+        notice ? h('p', { role: 'status', style: S.notice }, notice) : null,
+        mood && status.phase === 'active' ? h('div', { style: { display: 'grid', gap: 7 } },
+          ...[['v', '愉悦'], ['e', '精力'], ['t', '紧绷']].map(([axis, label]) => {
+            const pct = moodPercent(mood[axis])
+            return h('div', { key: axis, style: { display: 'grid', gridTemplateColumns: 'auto 1fr 4ch', alignItems: 'center', gap: 12, fontSize: 12 } },
+              h('span', null, label),
+              h('div', { 'aria-hidden': true, style: { height: 6, borderRadius: 6, background: BORDER } },
+                h('div', { style: { height: '100%', borderRadius: 6, background: ACCENT, width: `${pct ?? 0}%` } })),
+              h('span', { style: { textAlign: 'right' } }, pct === null ? '—' : `${pct}%`))
+          })) : null,
+        h('div', { style: { ...S.chips, justifyContent: 'space-around', borderTop: `1px solid ${BORDER}`, paddingTop: 10, fontSize: 12 } },
+          ...[[status.turns, '轮对话'], [status.memories, '条记忆'], [(status.observations ?? 0) + (status.userMemories ?? 0), '条观察']].map(([count, label]) =>
+            h('span', { key: label }, h('strong', null, (count ?? 0).toLocaleString()), ` ${label}`))))
+    }
+
     function Section() {
       const [loading, setLoading] = React.useState(true)
       const [loadError, setLoadError] = React.useState(null)
@@ -1144,6 +1226,8 @@ window.__ModuleLoader__.load({
       const [draft, setDraft] = React.useState({})
       const [base, setBase] = React.useState({})
       const [saving, setSaving] = React.useState(false)
+      const [renaming, setRenaming] = React.useState(false)
+      const [draftName, setDraftName] = React.useState(null)
       const [saveError, setSaveError] = React.useState(null)
       const [savedAt, setSavedAt] = React.useState(null)
       const [filter, setFilter] = React.useState('')
@@ -1197,7 +1281,7 @@ window.__ModuleLoader__.load({
       }, [load])
 
       const { patch, count, error: inputError } = React.useMemo(() => changesOf(base, draft), [base, draft])
-      const canSave = count > 0 && !saving && !inputError
+      const canSave = count > 0 && !saving && !renaming && !inputError
 
       const change = (key, value) => {
         setDraft((current) => ({ ...current, [key]: value }))
@@ -1251,7 +1335,11 @@ window.__ModuleLoader__.load({
       return h(
         'div',
         { style: S.root },
-        h('p', { style: S.intro }, '从名字开始，慢慢长成自己。这里改的是这台机器上的运行参数，保存后大多下一轮就生效。'),
+        loadError ? h('p', { style: S.error }, `读不到配置：${loadError}`)
+          : loading ? h('p', { style: S.notice }, '正在读取配置…')
+          : h(PersonaCard, { status, file: snapshot?.file, saving, renaming, setRenaming, draftName, setDraftName,
+              onRenamed: ({ name, events }) => setSnapshot(prev => ({ ...prev, status: { ...prev.status, name, events: events ?? prev.status.events } })),
+            }),
 
         h(
           'div',
@@ -1279,34 +1367,6 @@ window.__ModuleLoader__.load({
             group.title,
           )),
         ),
-
-        loadError
-          ? h('p', { style: S.error }, `读不到配置：${loadError}`)
-          : loading
-            ? h('p', { style: S.notice }, '正在读取配置…')
-            : h(
-                'div',
-                { style: S.status },
-                h(
-                  'div',
-                  { style: S.chips },
-                  h('span', { style: { ...S.chip, ...S.chipAccent } }, `阶段 ${PHASE_LABEL[status.phase] ?? status.phase ?? '—'}`),
-                  h('span', { style: S.chip }, `${status.turns ?? 0} 轮对话`),
-                  h('span', { style: S.chip }, `${status.memories ?? 0} 条记忆`),
-                  h('span', { style: S.chip }, `${(status.userMemories ?? 0) + (status.observations ?? 0)} 条观察`),
-                  h('span', { style: S.chip }, `${status.events ?? 0} 条事件`),
-                  status.mood
-                    ? h(
-                        'span',
-                        { style: { ...S.chip, ...S.chipAccent } },
-                        `心情 ${status.mood.label ?? '—'} · 愉悦 ${(Number(status.mood.v) || 0).toFixed(2)} / 精力 ${(Number(status.mood.e) || 0).toFixed(2)} / 紧绷 ${(Number(status.mood.t) || 0).toFixed(2)}`,
-                      )
-                    : null,
-                ),
-                h('p', { style: S.path }, `数据目录：${status.dataDir ?? '—'}`),
-                h('p', { style: S.path }, `配置文件：${snapshot?.file ?? '—'}`),
-                status.deviceId ? h('p', { style: S.path }, `设备：${status.deviceId}`) : null,
-              ),
 
         !loading && !loadError
           ? wide && !needle
@@ -1412,11 +1472,11 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { style: S.footer },
-          h('span', { style: S.footerState, role: 'status' }, inputError || statusLine),
+          h('span', { style: S.footerState, role: 'status' }, inputError || (draftName !== null ? `${count ? `${count} 项设置未保存 · ` : ''}改名请在名片中确认` : statusLine)),
           h(
             'div',
             { style: { display: 'flex', gap: 8 } },
-            h('button', { type: 'button', style: S.buttonGhost, onClick: () => void load(), disabled: saving }, '重新读取'),
+            h('button', { type: 'button', style: S.buttonGhost, onClick: () => void load(), disabled: saving || draftName !== null }, '重新读取'),
             h('button', { type: 'button', style: S.buttonGhost, onClick: () => setDraft(base), disabled: !count || saving }, '撤销'),
             h(
               'button',
@@ -1613,7 +1673,7 @@ window.__ModuleLoader__.load({
 
     // 纯逻辑给单测用；运行时形态不变（客户端拿不到本地模块，只能这样暴露）
     const __test = {
-      Row, rowMatches, layoutNodes, projectPoint, flyAngles, matchingGroups, changesOf, saveStatus, mergeSavedDraft, restartNotice,
+      PersonaCard, moodPercent, nameError, renamePersona, Row, rowMatches, layoutNodes, projectPoint, flyAngles, matchingGroups, changesOf, saveStatus, mergeSavedDraft, restartNotice,
       groupOrder: () => GROUPS.map((group) => group.id),
       advancedKeys: () => GROUPS.flatMap((group) => group.rows.filter((row) => row.advanced).map((row) => row.key)),
       rowKeys: () => GROUPS.flatMap((group) => group.rows.map((row) => row.key)),

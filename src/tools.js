@@ -151,7 +151,7 @@ export function registerPersonaTools(ctx, defineTool, rt) {
     execute(args) {
       const { state } = rt.refresh()
       if (state.phase !== 'seed') {
-        return Promise.resolve(`已经出生过了，名字是「${state.profile.name}」。改名字不是 v0.1 的能力，需要的话先重置（persona_reset scope=all）。`)
+        return Promise.resolve(`已经出生过了，名字是「${state.profile.name}」。如需改名，请用户在人格设置页修改，无需重置。`)
       }
       const name = String(args?.name ?? '').trim()
       if (!name) return Promise.resolve('name 不能为空。')
