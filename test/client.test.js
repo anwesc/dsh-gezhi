@@ -148,6 +148,16 @@ test('client: 空数字拦截整次保存，显式零可以保存', () => {
   assert.deepEqual(changesOf(base, { [key]: '0' }).patch, { proactive: { minMinutes: 0 } })
 })
 
+test('client: 名片头像与插件的记忆星球图标一致', () => {
+  const { PersonaCard } = loadClient().__test
+  const avatar = PersonaCard({ status: { phase: 'seed' }, draftName: null }).children[0].children[0]
+  assert.equal(avatar.type, 'img')
+  assert.match(avatar.props.src, /^data:image\/svg\+xml;charset=utf-8,/)
+  const normalize = svg => svg.trim().replace(/>\s+</g, '><')
+  const svg = decodeURIComponent(avatar.props.src.split(',')[1])
+  assert.equal(normalize(svg), normalize(readFileSync(join(ROOT, 'icon.svg'), 'utf8')))
+})
+
 test('client: 名片默认折叠详情，首次命名前不提供改名', () => {
   const { PersonaCard, moodPercent, nameError } = loadClient().__test
   const card = phase => JSON.stringify(PersonaCard({ status: { phase, name: '小鱼', dataDir: 'hidden-dir', mood: { v: 0.69 } }, draftName: null }))

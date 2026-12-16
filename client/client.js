@@ -1155,6 +1155,25 @@ window.__ModuleLoader__.load({
       return result
     }
 
+    // 宿主直接加载客户端脚本，内嵌图标以免依赖安装目录或额外的资源路由。
+    const PLANET_ICON = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(`
+      <svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" role="img" aria-label="记忆星球">
+        <defs>
+          <linearGradient id="persona-orbit" x1="0" y1="0" x2=".8" y2="1">
+            <stop offset="0" stop-color="#65c8ff"/>
+            <stop offset=".55" stop-color="#6679ef"/>
+            <stop offset="1" stop-color="#8650d9"/>
+          </linearGradient>
+        </defs>
+        <circle cx="18" cy="18" r="10.3" fill="url(#persona-orbit)"/>
+        <g transform="rotate(-27 18 18)" fill="none" stroke-width="1.65" stroke-linecap="round">
+          <path d="M8.3 14.5 C-3 16.6 1.8 22.6 18 22.6 S39 16.6 27.7 14.5" stroke="#9295fa"/>
+          <path d="M8.7 21.8 Q18 23.5 27.3 21.8" stroke="#eef4ff"/>
+        </g>
+        <path fill="white" d="M15 10.5 Q15.5 14 18.7 14.4 Q15.5 15 15 18.2 Q14.3 15 11.2 14.4 Q14.4 14 15 10.5"/>
+        <circle cx="29" cy="7.2" r="1.8" fill="#bb8af7"/>
+      </svg>`.trim())
+
     function PersonaCard({ status, file, saving, renaming, setRenaming, draftName, setDraftName, onRenamed }) {
       const [details, setDetails] = React.useState(false)
       const [error, setError] = React.useState('')
@@ -1182,7 +1201,7 @@ window.__ModuleLoader__.load({
       const mood = status.mood
       return h('section', { style: S.status, 'aria-label': '人格名片' },
         h('div', { style: { ...S.chips, gap: 10 } },
-          h('span', { 'aria-hidden': true, style: { fontSize: 24, padding: 8, borderRadius: '50%', background: `color-mix(in srgb, ${ACCENT} 12%, transparent)` } }, '🐟'),
+          h('img', { src: PLANET_ICON, alt: '', width: 60, height: 60, style: { flexShrink: 0 } }),
           h('div', { style: { flex: '1 1 110px', minWidth: 0 } },
             h('div', { style: S.chips },
               h('strong', { style: { fontSize: 17, overflowWrap: 'anywhere' } }, status.name || '还没起名字'),
