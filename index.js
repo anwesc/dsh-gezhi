@@ -5,11 +5,11 @@
  *
  *   对话 ──appraise──▶ affect 事件 ──replay──▶ state ──prompt──▶ 这一轮怎么说话
  *                          │                    │
- *                          │                    └── view/PROFILE.md（人看）
+ *                          │                    └── PROFILE.md（人看）
  *                          └── journal/<device>/YYYY-MM.jsonl（git 同步）
  *
  * 设计红线（改代码前先读一遍）：
- * 1. 不写 state 到真源：所有写操作都是 append 事件，state.json 只是缓存。
+ * 1. 不写 state 到真源：所有写操作都是 append 事件，state/state.json 只是缓存。
  * 2. 不交互 git：失败只记日志 + 退避，绝不阻塞一轮对话。
  * 3. 心情不碰性格：appraise 只产出 affect；成长必须有 evidence，且限速。
  * 4. 语气不碰事实：prompt 里明确"不确定就说不确定"优先于任何心情档位。
@@ -24,6 +24,8 @@ import { WORKLOG, createWorklogBuffer } from './src/worklog.js'
 import { EPISODE, createEpisodeBuffer } from './src/episode.js'
 import { registerAgentHooks } from './src/wire/agentHooks.js'
 import { registerConversation } from './src/wire/conversation.js'
+import { createBondSettler } from './src/wire/bondGrowth.js'
+import { createUserReview } from './src/wire/userReview.js'
 import { registerCommands } from './src/wire/commands.js'
 import { registerSettingsApis } from './src/wire/settingsApi.js'
 import { createConsolidation } from './src/wire/consolidate.js'
@@ -33,8 +35,9 @@ import { registerPromptContexts } from './src/wire/prompt.js'
 import { createMemoryHooks } from './src/wire/memory.js'
 import { createStateCore } from './src/wire/state.js'
 import { registerToolsWire } from './src/wire/toolsWire.js'
-import { findAgentIn, pickLogger, projectId, sessionCwd } from './src/wire/host.js'
+import { createProjectId, findAgentIn, pickLogger, sessionCwd } from './src/wire/host.js'
 import { bootstrapData } from './src/wire/bootstrap.js'
+import { registerRepoSkills } from './src/skills.js'
 import { SessionGate } from './src/sessions.js'
 
 export const name = 'persona'
@@ -70,6 +73,10 @@ export function apply(ctx, inlineConfig = {}) {
 
   /** 数据目录 / 设备 id / journal 仓库（见 src/wire/bootstrap.js） */
   const { dataDir, paths, deviceId } = bootstrapData(cfg, log)
+  /** 工作区 id：优先 git remote（跨机器同一个仓库算一个），没有远端退回本机路径+设备 */
+  const projectId = createProjectId(deviceId)
+  /** 个人技能：<dataDir>/skills 交给 DSH 原生 skills 服务；没有该服务时自动跳过 */
+  registerRepoSkills(ctx, { skillsDir: paths.skills, log })
 
   /** 状态核心：current / refresh / record（见 src/wire/state.js）；落盘防抖在 record 之后触发 */
   const stateCore = createStateCore({ cfg, dataDir, deviceId, log, onRecord: () => persistSoon() })
@@ -96,6 +103,15 @@ export function apply(ctx, inlineConfig = {}) {
   /** 落盘 / commit / push 的防抖与清理都在 persistence 里 */
   const persistence = createPersistence({ cfg, dataDir, getCurrent, log })
   const { persistNow, persistSoon, scheduleCommit } = persistence
+  /** 设置保存后要不要顺手 commit，看启动时有没有开 git（保存里把 git 关掉也得先提交这一笔） */
+  const gitAtBoot = Boolean(cfg.journal.git)
+
+  // ── 关系自动成长：启动时先结算一次，之后每轮由 conversation 结算 ──
+  const settleBond = createBondSettler({ cfg, refresh, record, log })
+  settleBond()
+
+  // ── 用户模型整理：每 N 轮 / 空闲 M 分钟后，从最近对话里抽有原话的观察（见 src/wire/userReview.js）──
+  const userReview = createUserReview(ctx, { cfg, dataDir, refresh, record, log })
 
   // ── 对话索引（见 src/wire/sessionIndex.js）──────────────────────────
   const { recallFor, flushWorklog, recordMessage, writeEpisode } = createSessionIndex({
@@ -113,7 +129,7 @@ export function apply(ctx, inlineConfig = {}) {
   // ── 主动开口 / 回合收口（见 src/wire/agentHooks.js）──────────────────────
   registerAgentHooks(ctx, {
     cfg, log, worklogBuffer, episodeBuffer, flushWorklog, writeEpisode,
-    getConsolidation: () => consolidation, refresh, record, sessionGate, sessionCwd,
+    getConsolidation: () => consolidation, getUserReview: () => userReview, refresh, record, sessionGate, sessionCwd,
     setTracker: (next) => { tracker = next },
   })
 
@@ -124,17 +140,21 @@ export function apply(ctx, inlineConfig = {}) {
   registerSettingsApis({
     ctx, cfg, inlineConfig, getCurrent, deviceId, dataDir,
     sessionGate, findAgent, refresh, record, log,
+    reviewUserModel: () => userReview.run({ manual: true, trigger: 'manual' }),
+    onSaved: () => {
+      if (gitAtBoot) scheduleCommit(0, true)
+    },
   })
 
   // ── 对话 → 心情（见 src/wire/conversation.js）──────────────────────────
-  registerConversation({ ctx, refresh, record, recordMessage, recallContext, noteCue, maybeNudge, log })
+  registerConversation({ ctx, refresh, record, recordMessage, recallContext, noteCue, maybeNudge, settleBond, log })
 
   // ── 自动巩固（basis / distill / defrag，见 src/wire/consolidate.js）──
   const consolidation = createConsolidation(ctx, { cfg, dataDir, refresh, record, log })
 
   // ── 工具（见 src/wire/toolsWire.js）──────────────────────────────────
   const toolFactory = defineToolOverride ?? hostDefineTool ?? localDefineTool
-  registerToolsWire({ ctx, toolFactory, cfg, dataDir, deviceId, paths, refresh, record, recallContext, findAgent, sessionCwd, log })
+  registerToolsWire({ ctx, toolFactory, cfg, dataDir, deviceId, paths, refresh, record, recallContext, findAgent, sessionCwd, projectId, log })
 
   // 启动时把已有 journal 落成 state + PROFILE（首次运行会生成 view/PROFILE.md）
   persistNow()
@@ -143,8 +163,10 @@ export function apply(ctx, inlineConfig = {}) {
 
   ctx.effect?.(() => () => {
     consolidation.dispose()
+    userReview.dispose()
     vectors.dispose()
     persistence.dispose()
+    projectId.clear?.()
   })
 
   log.info?.(`[personality] 就绪：${dataDir}（设备 ${deviceId}，阶段 ${getCurrent().state.phase}）`)

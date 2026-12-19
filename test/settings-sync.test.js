@@ -11,14 +11,14 @@ import { EDITABLE } from '../src/settings.js'
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
 
 /** 只在配置文件里能改、故意不给 UI 的键 */
-const NO_UI = new Set(['dataDir', 'deviceId'])
+const NO_UI = new Set(['deviceId'])
 
 const uiKeys = () => new Set([...read('client/client.js').matchAll(/key: '([\w.]+)'/g)].map((match) => match[1]))
 const readmeKeys = () => {
   // 只看「配置」那一节的表：心情、工具、事件那几张表不是可配项
   const text = read('README.md')
   const from = text.indexOf('## 配置')
-  const to = text.indexOf('## 设置页')
+  const to = text.indexOf('## 人格记忆')
   const section = from >= 0 && to > from ? text.slice(from, to) : ''
   return new Set([...section.matchAll(/^\| `([\w.]+)` \|/gm)].map((match) => match[1]))
 }

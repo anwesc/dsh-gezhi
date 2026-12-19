@@ -14,6 +14,7 @@
 import { tokenize } from './indexer.js'
 import { createHash } from 'node:crypto'
 import { visibleEpisodeTitle } from './recallContext.js'
+import { projectMatches } from './scope.js'
 
 export const EPISODE = {
   /** 相邻两条消息隔这么久，就当换了新的一段 */
@@ -260,7 +261,7 @@ export function episodeList(state, scope) {
   const all = Object.values(state?.episodes ?? {})
   return all
     .filter((episode) => episode && episode.id && Number.isFinite(Date.parse(episode.startAt)))
-    .filter(item => !scope || (item.project ? item.project === scope.project : Boolean(scope.session && item.session === scope.session)))
+    .filter(item => !scope || (item.project ? projectMatches(item.project, scope.project) : Boolean(scope.session && item.session === scope.session)))
     .sort((a, b) => Date.parse(b.startAt) - Date.parse(a.startAt))
 }
 

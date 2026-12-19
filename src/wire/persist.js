@@ -6,6 +6,7 @@ import { writeProfile } from '../render.js'
 import { saveState } from '../store.js'
 import { commitAll, createBackoff, hasRemote, sync } from '../git.js'
 import { loadVectors, syncVectors } from '../vectors.js'
+import { resolveHalfLifeHours } from '../mood.js'
 
 /**
  * @param {{ cfg: object, dataDir: string, getCurrent: () => any, log: any }} deps
@@ -15,11 +16,12 @@ export function createPersistence({ cfg, dataDir, getCurrent, log }) {
   let persistTimer = null
   let commitTimer = null
   let pushTimer = null
+  let commitForce = false
 
   function persistNow() {
     try {
       const current = getCurrent()
-      saveState(dataDir, current.state, current.scan)
+      saveState(dataDir, current.state, current.scan, { halfLifeHours: resolveHalfLifeHours(cfg.mood?.halfLifeHours) })
       writeProfile(dataDir, current.state, Date.now(), { mood: cfg.mood, userName: cfg.userName })
     } catch (error) {
       log.warn?.(`[personality] 写入 state/PROFILE 失败：${error.message}`)
@@ -49,8 +51,8 @@ export function createPersistence({ cfg, dataDir, getCurrent, log }) {
     pushTimer.unref?.()
   }
 
-  function flushCommit() {
-    if (!cfg.journal.git) return
+  function flushCommit(force = false) {
+    if (!force && !cfg.journal.git) return
     persistNow()
     const res = commitAll(dataDir, `personality: ${new Date().toISOString().slice(0, 19)}Z`)
     if (!res.ok) {
@@ -61,12 +63,16 @@ export function createPersistence({ cfg, dataDir, getCurrent, log }) {
     schedulePush()
   }
 
-  function scheduleCommit(delayMs = cfg.journal.commitDebounceMs) {
-    if (!cfg.journal.git) return
+  /** force：设置页刚把可移植配置写进仓库时用，哪怕这次顺手把 git 关了也先把改动提交掉 */
+  function scheduleCommit(delayMs = cfg.journal.commitDebounceMs, force = false) {
+    if (!force && !cfg.journal.git) return
+    if (force) commitForce = true
     if (commitTimer) return
     commitTimer = setTimeout(() => {
       commitTimer = null
-      flushCommit()
+      const forced = commitForce
+      commitForce = false
+      flushCommit(forced)
     }, Math.max(0, delayMs))
     commitTimer.unref?.()
   }

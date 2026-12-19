@@ -5,8 +5,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import apply from '../index.js'
-import { scanEvents } from '../src/journal.js'
+import { appendEvent, makeEvent, scanEvents } from '../src/journal.js'
 import { fold } from '../src/replay.js'
+import { WORKLOG } from '../src/worklog.js'
 
 /**
  * 假的 cordis ctx：只实现插件实际用到的五样东西。
@@ -94,6 +95,40 @@ test('plugin: 注册了 prompt 上下文和 session/event 监听', async (t) => 
     'persona_shift',
     'persona_state',
   ])
+})
+
+test('plugin: 启动时达到门槛自动走近一级，随后重新计时', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'persona-plugin-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const old = new Date(Date.now() - 3 * 86400000)
+  appendEvent(dir, 'dev-test', makeEvent('seed', 'dev-test', { name: '阿鱼', userCall: '老大' }, old))
+  for (let i = 0; i < 20; i += 1) {
+    appendEvent(dir, 'dev-test', makeEvent('affect', 'dev-test', { signal: { v: 0.1, e: 0.1, t: 0 }, role: 'user' }, new Date(old.getTime() + 1000 * (i + 1))))
+  }
+
+  const ctx = fakeCtx()
+  apply(ctx, {
+    dataDir: dir,
+    dshHome: join(dir, '.dsh'),
+    deviceId: 'dev-test',
+    journal: { git: false },
+  })
+
+  const { events } = scanEvents(dir)
+  const auto = events.filter((event) => event.kind === 'bond' && event.auto)
+  assert.equal(auto.length, 1)
+  assert.equal(auto[0].action, 'up')
+  const cached = JSON.parse(readFileSync(join(dir, 'state', 'state.json'), 'utf8'))
+  assert.equal(cached.state.bond.level, 1)
+  assert.equal(cached.state.stats.userTurns, 20)
+
+  ctx.handlers.get('session/event')(
+    { header: { id: 's', cwd: dir } },
+    { type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: '你好' }] } },
+  )
+  const later = scanEvents(dir).events
+  assert.equal(later.filter((event) => event.kind === 'bond' && event.auto).length, 1, '刚升完级，下一轮不应连升')
+  assert.equal(fold(later).state.bond.level, 1)
 })
 
 async function debugFixture(t, extra) {
@@ -288,14 +323,14 @@ test('plugin: 道歉/示好自动把疙瘩浇凉，不用调 repair', async (t) 
   assert.ok(after.bond.rift.heat < state.bond.rift.heat)
 })
 
-test('plugin: 落盘 state.json 和 view/PROFILE.md，工具能读回', async (t) => {
+test('plugin: 落盘 state/state.json 和根目录 PROFILE.md，工具能读回', async (t) => {
   const { dir, ctx } = setup(t)
   const seed = ctx.registered.find((tool) => tool.name === 'persona_seed')
   await seed.execute({ name: '阿鱼', gender: '女', user_call: '老大' })
   await wait(30)
 
-  assert.ok(existsSync(join(dir, 'state.json')))
-  const profile = readFileSync(join(dir, 'view', 'PROFILE.md'), 'utf8')
+  assert.ok(existsSync(join(dir, 'state', 'state.json')))
+  const profile = readFileSync(join(dir, 'PROFILE.md'), 'utf8')
   assert.match(profile, /# 阿鱼/)
 
   const state = ctx.registered.find((tool) => tool.name === 'persona_state')
@@ -381,6 +416,26 @@ test('plugin: 用户模型单独一块注入，和人格记忆分开', async (t)
   assert.ok(!/【记忆】/.test(block.text()), '用户模型块不该带人格记忆的头')
   assert.ok(!/下班常打游戏/.test(ctx.prompt.text()), '人格块不该带用户模型的内容')
   assert.ok(!/常熬夜写代码/.test(ctx.prompt.text()), '人格块不该带观察')
+})
+
+test('plugin: 关于用户还没有观察时，注入提示要求遇到稳定偏好就调用 persona_observe', async (t) => {
+  const { ctx } = setup(t)
+  const seed = ctx.registered.find((tool) => tool.name === 'persona_seed')
+  await seed.execute({ name: '阿鱼', user_call: '老大' })
+
+  const block = ctx.prompts['about-user']
+  assert.match(block.text(), /还没有形成关于老大的稳定观察/)
+  assert.match(block.text(), /persona_observe/)
+  assert.match(block.text(), /evidence 填原话/)
+
+  const fire = ctx.handlers.get('session/event')
+  fire({}, { type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: '我每天晚上都写代码' }] } })
+  await wait(30)
+  const observe = ctx.registered.find((tool) => tool.name === 'persona_observe')
+  assert.match(await observe.execute({ key: '作息', value: '晚上写代码', evidence: '每天晚上都写代码' }), /记下了观察/)
+  await wait(30)
+  assert.match(block.text(), /作息：晚上写代码/)
+  assert.ok(!/还没有形成关于老大的稳定观察/.test(block.text()), '写入观察后不再显示空态提示')
 })
 
 test('plugin: 用户说「以后都这样」时，下一轮注入轻提一句，且只提一次', async (t) => {
@@ -513,7 +568,7 @@ test('plugin: 增量应用与全量重放结果一致（写事件不用整份重
 
   // 插件内存里的状态（增量 apply）应该和从头重放一模一样
   assert.match(ctx.prompt.text(), /阿鱼/)
-  const cached = JSON.parse(readFileSync(join(dir, 'state.json'), 'utf8'))
+  const cached = JSON.parse(readFileSync(join(dir, 'state', 'state.json'), 'utf8'))
   assert.equal(cached.meta.journal.count, events.length)
   assert.deepEqual(cached.state.pages, replay.pages)
   assert.deepEqual(cached.state.observations, replay.observations)
@@ -540,8 +595,8 @@ test('plugin: 全量记录对话，敏感内容只留占位', async (t) => {
   assert.match(messages[2].text, /已过滤/)
   assert.ok(!JSON.stringify(events).includes('sk-abcdefgh12345678'))
 
-  // 消息不进 state.json，只给索引读
-  const cached = JSON.parse(readFileSync(join(dir, 'state.json'), 'utf8'))
+  // 消息不进 state/state.json，只给索引读
+  const cached = JSON.parse(readFileSync(join(dir, 'state', 'state.json'), 'utf8'))
   assert.equal(cached.state.pages && Object.keys(cached.state.pages).length, 0)
   assert.ok(!('messages' in cached.state))
 })
@@ -643,36 +698,49 @@ test('plugin: 一轮里动过手，回合结束自动留一条工作记录', asy
   stop()
   await wait(40)
 
-  const pagesOf = (dirPath) => scanEvents(dirPath).events.filter((event) => event.kind === 'page')
-  let pages = pagesOf(dir)
-  assert.equal(pages.length, 1)
-  assert.match(pages[0].path, /^worklog\/\d{4}-\d{2}-\d{2}\/dsh-personality$/)
-  assert.match(pages[0].content, /改 a\.js/)
-  assert.match(pages[0].content, /跑 npm test/)
-  assert.ok(!pages[0].content.includes('x.md'))
-  assert.deepEqual(pages[0].tags, ['工作记录'])
-  assert.equal(pages[0].salience, 3)
+  const appendsOf = (dirPath) => scanEvents(dirPath).events.filter((event) => event.kind === 'worklog-append')
+  let appends = appendsOf(dir)
+  assert.equal(appends.length, 1)
+  const path = appends[0].path
+  // 新路径按工作区 id 带 8 位后缀，同名目录的不同仓库不会互相追加
+  assert.match(path, /^worklog\/\d{4}-\d{2}-\d{2}\/dsh-personality-[0-9a-f]{8}$/)
+  assert.equal(appends[0].scope, 'workspace')
+  assert.ok(appends[0].workspace)
+  assert.match(appends[0].append, /改 a\.js/)
+  assert.match(appends[0].append, /跑 npm test/)
+  assert.ok(!appends[0].append.includes('x.md'))
+  assert.deepEqual(appends[0].tags, ['工作记录'])
+  assert.equal(appends[0].salience, 3)
+  assert.deepEqual(appends[0].limits, {
+    maxContentChars: WORKLOG.maxContentChars,
+    keepChars: WORKLOG.keepChars,
+  })
+  let state = JSON.parse(readFileSync(join(dir, 'state', 'state.json'), 'utf8')).state
+  assert.match(state.pages[path].content, /改 a\.js/)
+  assert.match(state.pages[path].content, /跑 npm test/)
 
-  // 同一轮再动一次手：追加到同一条，而不是新开一条
+  // 同一轮再动一次手：再记一条增量，正文由重放叠成完整页，而不是重抄 before 的全文
   call('edit', { file_path: 'D:/x/src/b.js' })
   stop()
   await wait(40)
-  pages = pagesOf(dir)
-  assert.equal(pages.length, 2)
-  assert.equal(pages[1].path, pages[0].path)
-  assert.match(pages[1].content, /改 a\.js/)
-  assert.match(pages[1].content, /改 b\.js/)
+  appends = appendsOf(dir)
+  assert.equal(appends.length, 2)
+  assert.equal(appends[1].path, path)
+  assert.match(appends[1].append, /改 b\.js/)
+  assert.ok(!appends[1].append.includes('改 a.js'), '增量事件不应重抄上一轮的正文')
+  state = JSON.parse(readFileSync(join(dir, 'state', 'state.json'), 'utf8')).state
+  assert.equal(state.pages[path].content, `${appends[0].append}\n${appends[1].append}`)
 
   // 删掉之后，再干活不会把它复活
   const forget = ctx.registered.find((tool) => tool.name === 'persona_forget')
-  await forget.execute({ path: pages[0].path, why: '不想要工作记录' })
+  await forget.execute({ path, why: '不想要工作记录' })
   call('write', { file_path: 'D:/x/src/c.js' })
   stop()
   await wait(40)
-  assert.equal(pagesOf(dir).length, 2) // 删掉的页不再长长
+  assert.equal(appendsOf(dir).length, 2) // 删掉的页不再长长
 
-  const state = JSON.parse(readFileSync(join(dir, 'state.json'), 'utf8'))
-  const page = state.state.pages[pages[0].path]
+  state = JSON.parse(readFileSync(join(dir, 'state', 'state.json'), 'utf8')).state
+  const page = state.pages[path]
   assert.ok(page.forgottenAt, '删掉的页不该被新动作复活')
 })
 
@@ -820,7 +888,7 @@ test('plugin: 索引满了，不调模型也会把同标签的页合成摘要', 
 
   const { dir, ctx } = setup(
     t,
-    { memory: { indexMaxLines: 1, strongThreshold: 0.5, hideBelow: 0, foldMinGroup: 2 }, distill: { enabled: false } },
+    { memory: { indexMaxLines: 1, globalMaxLines: 1, strongThreshold: 0.5, hideBelow: 0, foldMinGroup: 2 }, distill: { enabled: false } },
     (fake) => {
       fake.agents = { list: () => [agent], roots: () => [agent], get: (id) => (id === agent.id ? agent : undefined) }
     },

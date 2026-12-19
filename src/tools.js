@@ -11,6 +11,7 @@ import { bondLabel, checkBond, riftLevelLabel } from './bond.js'
 import { baseline, decay, moodLabel } from './mood.js'
 import { describeTraits } from './prompt.js'
 import { isVisible, memoryStats, normalizeLinks, normalizeTags, searchPages, subjectOf } from './memory.js'
+import { pageScope } from './scope.js'
 import { OBSERVATION, normalizeObservationKey, observationStats } from './observations.js'
 import { checkWrite, gateConfig } from './gate.js'
 import { basisLabel, parseBasis } from './basis.js'
@@ -151,7 +152,7 @@ export function registerPersonaTools(ctx, defineTool, rt) {
     execute(args) {
       const { state } = rt.refresh()
       if (state.phase !== 'seed') {
-        return Promise.resolve(`已经出生过了，名字是「${state.profile.name}」。如需改名，请用户在人格设置页修改，无需重置。`)
+        return Promise.resolve(`已经出生过了，名字是「${state.profile.name}」。如需改名，请用户在 DSH 主界面左侧「插件」正下方的「人格记忆」里修改，无需重置。`)
       }
       const name = String(args?.name ?? '').trim()
       if (!name) return Promise.resolve('name 不能为空。')
@@ -185,7 +186,7 @@ export function registerPersonaTools(ctx, defineTool, rt) {
 
   tools.push(defineTool({
     name: 'persona_bond',
-    description: `关系台阶变动（重大事件用）：up 走近一级，down 退一级并留裂痕，rift 只留一道疙瘩，repair 表示"把话说开了"、一次性解开。平时对话里的道歉、示好、给台阶会自动让疙瘩一点点凉下去，不用调用本工具。信任掉得比涨得快，没人理裂痕它不会自己好。证据 evidence 必须是用户原话里的一小段。`,
+    description: `关系台阶变动（重大事件用）：up 走近一级，down 退一级并留裂痕，rift 只留一道疙瘩，repair 表示"把话说开了"、一次性解开。达到轮次和天数门槛时会自动升一级，不用特意调用 up；平时对话里的道歉、示好、给台阶会自动让疙瘩一点点凉下去。信任掉得比涨得快，没人理裂痕它不会自己好。证据 evidence 必须是用户原话里的一小段。`,
     parameters: {
       action: { type: 'string', required: true, description: 'up / down / rift / repair' },
       why: { type: 'string', required: true, description: '发生了什么，一句话' },
@@ -200,7 +201,7 @@ export function registerPersonaTools(ctx, defineTool, rt) {
       const evidence = String(args?.evidence ?? '').trim()
       const why = String(args?.why ?? '').trim()
       const gist = args?.gist ? String(args.gist).trim() : null
-      const verdict = checkBond(state, { action, evidence, why }, Date.now())
+      const verdict = checkBond(state, { action, evidence, why }, Date.now(), rt.getConfig?.()?.bond)
       if (!verdict.ok) return Promise.resolve(`没有执行：${verdict.message}（${verdict.code}）`)
       if (rt.verifyEvidence && !rt.verifyEvidence(evidence, exec?.agent?.id)) {
         return Promise.resolve('没有执行：这段证据在最近的对话里找不到原话（重启后只认本次会话里说过的话），不能拿它当理由。')
@@ -240,8 +241,9 @@ export function registerPersonaTools(ctx, defineTool, rt) {
 
   tools.push(defineTool({
     name: 'persona_remember',
-    description: '把一件值得长期记住的事写进记忆。subject=self 是「我自己的记忆」（关于对方、约定、重要经历、我自己的判断）；subject=user 是「对用户的观察」（他的习惯、偏好、最近状态，不是他的自我描述）。同一 path 再写就是更新。用 links 把它和相关旧记忆连起来，以后一条被想起，另一条更容易跟着出现。日常寒暄不用记。',
+    description: '把一件值得长期记住的事写进记忆。scope 默认 global（跨工作区通用的偏好、约定、长期判断）；只在当前仓库成立的技术细节、命令、项目约定用 scope=workspace。subject=self 是「我自己的记忆」（关于对方、约定、重要经历、我自己的判断）；subject=user 是「对用户的观察」（他的习惯、偏好、最近状态，不是他的自我描述）。同一 path 再写就是更新。用 links 把它和相关旧记忆连起来，以后一条被想起，另一条更容易跟着出现。日常寒暄不用记。',
     parameters: {
+      scope: { type: 'string', description: '记忆范围：global（默认，跨工作区通用）/ workspace（只属于当前工作区）' },
       subject: { type: 'string', description: 'self（默认，我自己的记忆）/ user（对用户的观察）' },
       title: { type: 'string', required: true, description: '一句话标题，≤40 字' },
       content: { type: 'string', required: true, description: '正文；以后每轮只看得到索引里的一行，细节要靠这里' },
@@ -285,6 +287,11 @@ export function registerPersonaTools(ctx, defineTool, rt) {
       const wanted = normalizeLinks(args?.links)
       const links = wanted.filter((link) => link !== path && isVisible(state.pages[link]))
       const dropped = wanted.length - links.length
+      const requestedScope = args?.scope === 'workspace' || args?.scope === 'global' ? args.scope : undefined
+      const workspace = requestedScope === 'workspace' ? (rt.workspace?.(exec?.agent?.id) ?? null) : null
+      if (requestedScope === 'workspace' && !workspace) {
+        return Promise.resolve('没有记：要记到工作区得先有当前工作区上下文（在某个仓库目录里开会话）。')
+      }
       const draft = {
         kind: 'page',
         path,
@@ -297,6 +304,10 @@ export function registerPersonaTools(ctx, defineTool, rt) {
         source: 'tool',
         basis: parseBasis(args?.basis, { at: Date.now(), repo: rt.repo?.(exec?.agent?.id) }) ?? undefined,
       }
+      if (requestedScope === 'workspace') Object.assign(draft, { scope: 'workspace', workspace })
+      else if (requestedScope === 'global') Object.assign(draft, { scope: 'global', workspace: null })
+      // 新建页没点名范围 → 默认全局；更新时没点名 → 不动原有范围
+      else if (!existed) Object.assign(draft, { scope: 'global', workspace: null })
       if (args?.links !== undefined && args?.links !== null) draft.links = links
       rt.record(draft)
       const related = links.length ? `，关联 ${links.length} 条` : ''
@@ -349,19 +360,21 @@ export function registerPersonaTools(ctx, defineTool, rt) {
 
   tools.push(defineTool({
     name: 'persona_recall',
-    description: '按关键词或 path 查记忆全文。命中会记一次召回，让这条以后更容易被想起来。subject 不填两边都查。',
+    description: '按关键词或 path 查记忆全文。命中会记一次召回，让这条以后更容易被想起来。subject 不填两边都查。scope 不填只搜当前工作区 + 全局；scope=all 可搜所有工作区或别的项目的记忆，scope=global / workspace 可限定一边。',
     parameters: {
+      scope: { type: 'string', description: 'auto（默认：当前工作区 + 全局）/ all（全部）/ global（只要全局）/ workspace（只要当前工作区）' },
       subject: { type: 'string', description: '限定一边：self（我的记忆）/ user（关于用户）' },
       query: { type: 'string', description: '关键词，空格分隔，全部命中才算；和 path 二选一' },
       path: { type: 'string', description: '直接取某一条，优先于 query' },
       limit: { type: 'number', description: '最多几条，默认 3、上限 5' },
     },
     output: TEXT_OUTPUT,
-    execute(args) {
+    execute(args, exec) {
       const { state } = rt.refresh()
       const path = String(args?.path ?? '').trim()
       const subject = args?.subject === 'self' || args?.subject === 'user' ? args.subject : undefined
       const limit = Math.min(5, Math.max(1, Number(args?.limit) || 3))
+      const scope = ['all', 'global', 'workspace'].includes(args?.scope) ? args.scope : 'auto'
       if (path) {
         const page = state.pages[path]
         if (!page || page.forgottenAt) return Promise.resolve(`没有「${path}」这条记忆。`)
@@ -370,7 +383,12 @@ export function registerPersonaTools(ctx, defineTool, rt) {
       }
       const query = String(args?.query ?? '').trim()
       if (!query) return Promise.resolve('给个 query（关键词）或 path。')
-      const pages = searchPages(state, query, limit, { subject })
+      const cwd = rt.repo?.(exec?.agent?.id)
+      const workspace = rt.workspace?.(exec?.agent?.id)
+      const pages = searchPages(state, query, limit, { subject, scope, workspace, cwd })
+      if (!pages.length && scope === 'auto' && (workspace || cwd)) {
+        return Promise.resolve(`没找到和「${query}」有关的记忆（当前工作区 + 全局）。要跨工作区找用 scope=all。`)
+      }
       if (!pages.length) return Promise.resolve(`没找到和「${query}」有关的记忆。`)
       for (const page of pages) rt.record({ kind: 'recall', path: page.path, via: 'tool' })
       return Promise.resolve(pages.map((page) => formatPage(page, state)).join('\n\n'))
@@ -400,6 +418,12 @@ export function registerPersonaTools(ctx, defineTool, rt) {
       if (!pages.length) {
         return Promise.resolve(`没有整理：这些 path 都没有对应的记忆（${paths.join('、') || '空'}）。`)
       }
+      const scopes = pages.map((page) => pageScope(page, state.pages))
+      const scopeKeys = new Set(scopes.map((info) => (info.scope === 'workspace' ? `workspace:${info.workspace}` : 'global')))
+      if (scopeKeys.size > 1) {
+        return Promise.resolve('没有整理：这几条不在同一个范围（全局 / 工作区）里，分别整理。')
+      }
+      const folded = scopes[0]
       const tag = cleanText(args?.tag, 20) || (pages[0].tags ?? [])[0] || null
       const content =
         cleanText(args?.content, 2000) ||
@@ -415,6 +439,8 @@ export function registerPersonaTools(ctx, defineTool, rt) {
         gist,
         tags: tag ? [tag] : [],
         source: args?.content ? 'digest' : 'rule',
+        scope: folded.scope,
+        workspace: folded.scope === 'workspace' ? folded.workspace : null,
       })
       return Promise.resolve(`整理好了：「${title}」（${into}），${pages.length} 条旧记忆收进去了。`)
     },

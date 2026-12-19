@@ -5,6 +5,7 @@ import { memoryStats } from './memory.js'
 import { observationStats } from './observations.js'
 import { personaPaths } from './store.js'
 import { buildZip } from './zip.js'
+import { splitConfig } from './config.js'
 
 /**
  * 导出内存成一包：给人拿走、也能原样导回（journal 在里面，重放即可重建）。
@@ -68,10 +69,31 @@ export function buildExportFiles(dataDir, state, nowMs, options = {}) {
   files.push({ name: 'USER.md', data: userModel })
 
   const stateText = textOf(paths.state)
-  if (stateText !== null) files.push({ name: 'state.json', data: stateText })
+  if (stateText !== null) files.push({ name: 'state/state.json', data: stateText })
+
+  // 可移植设置也带进包；但只带可移植键，剥离 dataDir/deviceId/remote/密钥这些本机项。
+  const configText = textOf(paths.configFile)
+  if (configText !== null) {
+    try {
+      const parsed = JSON.parse(configText)
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        files.push({ name: 'config/config.json', data: `${JSON.stringify(splitConfig(parsed).portable, null, 2)}\n` })
+      }
+    } catch {
+      /* 配置坏了不该阻断导出：journal 才是真源，重放会重建其余状态 */
+    }
+  }
 
   const journal = walkFiles(paths.journal)
   for (const file of journal) files.push({ name: `journal/${file.name}`, data: readFileSync(file.full) })
+
+  // 个人技能也放进了仓库：整包带走，解到新 dataDir 的 skills/ 下就能用。
+  // skills/README.md 是自动生成的脚手架，不重复打包（新仓库启动时会自己补）。
+  const skills = walkFiles(paths.skills)
+  const skillFiles = skills.filter((file) => file.name !== 'README.md')
+  for (const file of skillFiles) {
+    files.push({ name: `skills/${file.name}`, data: readFileSync(file.full) })
+  }
 
   const stats = memoryStats(state, 'self')
   const observations = observationStats(state)
@@ -86,7 +108,7 @@ export function buildExportFiles(dataDir, state, nowMs, options = {}) {
       turns: state?.stats?.userTurns ?? 0,
     },
     files: files.map((file) => file.name).concat('manifest.json').sort(),
-    note: 'journal 是事件流，按顺序重放即可重建 state.json、PROFILE.md 与 USER.md。',
+    note: '解压到 dataDir 即可：journal 是事件流，按顺序重放即可重建 state/state.json、PROFILE.md 与 USER.md；config/config.json 是可移植设置（不含本机路径、设备 id、远端与密钥）；skills/ 是个人技能原始文件。',
   }
   files.unshift({ name: 'manifest.json', data: `${JSON.stringify(manifest, null, 2)}\n` })
 
@@ -105,7 +127,7 @@ function countLines(file) {
 /** 写一份 zip，返回路径；顺手清掉太旧的导出 */
 export function writeExportZip(dataDir, state, nowMs = Date.now(), options = {}) {
   const paths = personaPaths(dataDir)
-  const dir = join(paths.view, EXPORT.dirName)
+  const dir = paths.exports
   mkdirSync(dir, { recursive: true })
 
   const { files, manifest } = buildExportFiles(dataDir, state, nowMs, options)

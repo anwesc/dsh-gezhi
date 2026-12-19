@@ -13,6 +13,12 @@ export const MOOD_DEFAULTS = { v: 0.5, e: 0.5, t: 0.3, at: 0, mode: 'focused' }
 
 export const HALF_LIFE_HOURS = 6
 
+/** 配置值兜底：必须是有穷正数，否则回落默认半衰期。 */
+export function resolveHalfLifeHours(value = HALF_LIFE_HOURS) {
+  const hours = Number(value)
+  return Number.isFinite(hours) && hours > 0 ? hours : HALF_LIFE_HOURS
+}
+
 /** 性格 → 心情基线（公式见方案 v3 §4.1） */
 export function baseline(traits = {}) {
   const t = (axis) => traits?.[axis]?.v ?? 0.5
@@ -33,7 +39,8 @@ export function baseline(traits = {}) {
 export function decay(mood, base, nowMs, halfLifeHours = HALF_LIFE_HOURS) {
   const from = Number.isFinite(mood?.at) ? mood.at : 0
   const dtMs = Math.max(0, nowMs - from)
-  const factor = 1 - 0.5 ** (dtMs / (halfLifeHours * 3600 * 1000))
+  const hours = resolveHalfLifeHours(halfLifeHours)
+  const factor = 1 - 0.5 ** (dtMs / (hours * 3600 * 1000))
   return {
     v: clamp01((mood?.v ?? base.v) + (base.v - (mood?.v ?? base.v)) * factor),
     e: clamp01((mood?.e ?? base.e) + (base.e - (mood?.e ?? base.e)) * factor),

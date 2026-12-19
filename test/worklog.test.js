@@ -7,6 +7,7 @@ import {
   createWorklogBuffer,
   describeAction,
   mergeWorklog,
+  worklogLimits,
   worklogPath,
   worklogSlug,
 } from '../src/worklog.js'
@@ -64,6 +65,33 @@ test('mergeWorklog 追加多轮记录，超长只留最近的整行', () => {
   assert.ok(merged.length <= 300)
   // 裁剪后第一行必须是完整的一条，不要半截
   assert.match(merged.split('\n')[1], /^- \d\d:\d\d /)
+})
+
+test('worklogLimits 用默认值补齐只写了开关的配置，裁剪真的会生效', () => {
+  const limits = worklogLimits({ enabled: true, minActions: 1 })
+  assert.equal(limits.minActions, 1)
+  assert.equal(limits.maxActions, WORKLOG.maxActions)
+  assert.equal(limits.maxContentChars, WORKLOG.maxContentChars)
+  assert.equal(limits.keepChars, WORKLOG.keepChars)
+  assert.equal(limits.enabled, true)
+
+  // 非法或缺失的数值回退默认值；keepChars 不会大于 maxContentChars
+  assert.equal(worklogLimits(null).maxContentChars, WORKLOG.maxContentChars)
+  assert.equal(worklogLimits({ maxContentChars: 'oops', keepChars: -1 }).maxContentChars, WORKLOG.maxContentChars)
+  assert.equal(worklogLimits({ maxContentChars: 100, keepChars: 200 }).keepChars, 100)
+
+  // 只传局部 limits 时，segment 的上限也按默认值补齐，而不是退化成不裁剪
+  const at = new Date(2026, 10, 23, 9, 5, 0).getTime()
+  const many = Array.from({ length: 20 }, (_, i) => `第 ${i + 1} 步`)
+  const segment = buildWorklogSegment(many, at, { maxActions: 3 })
+  assert.ok(segment.includes('第 20 步'))
+  assert.ok(!segment.includes('第 1 步'))
+  assert.match(segment, /等 20 步$/)
+
+  const existing = Array.from({ length: 60 }, (_, i) => `- 0${i % 10}:00 第 ${i} 步`).join('\n')
+  const merged = mergeWorklog(existing, '- 11:00 最后一步', { maxContentChars: 300, keepChars: 200 })
+  assert.ok(merged.startsWith('…\n'))
+  assert.ok(merged.length <= 300)
 })
 
 test('worklogPath / worklogSlug 给出稳定的路径', () => {

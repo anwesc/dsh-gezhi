@@ -5,12 +5,17 @@
 import { appendEvent, makeEvent } from '../journal.js'
 import { applyEvent } from '../replay.js'
 import { journalFingerprint, loadState } from '../store.js'
+import { resolveHalfLifeHours } from '../mood.js'
 
 /**
  * @param {{ cfg: object, dataDir: string, deviceId: string, log: any, onRecord?: () => void }} deps
  */
 export function createStateCore({ cfg, dataDir, deviceId, log, onRecord }) {
-  let current = loadState(dataDir)
+  /** 重放用的半衰期跟配置走；设置页 reloadConfig 原地改了 cfg 后，refresh 会发现并重建。 */
+  const halfLifeHours = () => resolveHalfLifeHours(cfg.mood?.halfLifeHours)
+  const foldOptions = () => ({ halfLifeHours: halfLifeHours() })
+  let current = loadState(dataDir, foldOptions())
+  let currentHalfLifeHours = halfLifeHours()
   /** journal 指纹：没变就不再扫；自己写事件时同步刷新 */
   let currentFp = journalFingerprint(dataDir)
 
@@ -20,9 +25,11 @@ export function createStateCore({ cfg, dataDir, deviceId, log, onRecord }) {
    */
   function refresh() {
     const fp = journalFingerprint(dataDir)
-    if (current && fp === currentFp) return current
-    current = loadState(dataDir)
+    const hours = halfLifeHours()
+    if (current && fp === currentFp && hours === currentHalfLifeHours) return current
+    current = loadState(dataDir, { halfLifeHours: hours })
     currentFp = fp
+    currentHalfLifeHours = hours
     return current
   }
 
@@ -32,15 +39,16 @@ export function createStateCore({ cfg, dataDir, deviceId, log, onRecord }) {
     const event = makeEvent(kind, deviceId, payload, when instanceof Date ? when : new Date())
     // 先把状态追到最新，再写：这样新事件能直接 apply，不用为一条事件重放整份 journal
     const base = refresh()
+    const opts = foldOptions()
     appendEvent(dataDir, deviceId, event)
     const last = base.scan.events[base.scan.events.length - 1]
     const ordered = !last || event.at > last.at || (event.at === last.at && event.id > last.id)
-    if (ordered && applyEvent(base.state, event)) {
+    if (ordered && applyEvent(base.state, event, opts)) {
       base.scan.events.push(event)
       current = base
     } else {
       // 乱序（backdate 的 when）或应用失败：老老实实全量重放
-      current = loadState(dataDir, { forceRebuild: true })
+      current = loadState(dataDir, { forceRebuild: true, ...opts })
     }
     currentFp = journalFingerprint(dataDir)
     onRecord?.()

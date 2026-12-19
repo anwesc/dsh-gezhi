@@ -3,19 +3,18 @@
  * 注册必须同步：宿主 defineTool 解析不到时退回本地实现，
  * 绝不能让工具静默消失（注入还在、模型却写不了记忆）。
  */
-import { join } from 'node:path'
-
 import { writeExportZip } from '../bundle.js'
 import { renderProfile, writeUserModel } from '../render.js'
 import { writeFileAtomic } from '../store.js'
 import { registerPersonaTools } from '../tools.js'
 
 /**
- * @param {{ ctx: any, toolFactory: Function, cfg: object, dataDir: string, deviceId: string, paths: { view: string },
- *   refresh: Function, record: Function, recallContext: any, findAgent: Function, sessionCwd: Function, log: any }} deps
+ * @param {{ ctx: any, toolFactory: Function, cfg: object, dataDir: string, deviceId: string, paths: { exportDoc: string },
+ *   refresh: Function, record: Function, recallContext: any, findAgent: Function, sessionCwd: Function, projectId?: Function, log: any }} deps
  */
-export function registerToolsWire({ ctx, toolFactory, cfg, dataDir, deviceId, paths, refresh, record, recallContext, findAgent, sessionCwd, log }) {
+export function registerToolsWire({ ctx, toolFactory, cfg, dataDir, deviceId, paths, refresh, record, recallContext, findAgent, sessionCwd, projectId, log }) {
   const view = () => ({ mood: cfg.mood, userName: cfg.userName })
+  const repoOf = id => id ? recallContext.peek(id)?.cwd ?? sessionCwd(findAgent(id)) : undefined
   try {
     registerPersonaTools(ctx, toolFactory, {
       dataDir,
@@ -26,12 +25,13 @@ export function registerToolsWire({ ctx, toolFactory, cfg, dataDir, deviceId, pa
       getConfig: () => cfg,
       render: (state) => renderProfile(state, Date.now(), view()),
       writeExport: (text) => {
-        const file = join(paths.view, 'EXPORT.md')
+        const file = paths.exportDoc
         writeFileAtomic(file, text)
         return file
       },
       writeUserModel: (state) => writeUserModel(dataDir, state, Date.now(), view()),
-      repo: id => id ? recallContext.peek(id)?.cwd ?? sessionCwd(findAgent(id)) : undefined,
+      repo: repoOf,
+      workspace: id => (projectId ? projectId(repoOf(id)) : undefined),
       getRecallDebug: recallContext.readDebug,
       writeExportZip: (state) => writeExportZip(dataDir, state, Date.now(), view()),
       userName: () => cfg.userName,

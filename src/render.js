@@ -115,7 +115,7 @@ export function renderProfile(state, nowMs = Date.now(), options = {}) {
   const called = userCall(state, options.userName)
   lines.push(`## 关于${called}`, '')
   lines.push(
-    `- 观察 **${observed.count}** 条（较确定 ${observed.confident} 条） · 记忆页 ${userModel.visible} 条（单独一份：\`view/USER.md\`）`,
+    `- 观察 **${observed.count}** 条（较确定 ${observed.confident} 条） · 记忆页 ${userModel.visible} 条（单独一份：\`USER.md\`）`,
   )
   const observations = Object.values(state.pages)
     .filter((page) => isVisible(page) && subjectOf(page) === 'user')

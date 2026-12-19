@@ -6,7 +6,7 @@
  *   4. 强制 LF——.gitattributes + core.autocrlf=false，避免 Windows 上每行都变脏。
  */
 import { execFileSync } from 'node:child_process'
-import { existsSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const GITATTRIBUTES = [
@@ -17,16 +17,66 @@ const GITATTRIBUTES = [
 ].join('\n')
 
 /**
- * 派生文件不入库：state.json 和 view/ 都能从 journal 重放出来，
+ * 派生文件不入库：state/ 和根目录的人读 md 都能从 journal 重放出来，
  * 提交它们只会制造无意义的冲突。
  */
-const GITIGNORE = [
+export const GITIGNORE = [
   '# 派生缓存，可从 journal 重放',
-  'state.json',
-  'view/',
+  'state/',
+  'PROFILE.md',
+  'USER.md',
+  'EXPORT.md',
+  'exports/',
   '*.tmp',
   '',
 ].join('\n')
+
+/** v1 的默认忽略表。旧仓库升级时只按行替换状态/视图这两类派生项，保留用户自己加的行。 */
+const LEGACY_IGNORE_LINES = new Set(['state.json', 'view/'])
+const IGNORE_PATTERNS = ['state/', 'PROFILE.md', 'USER.md', 'EXPORT.md', 'exports/']
+
+/**
+ * 把旧默认 .gitignore 升级成新布局（派生缓存不进 Git）。
+ * 只改写认得出的旧模板行；完全自定义的 .gitignore 原样保留。返回是否改动。
+ */
+export function upgradeGitignore(dataDir) {
+  const ignore = join(dataDir, '.gitignore')
+  if (!existsSync(ignore)) return false
+  const before = readFileSync(ignore, 'utf8')
+  if (before === GITIGNORE) return false
+  const lines = before.replace(/\r\n/g, '\n').split('\n')
+  const generated = lines.some((line) => line.trim() === '# 派生缓存，可从 journal 重放')
+  const hasLegacy = lines.some((line) => LEGACY_IGNORE_LINES.has(line.trim()))
+  if (!generated && !hasLegacy) return false
+  const out = []
+  let changed = false
+  for (const line of lines) {
+    const trimmed = line.trim()
+    if (trimmed === 'state.json') {
+      if (!out.includes('state/')) out.push('state/')
+      changed = true
+    } else if (trimmed === 'view/') {
+      for (const pattern of ['PROFILE.md', 'USER.md', 'EXPORT.md', 'exports/']) {
+        if (!out.includes(pattern)) out.push(pattern)
+      }
+      changed = true
+    } else {
+      out.push(line)
+    }
+  }
+  if (changed) {
+    // 补齐自动生成模板里还没出现的模式（比如旧文件少了某一行）。
+    for (const pattern of IGNORE_PATTERNS) {
+      if (!out.some((line) => line.trim() === pattern)) {
+        const tempIndex = out.indexOf('*.tmp')
+        if (tempIndex >= 0) out.splice(tempIndex, 0, pattern)
+        else out.push(pattern)
+      }
+    }
+    writeFileSync(ignore, out.join('\n'), 'utf8')
+  }
+  return changed
+}
 
 const BACKOFF_MS = 10 * 60 * 1000
 
@@ -81,6 +131,7 @@ export function ensureRepo(dataDir, { remote } = {}) {
   if (!existsSync(attrs)) writeFileSync(attrs, GITATTRIBUTES, 'utf8')
   const ignore = join(dataDir, '.gitignore')
   if (!existsSync(ignore)) writeFileSync(ignore, GITIGNORE, 'utf8')
+  upgradeGitignore(dataDir)
   git(dataDir, ['config', 'core.autocrlf', 'false'])
   git(dataDir, ['config', 'core.safecrlf', 'false'])
   if (remote) {

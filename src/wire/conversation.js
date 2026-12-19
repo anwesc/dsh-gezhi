@@ -54,10 +54,11 @@ export function textOf(content) {
  *   recallContext: (session: any) => any,
  *   noteCue: (text: string, session: any, messageId?: string) => void,
  *   maybeNudge: (text: string, entry: any) => void,
+ *   settleBond?: (at?: number) => object | null,
  *   log: any,
  * }} deps
  */
-export function registerConversation({ ctx, refresh, record, recordMessage, recallContext, noteCue, maybeNudge, log }) {
+export function registerConversation({ ctx, refresh, record, recordMessage, recallContext, noteCue, maybeNudge, settleBond, log }) {
   // 裂痕的缓和走对话本身：用户道歉/示好、或自己道歉，都会自动记一条 mend 事件，
   // 把热度一点点浇灭。不需要谁去点"修复"按钮，但也不会凭空自己好。
   function mendFrom(text, role) {
@@ -75,6 +76,7 @@ export function registerConversation({ ctx, refresh, record, recordMessage, reca
         if (!text) return
         recordMessage('assistant', text, session)
         mendFrom(text, 'assistant')
+        settleBond?.()
         return
       }
       if (event?.type !== 'user/message') return
@@ -112,6 +114,7 @@ export function registerConversation({ ctx, refresh, record, recordMessage, reca
         why: signal.why,
         role: 'user',
       })
+      settleBond?.()
       noteCue(text, session, message?.id)
       maybeNudge(text, entry)
     } catch (error) {

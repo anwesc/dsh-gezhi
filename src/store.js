@@ -1,5 +1,5 @@
 /**
- * 落盘：state.json 是**缓存**，不是真源。
+ * 落盘：state/state.json 是**缓存**，不是真源。
  * 读的时候先看缓存戳（journal 条数 + 最后一条 id）对不对得上；对不上就重放。
  * 写一律 tmp → rename，断电最多丢一次，不会留半截 JSON。
  */
@@ -8,22 +8,23 @@ import { dirname, join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { localIso, scanEvents } from './journal.js'
 import { fold, STATE_VERSION } from './replay.js'
+import { resolveHalfLifeHours } from './mood.js'
+import { SKILLS_DIR_NAME } from './skills.js'
+import { layoutPaths } from './layout.js'
 
 export function personaPaths(dataDir) {
-  return {
-    root: dataDir,
-    journal: join(dataDir, 'journal'),
-    view: join(dataDir, 'view'),
-    profile: join(dataDir, 'view', 'PROFILE.md'),
-    /** 用户模型单独一份，可以直接拷走 */
-    userModel: join(dataDir, 'view', 'USER.md'),
-    state: join(dataDir, 'state.json'),
-    device: join(dataDir, 'device.json'),
-  }
+  return layoutPaths(dataDir)
 }
 
 export function ensureDirs(dataDir) {
-  for (const dir of [dataDir, join(dataDir, 'journal'), join(dataDir, 'view')]) {
+  for (const dir of [
+    dataDir,
+    join(dataDir, 'journal'),
+    join(dataDir, 'config'),
+    join(dataDir, 'state'),
+    join(dataDir, 'runtime'),
+    join(dataDir, SKILLS_DIR_NAME),
+  ]) {
     mkdirSync(dir, { recursive: true })
   }
 }
@@ -73,32 +74,40 @@ function sameStamp(a, b) {
   return Boolean(a && b && a.count === b.count && a.lastId === b.lastId && a.lastAt === b.lastAt)
 }
 
+function sameFoldOptions(meta, halfLifeHours) {
+  return meta?.fold?.halfLifeHours === halfLifeHours
+}
+
 /**
  * 读当前状态。
  * @returns {{state:object, diagnostics:object, scan:object, cached:boolean, rebuilt:boolean}}
  */
-export function loadState(dataDir, { forceRebuild = false } = {}) {
+export function loadState(dataDir, { forceRebuild = false, halfLifeHours } = {}) {
   const paths = personaPaths(dataDir)
   const scan = scanEvents(dataDir)
   const stamp = stampOf(scan)
+  const hours = resolveHalfLifeHours(halfLifeHours)
 
   if (!forceRebuild) {
     const cached = readJson(paths.state, null)
-    if (cached && cached.version === STATE_VERSION && sameStamp(cacheStamp(cached), stamp) && stamp.count > 0) {
+    if (cached && cached.version === STATE_VERSION && sameStamp(cacheStamp(cached), stamp)
+      && sameFoldOptions(cached.meta, hours) && stamp.count > 0) {
       return { state: cached.state, diagnostics: { applied: stamp.count, skipped: 0, skippedKinds: {} }, scan, cached: true, rebuilt: false }
     }
   }
 
-  const { state, diagnostics } = fold(scan.events)
+  const { state, diagnostics } = fold(scan.events, { halfLifeHours: hours })
   return { state, diagnostics, scan, cached: false, rebuilt: true }
 }
 
-export function saveState(dataDir, state, scan) {
+export function saveState(dataDir, state, scan, { halfLifeHours } = {}) {
   const paths = personaPaths(dataDir)
   const payload = {
     version: STATE_VERSION,
     meta: {
       journal: stampOf(scan ?? { events: [] }),
+      /** state 里 mood 是按这个半衰期折叠出来的；配置一变缓存就得作废。 */
+      fold: { halfLifeHours: resolveHalfLifeHours(halfLifeHours) },
       updatedAt: localIso(),
     },
     state,

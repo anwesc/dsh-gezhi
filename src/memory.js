@@ -10,6 +10,8 @@
  * 这个文件是纯函数：不读文件、不写事件、不调模型。
  */
 
+import { GLOBAL as SCOPE_GLOBAL, WORKSPACE as SCOPE_WORKSPACE, allowedScopes, pageAllowed, pageScope, scopeKey, workspaceKeys } from './scope.js'
+
 export const MEMORY = {
   /** 强度减半天数 */
   halfLifeDays: 21,
@@ -18,9 +20,15 @@ export const MEMORY = {
   /** 每次被召回加一点强度，避免"重要的东西因为没人问就被埋掉" */
   recallBonus: 0.15,
   recallBonusCap: 0.45,
-  /** 索引：最多几行、总字数、单行字数 */
-  indexMaxLines: 12,
+  /** 索引（工作区块）：最多几行、总字数、单行字数 */
+  indexMaxLines: 8,
   indexMaxChars: 900,
+  /** 全局块独立预算：最多几行、总字数（别让全局 salience 1 挤掉项目细节） */
+  globalMaxLines: 6,
+  globalMaxChars: 600,
+  /** 两块各自的标题；persona_recall 能跨范围搜（默认当前工作区 + 全局） */
+  globalHeader: '【记忆】全局·偏好、约定、长期判断（要细节就调 persona_recall）：',
+  workspaceHeader: '【记忆】当前工作区·这个项目的事（要细节就调 persona_recall）：',
   lineMaxChars: 68,
   /** 同标签自动连边：每页最多连几个邻居；0 表示只认手写的 links */
   autoLinkNeighbors: 3,
@@ -218,29 +226,22 @@ export function linkMap(state, options = {}) {
   return autoLinks(pages, options)
 }
 
-export function memoryIndex(state, nowMs = Date.now(), cue = '', options = {}) {
-  const cfg = { ...MEMORY, ...options }
-  const subject = cfg.subject
-  const folders = new Set(String(cfg.cwd ?? '').toLowerCase().split(/[\\/]+/).filter(Boolean))
-  const query = String(cue).toLowerCase()
+/**
+ * 从一组候选页里挑一块索引（全局块/工作区块各调一次，预算互不影响）。
+ * 命中页的邻居只在本块内扩散，不把另一个范围的东西带进来。
+ */
+function pickIndexBlock(pages, cfg, nowMs, cue, opts) {
   const fixed = []
   const rest = []
-  for (const page of Object.values(state?.pages ?? {})) {
-    if (!isActive(page)) continue
-    if (subject && subjectOf(page) !== subject) continue
+  for (const page of pages) {
     const strength = strengthOf(page, nowMs, cfg)
-    // 只有手动置顶的跨项目保留；最高重要度和摘要页也按项目筛
-    if (!page.pinned) {
-      const project = projectOf(page, state.pages)
-      if (folders.size && project && !folders.has(project) && !query.includes(project)) continue
-    }
     if (page.pinned || page.salience === 1) fixed.push({ page, strength, hit: 0 })
     else rest.push({ page, strength, hit: matchScore(page, cue), linked: false })
   }
 
   const baseHits = rest.filter((item) => item.hit > 0 && item.strength >= cfg.hideBelow)
   const byPath = new Map(rest.map((item) => [item.page.path, item]))
-  const linksOf = linkMap(state, cfg)
+  const linksOf = autoLinks(pages, cfg)
   for (const item of baseHits) {
     for (const link of linksOf.get(item.page.path) ?? []) {
       const target = byPath.get(link)
@@ -257,12 +258,13 @@ export function memoryIndex(state, nowMs = Date.now(), cue = '', options = {}) {
     .filter((item) => item.strength < cfg.strongThreshold && item.hit > 0 && item.strength >= cfg.hideBelow)
     .sort((a, b) => b.hit - a.hit || b.strength - a.strength)
 
-  const chosen = [...fixed, ...strong, ...hits].slice(0, cfg.indexMaxLines)
+  const chosen = [...fixed, ...strong, ...hits].slice(0, Math.max(0, Number(opts.maxLines) || 0))
   const candidates = fixed.length + strong.length + hits.length
-  if (!chosen.length) return { text: '', selected: [], lines: [], candidates }
+  const empty = { text: '', selected: [], lines: [], candidates, omitted: candidates }
+  if (!chosen.length) return empty
 
-  const header = cfg.header ?? '【记忆】你记得这些事（要细节就调 persona_recall）：'
-  const budget = cfg.indexMaxChars - header.length - 1
+  const header = opts.header
+  const budget = opts.maxChars - header.length - 1
   const lines = []
   const selected = []
   let used = 0
@@ -274,12 +276,63 @@ export function memoryIndex(state, nowMs = Date.now(), cue = '', options = {}) {
     const entry = {
       path: item.page.path,
       via: item.page.pinned || item.page.salience === 1 ? 'fixed' : item.hit > 0 ? 'hit' : 'strong',
+      scope: opts.scope,
     }
     if (item.linked) entry.linked = true
     selected.push(entry)
   }
-  if (!lines.length) return { text: '', selected: [], lines: [], candidates }
-  return { text: `${header}\n${lines.join('\n')}`, selected, lines, candidates }
+  if (!lines.length) return empty
+  return {
+    text: `${header}\n${lines.join('\n')}`,
+    selected,
+    lines,
+    candidates,
+    omitted: candidates - lines.length,
+  }
+}
+
+/**
+ * 挑这一轮要注入的记忆目录：全局块 + 当前工作区块，两块各自标题、各自预算。
+ * 其他工作区的记忆不注入（要用 persona_recall 跨范围搜）。
+ * options.workspace = 当前工作区 id；options.cwd 用来兼容旧页（legacy:<目录段>）。
+ * @returns {{text:string, blocks:{global:object, workspace:object}, selected:Array<{path:string, via:'fixed'|'strong'|'hit', linked?:boolean, scope:'global'|'workspace'}>, lines:string[], candidates:number}}
+ */
+export function memoryIndex(state, nowMs = Date.now(), cue = '', options = {}) {
+  const cfg = { ...MEMORY, ...options }
+  const subject = cfg.subject
+  const pages = state?.pages ?? {}
+  const keys = workspaceKeys(cfg.workspace, cfg.cwd)
+  const showAll = cfg.scope === 'all'
+  const globalPages = []
+  const workspacePages = []
+  for (const page of Object.values(pages)) {
+    if (!isActive(page)) continue
+    if (subject && subjectOf(page) !== subject) continue
+    const info = pageScope(page, pages)
+    if (info.scope === SCOPE_GLOBAL) globalPages.push(page)
+    else if (showAll || keys.has(info.workspace)) workspacePages.push(page)
+  }
+  const headerOverride = cfg.header
+  const global = pickIndexBlock(globalPages, cfg, nowMs, cue, {
+    header: headerOverride ?? cfg.globalHeader,
+    maxLines: cfg.globalMaxLines,
+    maxChars: cfg.globalMaxChars,
+    scope: SCOPE_GLOBAL,
+  })
+  const workspace = pickIndexBlock(workspacePages, cfg, nowMs, cue, {
+    header: headerOverride ?? cfg.workspaceHeader,
+    maxLines: cfg.indexMaxLines,
+    maxChars: cfg.indexMaxChars,
+    scope: SCOPE_WORKSPACE,
+  })
+  const text = [global.text, workspace.text].filter(Boolean).join('\n')
+  return {
+    text,
+    blocks: { global, workspace },
+    selected: [...global.selected, ...workspace.selected],
+    lines: [...global.lines, ...workspace.lines],
+    candidates: global.candidates + workspace.candidates,
+  }
 }
 
 /**
@@ -288,9 +341,12 @@ export function memoryIndex(state, nowMs = Date.now(), cue = '', options = {}) {
  */
 export function foldCandidates(state, nowMs = Date.now(), options = {}) {
   const cfg = { ...MEMORY, ...options }
+  const allowed = allowedScopes(options)
+  const pages = state?.pages ?? {}
   const groups = new Map()
-  for (const page of Object.values(state?.pages ?? {})) {
+  for (const page of Object.values(pages)) {
     if (!isActive(page)) continue
+    if (!pageAllowed(page, pages, allowed)) continue
     if (page.kind === 'fold' || page.source === 'digest') continue
     if (page.salience === 1 || page.pinned) continue
     if (strengthOf(page, nowMs, cfg) >= cfg.foldBelowStrength) continue
@@ -299,27 +355,32 @@ export function foldCandidates(state, nowMs = Date.now(), options = {}) {
     if ((nowMs - anchor) / DAY_MS < cfg.foldAfterDays) continue
     const tag = normalizeTags(page.tags)[0]
     if (!tag) continue
-    const list = groups.get(tag) ?? []
-    list.push(page.path)
-    groups.set(tag, list)
+    // 同 tag 但不同范围不混桶：全局的归全局，每个工作区各归各的
+    const info = pageScope(page, pages)
+    const key = `${scopeKey(page, pages)}\u0000${tag}`
+    const group = groups.get(key) ?? { tag, scope: info.scope, workspace: info.workspace ?? null, paths: [] }
+    group.paths.push(page.path)
+    groups.set(key, group)
   }
-  return [...groups.entries()]
-    .filter(([, paths]) => paths.length >= cfg.foldMinGroup)
-    .map(([tag, paths]) => ({ tag, paths }))
+  return [...groups.values()]
+    .filter((group) => group.paths.length >= cfg.foldMinGroup)
     .sort((a, b) => b.paths.length - a.paths.length)
 }
 
 /** 按关键词搜（空格分隔，全部命中才要），标签/路径精确命中加权；命中页的邻居补半档 */
 export function searchPages(state, query, limit = 3, options = {}) {
+  const allowed = allowedScopes(options)
+  const pages = state?.pages ?? {}
   const terms = String(query ?? '')
     .toLowerCase()
     .split(/\s+/)
     .filter(Boolean)
   if (!terms.length) return []
   const hits = []
-  for (const page of Object.values(state?.pages ?? {})) {
+  for (const page of Object.values(pages)) {
     if (!isVisible(page)) continue
     if (options.subject && subjectOf(page) !== options.subject) continue
+    if (!pageAllowed(page, pages, allowed)) continue
     const hay = [page.path, page.title, page.gist, (page.tags ?? []).join(' '), page.content].join(' ').toLowerCase()
     let score = 0
     let all = true
@@ -347,6 +408,8 @@ export function searchPages(state, query, limit = 3, options = {}) {
       if (seen.has(path)) continue
       const page = state?.pages?.[path]
       if (!isVisible(page)) continue
+      if (options.subject && subjectOf(page) !== options.subject) continue
+      if (!pageAllowed(page, pages, allowed)) continue
       seen.add(path)
       linked.push({ page, score: hit.score * 0.5 })
     }

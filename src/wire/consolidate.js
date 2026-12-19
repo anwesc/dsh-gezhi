@@ -12,12 +12,14 @@ import { BASIS, buildReviewPrompt, checkBasis, parseReview, pickChecks } from '.
 import { DISTILL, buildDistillPrompt, buildFoldDraft, canRun, nextCounter, parseDistill, pickCandidates } from '../distill.js'
 import { isVisible, memoryIndex, strengthOf, truncate } from '../memory.js'
 import { readJson, writeJsonAtomic } from '../store.js'
+import { layoutPaths } from '../layout.js'
+import { pageScope, scopeKeyOf } from '../scope.js'
 
 const MODEL_TIMEOUT_MS = 60 * 1000
 const DEFRAG_COOLDOWN_MS = 30 * 60_000
 
 /** 宿主默认模型；拿不到就返回 null */
-function pickModel(ctx) {
+export function pickModel(ctx) {
   const llm = ctx.get?.('llm')
   const selection = ctx.get?.('agentDefaultModel')?.currentSelection?.()
   const provider = selection?.provider ?? selection?.selection?.provider
@@ -27,7 +29,7 @@ function pickModel(ctx) {
 }
 
 /** 流式跑一次，拼出全文；超时由 AbortController 兜底 */
-async function complete(target, { system, user, maxTokens, temperature, purpose }) {
+export async function complete(target, { system, user, maxTokens, temperature, purpose }) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), MODEL_TIMEOUT_MS)
   try {
@@ -55,7 +57,7 @@ async function complete(target, { system, user, maxTokens, temperature, purpose 
  * @param {{ cfg: object, dataDir: string, refresh: () => any, record: (draft: object) => any, log: any }} deps
  */
 export function createConsolidation(ctx, { cfg, dataDir, refresh, record, log }) {
-  const distillFile = join(dataDir, 'distill.json')
+  const distillFile = layoutPaths(dataDir).distill
   let distillTimer = null
   let distillBusy = false
   let basisTimer = null
@@ -135,7 +137,8 @@ export function createConsolidation(ctx, { cfg, dataDir, refresh, record, log })
     const now = Date.now()
     if (lastAutoDefragAt && now - lastAutoDefragAt < DEFRAG_COOLDOWN_MS) return
     const state = refresh().state
-    const index = memoryIndex(state, now, '', cfg.memory)
+    // 索引排队要按全局 + 所有工作区一起看，否则别的项目堵住了也发现不了
+    const index = memoryIndex(state, now, '', { ...cfg.memory, scope: 'all' })
     if (index.candidates <= index.selected.length) return
 
     const inIndex = new Set(index.selected.map((entry) => entry.path))
@@ -147,9 +150,10 @@ export function createConsolidation(ctx, { cfg, dataDir, refresh, record, log })
       if (page.salience === 1 || page.pinned) continue
       const tag = (page.tags ?? []).map((item) => String(item).trim()).find(Boolean)
       if (!tag) continue
-      const list = groups.get(tag) ?? []
+      const key = `${scopeKeyOf(pageScope(page, state.pages))}\u0000${tag}`
+      const list = groups.get(key) ?? []
       list.push(page)
-      groups.set(tag, list)
+      groups.set(key, list)
     }
 
     const group = [...groups.entries()]

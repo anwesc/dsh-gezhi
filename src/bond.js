@@ -24,15 +24,30 @@ export const BOND_LEVELS = [
 export const BOND = {
   /** 最高一级（信任） */
   maxLevel: BOND_LEVELS.length - 1,
-  /** 升一级的门槛：距上次关系变化至少这么多轮、这么久 */
-  minTurnsPerLevel: 30,
-  minDaysPerLevel: 3,
+  /** 升一级的默认门槛：距上次升级/掉级至少这么多轮、这么久（可由设置 bond.* 覆盖） */
+  minTurnsPerLevel: 20,
+  minDaysPerLevel: 2,
   /** 每一级对亲密度的加成 */
   intimacyPerLevel: 0.06,
   /** 裂痕最重时对亲密度的折扣（比升级加成重：信任掉得比涨得快） */
   riftIntimacy: 0.12,
   /** 证据最短字数 */
   minEvidenceChars: 4,
+}
+
+/** 关系成长设置：缺省值来自 BOND；非法值回退默认值。 */
+export function bondPolicy(input = {}) {
+  const raw = input && typeof input === 'object' ? input : {}
+  const number = (value, fallback) => {
+    if (value === null || value === '' || typeof value === 'boolean') return fallback
+    const n = Number(value)
+    return Number.isFinite(n) && n >= 0 ? n : fallback
+  }
+  return {
+    autoGrow: raw.autoGrow !== false,
+    minTurnsPerLevel: number(raw.minTurnsPerLevel, BOND.minTurnsPerLevel),
+    minDaysPerLevel: number(raw.minDaysPerLevel, BOND.minDaysPerLevel),
+  }
 }
 
 /** 裂痕的浇水机制：一句话浇一点，浇空了才算解开 */
@@ -117,13 +132,64 @@ export function detectMend(text, role = 'user') {
 }
 
 /**
+ * 是否达到升级门槛。手动 persona_bond(up) 与自动结算共用这一套判断。
+ * @param {object} state 重放后的状态
+ * @param {number} nowMs 真实时钟
+ * @param {object} [policy] bond.* 设置（或 bondPolicy 的结果）
+ */
+export function bondUpGate(state, nowMs = Date.now(), policy = {}) {
+  const gate = bondPolicy(policy)
+  if (state?.phase !== 'active') {
+    return { ok: false, code: 'not-active', message: '还没出生，谈不上关系' }
+  }
+  const bond = state.bond ?? defaultBond()
+  const since = bond.since ? Date.parse(bond.since) : null
+  const days = since ? Math.max(0, (nowMs - since) / 86400000) : 0
+  const turns = Math.max(0, (state.stats?.userTurns ?? 0) - (bond.turnsAt ?? 0))
+
+  if (bond.rift) {
+    return { ok: false, code: 'rift-pending', message: '之间还有疙瘩没解开——急不得，等它凉下来再说走近' }
+  }
+  if (bond.level >= BOND.maxLevel) {
+    return { ok: false, code: 'max-level', message: '已经是最高一档（信任），再上是没有的' }
+  }
+  if (turns < gate.minTurnsPerLevel) {
+    return { ok: false, code: 'too-soon', message: `距离上次关系变化才 ${turns} 轮，至少要 ${gate.minTurnsPerLevel} 轮` }
+  }
+  if (days < gate.minDaysPerLevel) {
+    return { ok: false, code: 'too-soon', message: `距离上次关系变化才 ${days.toFixed(1)} 天，至少要 ${gate.minDaysPerLevel} 天` }
+  }
+  return { ok: true, turns, days, gate }
+}
+
+/**
+ * 自动结算：满足"够轮次 + 够天数 + 无裂痕 + 没到顶"时给出一条 bond up 事件；
+ * 只生成事件，不直接写 journal（由调用方 record）。
+ * @returns {object | null}
+ */
+export function autoGrowBond(state, nowMs = Date.now(), policy = {}) {
+  const gate = bondPolicy(policy)
+  if (!gate.autoGrow) return null
+  const verdict = bondUpGate(state, nowMs, gate)
+  if (!verdict.ok) return null
+  return {
+    kind: 'bond',
+    action: 'up',
+    auto: true,
+    why: '长期相处，自然走近',
+    gist: `相处 ${verdict.turns} 轮、${verdict.days.toFixed(1)} 天，自然走近`,
+  }
+}
+
+/**
  * 校验一次关系变化（工具调用的那几条路径；mend 是自动记录，不走这里）。
  * @param {object} state 重放后的状态
  * @param {{action:string, why?:string, evidence?:string}} input
  * @param {number} nowMs 真实时钟（只用来判断"多久没动关系了"，不参与重放）
+ * @param {object} [policy] bond.* 设置
  * @returns {{ok:true, next:object} | {ok:false, code:string, message:string}}
  */
-export function checkBond(state, input, nowMs = Date.now()) {
+export function checkBond(state, input, nowMs = Date.now(), policy = {}) {
   const action = String(input?.action ?? '')
   if (!BOND_ACTIONS.includes(action) || action === 'mend') {
     return { ok: false, code: 'unknown-action', message: `action 只能是 ${BOND_ACTIONS.filter((a) => a !== 'mend').join(' / ')}（mend 自动记，不用手动调）` }
@@ -136,26 +202,12 @@ export function checkBond(state, input, nowMs = Date.now()) {
     return { ok: false, code: 'no-evidence', message: '关系变化必须给 evidence：把用户原话里的一小段抄进来' }
   }
 
-  const bond = state.bond ?? defaultBond()
-  const since = bond.since ? Date.parse(bond.since) : null
-  const days = since ? Math.max(0, (nowMs - since) / 86400000) : 0
-  const turns = Math.max(0, (state.stats?.userTurns ?? 0) - (bond.turnsAt ?? 0))
-
   if (action === 'up') {
-    if (bond.rift) {
-      return { ok: false, code: 'rift-pending', message: '之间还有疙瘩没解开——急不得，等它凉下来再说走近' }
-    }
-    if (bond.level >= BOND.maxLevel) {
-      return { ok: false, code: 'max-level', message: '已经是最高一档（信任），再上是没有的' }
-    }
-    if (turns < BOND.minTurnsPerLevel) {
-      return { ok: false, code: 'too-soon', message: `距离上次关系变化才 ${turns} 轮，至少要 ${BOND.minTurnsPerLevel} 轮` }
-    }
-    if (days < BOND.minDaysPerLevel) {
-      return { ok: false, code: 'too-soon', message: `距离上次关系变化才 ${days.toFixed(1)} 天，至少要 ${BOND.minDaysPerLevel} 天` }
-    }
+    const verdict = bondUpGate(state, nowMs, policy)
+    if (!verdict.ok) return { ok: false, code: verdict.code, message: verdict.message }
   }
 
+  const bond = state.bond ?? defaultBond()
   if (action === 'rift') {
     if (bond.rift) return { ok: false, code: 'rift-exists', message: '已经有一道没解开的疙瘩了，同一道别记两遍' }
   }

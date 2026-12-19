@@ -1,9 +1,13 @@
 /**
  * 设置页与客户端 API：设置读写、会话开关、记忆图谱、用户模型。
- * 客户端读写的就是 $DSH_HOME/personality.json；写完 reload 把 cfg 就地更新，下一轮生效。
+ * 可移植设置写仓库的 <dataDir>/config.json；dataDir / deviceId / journal.remote 只写本机。
+ * 写完 reload 把 cfg 就地更新，下一轮生效；onSaved 负责把仓库配置的改动提交进 git。
  * dataDir / deviceId / prompt.order / journal.git 启动时已经定下，UI 上标「需重启」。
  */
-import { DEFAULT_CONFIG, loadConfig } from '../config.js'
+import { join } from 'node:path'
+
+import { DEFAULT_CONFIG, loadConfig, resolveDataDir, splitConfig } from '../config.js'
+import { repoConfigPath } from '../layout.js'
 import { observationStats } from '../observations.js'
 import { buildUserModel } from '../userModel.js'
 import { memoryStats } from '../memory.js'
@@ -11,7 +15,10 @@ import { band, baseline, decay, moodSummary } from '../mood.js'
 import { buildGraph } from '../graph.js'
 import { buildHealth } from '../health.js'
 import { normalizeRename } from '../replay.js'
-import { installGraphApi, installSessionApi, installSettingsApi, installUserModelApi } from '../settings.js'
+import { buildPromptPreview } from './prompt.js'
+import {
+  installGraphApi, installSessionApi, installSettingsApi, installUserModelApi, mergeIntoFile,
+} from '../settings.js'
 
 /**
  * @param {{ ctx: any, cfg: object, inlineConfig: object, getCurrent: () => any, deviceId: string,
@@ -19,18 +26,53 @@ import { installGraphApi, installSessionApi, installSettingsApi, installUserMode
  *   refresh: () => any, record: (event: object) => any, log: any }} deps
  */
 export function registerSettingsApis({
-  ctx, cfg, inlineConfig, getCurrent, deviceId, dataDir, sessionGate, findAgent, refresh, record, log,
+  ctx, cfg, inlineConfig, getCurrent, deviceId, dataDir, sessionGate, findAgent, refresh, record, log, onSaved, reviewUserModel,
 }) {
   function reloadConfig() {
     Object.assign(cfg, loadConfig(inlineConfig))
+    // 半衰期变了不能等下一轮对话：立刻让 state core 按新配置重放，设置页返回的 status 才是新的。
+    try {
+      refresh?.()
+    } catch (error) {
+      log.warn?.(`[personality] 配置重载后刷新状态失败：${error.message}`)
+    }
     log.info?.(`[personality] 配置已重载：${cfg.configFile}`)
   }
 
+  /**
+   * 拆分保存：只有本机键写 localConfigFile，其余进仓库 config.json。
+   * 同一笔 patch 里改了 dataDir 时，可移植键写进「新目录」的 config.json（重启后就读它）。
+   */
+  function saveSettings(patch) {
+    const { portable, local } = splitConfig(patch)
+    const hasDataDir = Object.prototype.hasOwnProperty.call(patch, 'dataDir')
+    const written = []
+    if (Object.keys(local).length) {
+      if (!cfg.localConfigFile) throw new Error('没有可写的本机配置文件')
+      mergeIntoFile(cfg.localConfigFile, local)
+      written.push(cfg.localConfigFile)
+    }
+    if (hasDataDir || Object.keys(portable).length) {
+      const repoFile = hasDataDir
+        ? repoConfigPath(resolveDataDir(patch.dataDir))
+        : cfg.configFile
+      mergeIntoFile(repoFile, portable)
+      written.push(repoFile)
+    }
+    return written
+  }
+
   installSettingsApi(ctx, {
-    file: cfg.configFile,
+    file: () => cfg.configFile,
+    save: saveSettings,
+    onSaved: typeof onSaved === 'function' ? onSaved : undefined,
     getConfig: () => cfg,
     getDefaults: () => DEFAULT_CONFIG,
     reload: reloadConfig,
+    preview: () => buildPromptPreview({
+      cfg,
+      state: (typeof refresh === 'function' ? refresh() : getCurrent()).state,
+    }),
     rename: (value) => {
       const name = normalizeRename(value)
       if (!name) return { error: '名字须为 1–32 个字符，不能包含控制字符或换行。' }
@@ -93,6 +135,7 @@ export function registerSettingsApis({
     dropObservation: (key) => record({ kind: 'observation-drop', key }),
     clearObservations: () => record({ kind: 'observation-clear' }),
     forgetPage: (path) => record({ kind: 'forget', path, why: '用户模型里删除' }),
+    review: typeof reviewUserModel === 'function' ? () => reviewUserModel() : undefined,
     log,
   })
 }

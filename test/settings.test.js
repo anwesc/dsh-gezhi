@@ -4,9 +4,9 @@
  */
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 
 import {
@@ -235,6 +235,45 @@ test('settings: GET 返回配置与状态，PUT 写盘并重载', async () => {
   assert.equal(putResponse.json().config.mood.halfLifeHours, 12)
 })
 
+test('settings: 存储仓库保存前校验并建目录，指向文件时拒绝且不写配置', async (t) => {
+  const base = mkdtempSync(join(tmpdir(), 'personality-settings-dir-'))
+  t.after(() => rmSync(base, { recursive: true, force: true }))
+  const file = tempFile({})
+  const cfg = { dataDir: resolve(base, 'old') }
+  let reloads = 0
+  const hosted = hostWithServer({
+    file,
+    getConfig: () => cfg,
+    getDefaults: () => ({}),
+    reload: () => {
+      reloads += 1
+      Object.assign(cfg, JSON.parse(readFileSync(file, 'utf8')))
+    },
+  })
+  const put = async (body) => {
+    const res = fakeResponse()
+    await hosted.route.handler(fakeRequest({ method: 'PUT', headers: { host: '127.0.0.1:1' }, body }), res)
+    return res
+  }
+  const target = resolve(base, 'nested', 'new-store')
+
+  const saved = await put({ dataDir: target })
+  assert.equal(saved.status, 200)
+  assert.equal(reloads, 1)
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { dataDir: target })
+  assert.equal(statSync(target).isDirectory(), true)
+  assert.equal(saved.json().config.dataDir, target)
+
+  // 指向已有文件 → 400，配置不变，也不触发重载
+  const blocker = resolve(base, 'not-a-dir')
+  writeFileSync(blocker, 'x', 'utf8')
+  const rejected = await put({ dataDir: blocker })
+  assert.equal(rejected.status, 400)
+  assert.match(rejected.json().error, /存储仓库/)
+  assert.equal(reloads, 1)
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { dataDir: target })
+})
+
 test('settings: 数字不接受空值或布尔值，允许明确的零', () => {
   for (const value of ['', '  ', null, false, []]) {
     assert.equal(sanitizePatch({ proactive: { minMinutes: value } }).ok, false)
@@ -263,6 +302,39 @@ test('settings: 保存再打开仍返回启动基线，重新挂载后更新基�
   assert.equal(reopened.config.journal.git, true)
   assert.equal(reopened.restartBaseline['journal.git'], false)
   assert.equal((await request(hostWithServer(deps), 'GET')).restartBaseline['journal.git'], true)
+})
+
+test('settings: 快照带提示词预览，保存后刷新，预览失败不影响读取', async () => {
+  const file = tempFile({})
+  const cfg = { prompt: { custom: '' } }
+  let previewShouldThrow = false
+  const deps = {
+    file,
+    getConfig: () => cfg,
+    getDefaults: () => ({ prompt: { custom: '' } }),
+    reload: () => { cfg.prompt.custom = JSON.parse(readFileSync(file, 'utf8')).prompt.custom ?? '' },
+    preview: () => {
+      if (previewShouldThrow) throw new Error('模拟预览失败')
+      return { persona: `人格 ${cfg.prompt.custom}`, user: '用户模型', generatedAt: '2026-11-01T00:00:00.000Z' }
+    },
+  }
+  const hosted = hostWithServer(deps)
+  const request = async (method, body) => {
+    const res = fakeResponse()
+    await hosted.route.handler(fakeRequest({ method, body, headers: { host: '127.0.0.1:1' } }), res)
+    assert.equal(res.status, 200)
+    return res.json()
+  }
+  assert.equal((await request('GET')).preview.user, '用户模型')
+  const saved = await request('PUT', { prompt: { custom: '先给结论' } })
+  assert.equal(saved.config.prompt.custom, '先给结论')
+  assert.equal(saved.preview.persona, '人格 先给结论')
+  assert.equal(saved.preview.generatedAt, '2026-11-01T00:00:00.000Z')
+
+  previewShouldThrow = true
+  const still = await request('GET')
+  assert.equal(still.preview, undefined)
+  assert.equal(still.config.prompt.custom, '先给结论')
 })
 
 test('settings: 坏 patch 400，跨源 403，写不进去', async () => {
@@ -441,6 +513,8 @@ test('用户模型接口：读、删观察、清空、忘页与错误处理', as
     },
   }
   const calls = []
+  let reviewResult = { ok: true, added: 1, promoted: 0, message: '整理完：新增 1 条观察。' }
+  let reviewCalls = 0
   const model = {
     observations: [{ key: '作息', value: '常熬夜', confidence: 0.8 }],
     pages: [],
@@ -451,6 +525,10 @@ test('用户模型接口：读、删观察、清空、忘页与错误处理', as
     dropObservation: (key) => calls.push(['drop', key]),
     clearObservations: () => calls.push(['clear']),
     forgetPage: (path) => calls.push(['forget', path]),
+    review: async () => {
+      reviewCalls += 1
+      return reviewResult
+    },
   }), true)
   assert.equal(route?.path, '/dsh-personality/user-model')
 
@@ -478,6 +556,24 @@ test('用户模型接口：读、删观察、清空、忘页与错误处理', as
   assert.equal((await call({ method: 'POST', body: { action: 'forget-page' } })).status, 400)
   assert.equal((await call({ method: 'POST', body: { action: 'drop-observation' } })).status, 400)
   assert.equal((await call({ method: 'POST', body: { action: 'nope' } })).status, 400)
+
+  const reviewed = await call({ method: 'POST', body: { action: 'review' } })
+  assert.equal(reviewed.status, 200)
+  assert.equal(reviewed.body.message, '整理完：新增 1 条观察。')
+  assert.equal(reviewed.body.review.added, 1)
+  assert.equal(reviewed.body.counts.observations, 1)
+  assert.equal(reviewCalls, 1)
+
+  reviewResult = { ok: false, code: 'busy', reason: '正在整理中，请稍后再试。' }
+  const busy = await call({ method: 'POST', body: { action: 'review' } })
+  assert.equal(busy.status, 409)
+  assert.match(busy.body.error, /整理中/)
+
+  reviewResult = { ok: false, code: 'no-model', reason: '没有可用的模型（或还没选默认模型）' }
+  const unavailable = await call({ method: 'POST', body: { action: 'review' } })
+  assert.equal(unavailable.status, 503)
+  assert.match(unavailable.body.error, /没有可用的模型/)
+
   assert.equal((await call({
     method: 'GET',
     headers: { host: '127.0.0.1:1', origin: 'http://evil.example' },

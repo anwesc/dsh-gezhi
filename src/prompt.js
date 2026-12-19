@@ -14,6 +14,21 @@ import { userCall } from './call.js'
 import { gateGuide } from './gate.js'
 
 const ORDER = 130
+/** 用户补充块的字数上限：这块单独记预算，不占 prompt.maxChars */
+export const CUSTOM_MAX_CHARS = 800
+
+/**
+ * 用户补充块：接在人格块最后，按自己的上限裁剪，不参与 fitBlocks 的优先级淘汰。
+ * 这样把 maxChars 调小也不会把用户亲手写的补充先丢掉。
+ */
+function appendCustom(text, custom) {
+  const raw = typeof custom === 'string' ? custom.trim() : ''
+  if (!raw) return text
+  const body = raw.length > CUSTOM_MAX_CHARS
+    ? `${raw.slice(0, CUSTOM_MAX_CHARS - 1).trimEnd()}…`
+    : raw
+  return text ? `${text}\n【用户补充】\n${body}` : `【用户补充】\n${body}`
+}
 
 function level(value) {
   if (value <= 0.35) return '低'
@@ -39,7 +54,7 @@ export function seedInjection(options = {}) {
 /**
  * @param {object} state replay 出来的状态
  * @param {number} nowMs
- * @param {{memory?:string, reminder?:string, mood?:{halfLifeHours?:number}}} [options] memory 由 memory.js 生成，reminder 是折叠建议，mood 让半衰期跟配置走
+ * @param {{memory?:string, reminder?:string, custom?:string, mood?:{halfLifeHours?:number}}} [options] memory 由 memory.js 生成，reminder 是折叠建议，custom 是用户补充块（独立预算），mood 让半衰期跟配置走
  * @returns {string|null} 需要注入的文本；null 表示这次不注入
  */
 /** 注入块的段落优先级：数字越小越保。0 是底线，5 是可以最先丢的提醒。 */
@@ -65,11 +80,11 @@ function fitBlocks(blocks, cap) {
 /**
  * @param {object} state replay 出来的状态
  * @param {number} nowMs
- * @param {{memory?:string, recall?:string, episode?:string, nudge?:string, loop?:string, reminder?:string, maxChars?:number, mood?:{halfLifeHours?:number}, userName?:string}} [options]
+ * @param {{memory?:string, recall?:string, episode?:string, nudge?:string, loop?:string, reminder?:string, custom?:string, maxChars?:number, mood?:{halfLifeHours?:number}, userName?:string}} [options]
  * @returns {string|null} 需要注入的文本；null 表示这次不注入
  */
 export function buildInjection(state, nowMs = Date.now(), options = {}) {
-  if (!state || state.phase === 'seed') return seedInjection({ userName: options.userName })
+  if (!state || state.phase === 'seed') return appendCustom(seedInjection({ userName: options.userName }), options.custom)
 
   const mood = decay(state.mood, baseline(state.traits), nowMs, options.mood?.halfLifeHours)
   const b = band(mood)
@@ -100,7 +115,7 @@ export function buildInjection(state, nowMs = Date.now(), options = {}) {
   if (options.nudge) push(options.nudge, PRIORITY.hint)
   if (options.loop) push(options.loop, PRIORITY.hint)
   if (options.reminder) push(options.reminder, PRIORITY.hint)
-  return fitBlocks(blocks, Number(options.maxChars) || 0)
+  return appendCustom(fitBlocks(blocks, Number(options.maxChars) || 0), options.custom)
 }
 
 /**
@@ -110,7 +125,8 @@ export function buildInjection(state, nowMs = Date.now(), options = {}) {
 export function buildUserInjection(state, options = {}) {
   if (!state || state.phase === 'seed') return ''
   const memory = String(options.memory ?? '').trim()
-  if (!memory) return ''
+  // 空态：还没有任何观察/记忆页时，给一句可执行的提醒，鼓励模型在遇到稳定偏好时调用 persona_observe
+  if (!memory) return String(options.emptyHint ?? '').trim()
   return `${memory}\n注意：这是观察，只用来判断情境（深夜就短一点、赶工时别铺垫），不要拿它编"我懂你"，也别当成他的自我描述复述。`
 }
 

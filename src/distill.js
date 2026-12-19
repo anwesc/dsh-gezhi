@@ -5,6 +5,7 @@
  * 一天最多几次，全在代码里定死，不交给模型判断。
  */
 import { isVisible, strengthOf, truncate } from './memory.js'
+import { pageScope, scopeKeyOf } from './scope.js'
 
 export const DISTILL = {
   /** 关着的话，只在对话里手动整理 */
@@ -64,7 +65,7 @@ export function nextCounter(counter, nowMs = Date.now()) {
  */
 export function pickCandidates(state, nowMs = Date.now(), options = {}) {
   const cfg = { ...DISTILL, ...options }
-  const picked = []
+  const buckets = new Map()
   for (const page of Object.values(state?.pages ?? {})) {
     if (!isVisible(page)) continue
     if (page.kind === 'fold' || page.source === 'digest') continue
@@ -73,12 +74,14 @@ export function pickCandidates(state, nowMs = Date.now(), options = {}) {
     if (!Number.isFinite(anchor)) continue
     if ((nowMs - anchor) / DAY_MS < cfg.minAgeDays) continue
     if (strengthOf(page, nowMs) >= cfg.maxStrength) continue
-    picked.push({ page, anchor })
+    const key = scopeKeyOf(pageScope(page, state.pages))
+    if (!buckets.has(key)) buckets.set(key, [])
+    buckets.get(key).push({ page, anchor })
   }
-  return picked
-    .sort((a, b) => a.anchor - b.anchor)
-    .slice(0, cfg.maxPerRun)
-    .map((item) => item.page)
+  // 一次整理只动一个范围（全局或某个工作区），不同范围不混在一条摘要里
+  const groups = [...buckets.values()].map((list) => list.sort((a, b) => a.anchor - b.anchor))
+  groups.sort((a, b) => b.length - a.length || a[0].anchor - b[0].anchor)
+  return (groups[0] ?? []).slice(0, cfg.maxPerRun).map((item) => item.page)
 }
 
 /** 这批记忆里出现最多的标签，没标签就返回 null */
@@ -117,6 +120,8 @@ export function distillPath(state, pages, nowMs = Date.now()) {
     .replace(/^-+|-+$/g, '')
   const date = dayKey(nowMs).replace(/-/g, '')
   const stem = `digest/${base || 'summary'}-${date}`
+  const scope = sharedScope(state, pages)
+  if (scope.scope === 'workspace') return uniqueDistillPath(state, `${stem}-${String(scope.workspace).slice(0, 8)}`)
   let path = stem
   let n = 2
   while (state?.pages?.[path]) {
@@ -124,6 +129,25 @@ export function distillPath(state, pages, nowMs = Date.now()) {
     n += 1
   }
   return path
+}
+
+function uniqueDistillPath(state, stem) {
+  let path = stem
+  let n = 2
+  while (state?.pages?.[path]) {
+    path = `${stem}-${n}`
+    n += 1
+  }
+  return path
+}
+
+/** 一批页共同的显式范围：同属一个工作区 → workspace；否则 global（混合的老数据按 global 兜底） */
+function sharedScope(state, pages) {
+  const infos = (pages ?? []).map((page) => pageScope(page, state?.pages))
+  const keys = new Set(infos.map(scopeKeyOf))
+  if (keys.size > 1) throw new Error('混范围的记忆不能合并成一条摘要')
+  const info = infos[0]
+  return info?.scope === 'workspace' ? info : { scope: 'global', workspace: null }
 }
 
 /** 给模型的两段话：只让它改写，不让它决定留谁 */
@@ -171,6 +195,7 @@ export function parseDistill(text, options = {}) {
 /** 组装一条 fold 事件：原条目标记被取代，摘要页接住它们 */
 export function buildFoldDraft(state, pages, lines, nowMs = Date.now(), options = {}) {
   const cfg = { ...DISTILL, ...options }
+  const scope = sharedScope(state, pages)
   const text = (lines ?? []).map((line) => `- ${line}`).join('\n')
   const tag = dominantTag(pages)
   return {
@@ -185,5 +210,7 @@ export function buildFoldDraft(state, pages, lines, nowMs = Date.now(), options 
     source: 'digest',
     auto: true,
     maxChars: cfg.contentMaxChars,
+    scope: scope.scope,
+    workspace: scope.scope === 'workspace' ? scope.workspace : null,
   }
 }

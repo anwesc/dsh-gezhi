@@ -5,7 +5,7 @@
 它不替你记流水账：只记你明说值得记的，和它自己整理过的；剩下的就是让"我"随长期相处慢慢变成一个有脾气、有状态的家伙：
 初始只有名字 / 性别 / 它对你的称呼，其余全靠你们聊出来。
 
-当前版本 **v0.4.0**。从「设置 → 人格」调整称呼、主动消息、记忆检索和日记同步。这个版本重新整理了[设置页](#设置页)，并减少了向量检索的重复计算。详见[更新记录](#更新记录)。
+当前版本 **v0.4.0**。在 DSH 主界面左侧「插件」正下方的「人格记忆」里调整称呼、主动消息、记忆检索和日记同步。这个版本重新整理了[人格记忆](#人格记忆)，并减少了向量检索的重复计算。详见[更新记录](#更新记录)。
 
 ---
 
@@ -15,8 +15,8 @@
 - 所有事件追加到 journal（append-only），状态是**重放**出来的，不是直接改的 —— 所以历史永远查得清、改得回。
 - 重放结果投影成两块：
   - 给模型看的注入块（人格 + 心情 + 这一档怎么说话 + 记忆索引 + 关于老大的观察）；
-  - 给你看的 `view/PROFILE.md`（人话版，随时翻）和 `view/USER.md`（用户模型，可以单独拿走）。
-- 记忆也是事件（`page`）：只记值得记的事，索引每轮带几行，剩下的靠召回和折叠（见「记忆」）。
+  - 给你看的 `PROFILE.md`（人话版，随时翻）和 `USER.md`（用户模型，可以单独拿走），都放在仓库根目录。
+- 记忆也是事件（`page`）：只记值得记的事，索引每轮带几行，剩下的靠召回和折叠（见「记忆」）；自动工作记录用 `worklog-append`，每条只记本轮增量。
 - 连续对话会归纳成「一段事」（`episode`，见「情节」）：只存摘要，全文仍在 `message` 事件里。
 - 心情有 6 小时半衰期，会自己回到基线；性格只能靠"证据"慢慢长，且限速；重大事件走关系台阶与稀有突变，疙瘩会随道歉 / 示好一点点凉（见「关系与突变」）。
 
@@ -24,7 +24,7 @@
 
 - 不记聊天流水：记忆页只在你明确要它记（`persona_remember`）或整理旧页（`persona_digest`）时写；也没有向量检索，靠标签 / 路径 / 关键词和页间互链。
 - 不自动改性格（`growth` 事件的写入通道还没开；突变 `shift` 只能由模型显式调工具，且 7 天冷却）。
-- 不偷偷调模型：整理只提醒，要不要压、怎么压由当前对话决定（见「记忆」）。
+- 不偷偷改你的记忆：自动巩固和用户模型整理各有开关与每日上限，失败什么都不写；要不要压、怎么压仍由当前对话决定（见「记忆」）。
 - 不做云盘同步（只走 git，见下）。
 - 不因为你心情不好就编事实 —— 注入块里写死了"不确定就说不确定"优先于任何档位。
 
@@ -65,20 +65,32 @@ npm install "D:/01_Code/github/dsh-personality"
 ## 数据在哪
 
 ```
-~/.personality/                         ← 数据仓库（可以 git 同步、可以备份）
+<dataDir>/                              ← 人格仓库（默认 ~/.personality；设置页可改）
+  README.md                             ← 仓库自述：首次启动生成，之后不覆盖
+  PROFILE.md                            ← 人读投影：人格档案（根目录，勿手改）
+  USER.md                               ← 用户模型：只收 subject=user 的观察，可单独拷走
+  EXPORT.md                             ← persona_export 的 Markdown 导出（导出后才有）
   journal/
     <deviceId>/
-      2026-11.jsonl               ← 唯一真源：事件流，每台设备只写自己目录
-  .gitattributes / .gitignore     ← 自动创建
+      2026-11.jsonl                     ← 唯一真源：事件流，每台设备只写自己目录
+  config/config.json                    ← 可移植设置：心情、记忆、注入长度等，跟着仓库走
+  state/state.json                      ← 重放缓存（journal 变了自动重建）
+  runtime/distill.json                  ← 自动巩固 / 依据核对的运行计数
+  runtime/user-review.json              ← 用户模型自动整理的当日次数与上次整理回合
+  index/vectors.json                    ← 可选的向量旁路（开了向量检索才有）
+  exports/                              ← persona_export 的整包 zip（导出后才有）
+  skills/README.md                      ← 个人技能说明：首次启动生成，之后不覆盖
+  skills/<name>/SKILL.md                ← 个人技能（说明书）：DSH 原生 skill 工具按需加载，不写 journal
+  .gitattributes / .gitignore           ← 自动创建
 
-$DSH_HOME/personality/                 ← 派生 / 本机私有不入库
-  device.json                     ← 本机 id
-  state.json                      ← 重放缓存（journal 变了自动重建）
-  view/PROFILE.md                 ← 人话版状态
-  view/USER.md                    ← 用户模型：只收 subject=user 的观察，可单独拷走
+$DSH_HOME/personality/device.json       ← 本机 id，不在仓库里
 ```
 
-`state.json` 和 `view/` 都在 `.gitignore` 里 —— 它们是投影，冲突了重放一遍就好，不进仓库就不会有冲突。
+`state/`、根目录的 `PROFILE.md` / `USER.md` / `EXPORT.md` 和 `exports/` 都在 `.gitignore` 里 —— 它们是投影或导出，冲突了重放一遍就好，不进仓库就不会有冲突。唯一真源只有 `journal/`：备份、换机、同步带上整个目录；只拷 `journal/` 也能恢复全部记忆。`skills/` 是个例外层：个人技能是用户手写的说明书，不写 journal、不参与重放，靠 DSH 原生 skill 工具加载（见下节「个人技能」）。`config/config.json` 放可移植设置，跟仓库一起走；本机专属的 5 个键留在仓库外（见「配置」）。分层与取舍见 [docs/storage.md](docs/storage.md)。
+
+**换仓库**：在设置页「日记与同步 → 存储仓库」填目录，保存后重启 DSH 生效。支持 `~`、`$VAR`、`${VAR}`、`%VAR%`；空白回退默认目录，新目录不存在会自动创建。**换目录不会自动搬旧数据**——要保留记忆，先把旧目录整个拷到新位置，再把「存储仓库」指过去。整仓迁移时 `config/config.json` 一起走，行为和记忆一起到新设备。
+
+**多设备汇总**：每台设备只写自己的 `journal/<deviceId>/`，但每次加载都扫描**所有设备目录**、按事件 id 去重、按 `(at, id)` 全局排序后重放进同一份 state——人格、心情、关系、记忆页、观察、召回 / 折叠 / 遗忘、情节摘要和里程碑都是汇总结果。`state/state.json` 的缓存戳覆盖全部设备，任何一台写了新事件（或 pull 到新提交）就整份重放；`message` 原文只留在 journal 里供检索，不塞进 state；工作记录是普通记忆页 `worklog/<日期>/<仓库>`，journal 里用 `worklog-append` 增量事件记入。
 
 事件长这样（一行一条）：
 
@@ -86,27 +98,43 @@ $DSH_HOME/personality/                 ← 派生 / 本机私有不入库
 {"id":"laptop-a1b2-20261104T113543123-001-9f3e","at":"2026-11-04T11:35:43+08:00","kind":"affect","signal":{"v":0.3,"e":0.1,"t":-0.1},"why":["praise"],"role":"user"}
 ```
 
-`kind`：`seed` / `affect` / `bond` / `shift` / `growth` / `page` / `recall` / `fold` / `forget` / `pin` / `reset` / `milestone` / `message` / `episode` / `observation`。
+`kind`：`seed` / `affect` / `bond` / `shift` / `growth` / `page` / `worklog-append` / `recall` / `fold` / `forget` / `pin` / `reset` / `milestone` / `message` / `episode` / `observation`。
 
 > id 里带毫秒和进程内序号：同一秒内连写两条也不会被重放成乱序。
 
 ## 配置
 
-放 `$DSH_HOME/personality.json`（默认 `~/.dsh/personality.json`），只写你想改的键，其余用默认值：
+配置分成两份，按「能不能跟人走」分层：
+
+- **仓库的 `<dataDir>/config/config.json`**：可移植的行为设置（心情、注入长度、记忆 / 情节 / 巩固 / 依据核对、`journal.git` / `journal.push`、`memory.embedding.baseUrl` / `model` 等）。它跟着仓库备份、迁移，换设备后还在。
+- **本机的 `$DSH_HOME/personality.json`**（默认 `~/.dsh/personality.json`）：只保留 5 个跟这台机器绑定或可能带凭据的键——`dataDir`、`dshHome`、`deviceId`、`journal.remote`、`memory.embedding.apiKey`。设置页保存时自动写到这里，不进仓库；`persona_export` 也不会带上它们（别把凭据写进 `baseUrl`）。
+
+读的优先级：默认值 ← 旧本机文件里遗留的可移植键 ← 仓库 `config/config.json` 的可移植键 ← 本机 5 键 ← 传入的 inline 配置。旧版用户不用手改：启动时 `migratePortableConfig` 会把旧本机文件里的可移植键「只补仓库缺失」地迁进 `<dataDir>/config/config.json`，再把本机文件剥到只剩 5 键（坏 JSON 跳过迁移、不丢原文件）。旧布局根目录的 `config.json` 也会在启动时一次性搬到 `config/config.json`。
+
+只写你想改的键，其余用默认值。本机文件例如：
 
 ```json
 {
   "dataDir": "~/.personality",
-  "journal": { "git": true, "push": false, "remote": "" },
+  "journal": { "remote": "" }
+}
+```
+
+仓库的 `<dataDir>/config/config.json` 例如：
+
+```json
+{
+  "journal": { "git": true, "push": false },
   "mood": { "debounceMs": 2000, "halfLifeHours": 6 },
-  "memory": { "indexMaxLines": 12, "foldEveryTurns": 30 }
+  "bond": { "autoGrow": true, "minTurnsPerLevel": 20, "minDaysPerLevel": 2 },
+  "memory": { "indexMaxLines": 8, "globalMaxLines": 6, "foldEveryTurns": 30 }
 }
 ```
 
 | 键 | 默认 | 说明 |
 |---|---|---|
 | `enabled` | `true` | 关掉后插件完全不介入 |
-| `dataDir` | `~/.personality` | 数据目录（git 仓库根） |
+| `dataDir` | `~/.personality` | 人格仓库根目录（git 仓库根）。支持 `~`、`$VAR`、`${VAR}`、`%VAR%`；空白回退默认；保存后重启生效，新目录会自动创建 |
 | `deviceId` | 自动 | 本机 id，写进 `$DSH_HOME/personality/device.json`；一般别手填 |
 | `userName` | `老大` | 默认怎么称呼用户；出生（seed）时它自己问到的称呼优先 |
 | `journal.git` | `true` | 是否在数据目录做 git 提交 |
@@ -118,11 +146,20 @@ $DSH_HOME/personality/                 ← 派生 / 本机私有不入库
 | `journal.pullTimeoutMs` | `20000` | git 拉取/推送的超时 |
 | `mood.debounceMs` | `2000` | 心情状态写盘的防抖 |
 | `mood.halfLifeHours` | `6` | 心情回基线的时间尺度 |
+| `bond.autoGrow` | `true` | 达到关系门槛时自动走近一级；关掉后只能手动调 `persona_bond` |
+| `bond.minTurnsPerLevel` | `20` | 关系升一级至少隔多少轮（从上次成级变化算起） |
+| `bond.minDaysPerLevel` | `2` | 关系升一级至少隔多少天（与轮次门槛同时满足） |
 | `prompt.maxChars` | `1600` | 注入块长度上限（超了按段落优先级丢，最后才硬截） |
 | `prompt.userMaxChars` | `400` | 用户模型块上限；设 0 等于关掉这一块 |
+| `prompt.custom` | `""` | 用户自定义补充，接在人格块最后；最多 800 字，独立预算，不占 `prompt.maxChars` |
+| `userReview.enabled` | `true` | 用户模型自动整理观察的总开关；关掉后仍可在用户模型卡片里手动「整理一次」 |
+| `userReview.everyTurns` | `20` | 距上次整理满多少轮就整理一次；`0` 表示不按轮次 |
+| `userReview.idleMinutes` | `10` | 对话空闲多少分钟后整理一次；`0` 表示不按空闲 |
 | `memory.halfLifeDays` | `21` | 记忆强度半衰期 |
-| `memory.indexMaxLines` | `12` | 每轮注入最多几行记忆摘要 |
-| `memory.indexMaxChars` | `900` | 记忆注入块字数上限 |
+| `memory.indexMaxLines` | `8` | 当前工作区索引最多几行摘要 |
+| `memory.indexMaxChars` | `900` | 当前工作区索引字数上限 |
+| `memory.globalMaxLines` | `6` | 全局索引最多几行摘要（跨工作区的偏好、约定、长期判断） |
+| `memory.globalMaxChars` | `600` | 全局索引字数上限 |
 | `memory.autoLinkNeighbors` | `3` | 同标签的页自动连几个邻居；`0` 表示只认手写的 links |
 | `memory.strongThreshold` | `0.5` | 高于这个强度每轮都在索引里 |
 | `memory.hideBelow` | `0.2` | 低于这个强度退出索引 |
@@ -166,29 +203,31 @@ $DSH_HOME/personality/                 ← 派生 / 本机私有不入库
 | `basis.checkMinutes` | `60` | 多久巡一次（0 = 不巡） |
 | `basis.maxReviews` | `1` | 一次最多让模型复核几条（0 = 只标记不复核） |
 
-环境变量：`DSH_PERSONALITY_DIR`（换数据目录）、`DSH_PERSONALITY_CONFIG`（换配置文件路径）。
+环境变量：`DSH_PERSONALITY_DIR`（换数据目录，优先级最高）、`DSH_PERSONALITY_CONFIG`（换本机配置文件路径）。
 
 边界情况按"宁可少做"处理：被 `enabled: false` 关掉时不注册任何东西；目录写不进去就一直 warn，不会让一轮对话失败。
 
-## 设置页
+## 人格记忆
 
-打开 DSH「设置 → 人格」。59 个配置项分为五组，原有配置键不变。
+打开 DSH 主界面左侧栏，点「插件」正下方的「人格记忆」。70 个配置项分为五组，原有配置键不变。
 
 顶部名片显示人格名称、心情和统计。展开「运行详情」可查看事件总数、设备 ID 和路径。首次取名请在对话中完成。之后点名字旁的「改名」，输入 1–32 个字符并点「确认改名」。名称单独写入事件流，下一轮对话生效，不重置记忆、性格、心情或关系，也不提交其他设置。
 
 | 分组 | 在这里调整 |
 |---|---|
-| 人格与心情 | 总开关、默认称呼、心情恢复速度、人格与用户模型的注入长度。首次引导时记录的称呼优先于默认称呼。 |
+| 人格与心情 | 总开关、默认称呼、心情恢复速度、关系成长节奏、人格与用户模型的注入长度、自定义补充。首次引导时记录的称呼优先于默认称呼。 |
 | 主动开口 | 主动消息的间隔和次数、写记忆提醒、自动草稿、写入门控。 |
-| 记忆 | 记忆索引、历史对话检索、向量服务、旧记忆整理。 |
-| 日记与同步 | 对话记录、工作记录、情节分段、Git 提交和推送。 |
+| 记忆 | 全局 / 当前工作区两块记忆索引的行数与字数、历史对话检索、向量服务、旧记忆整理。 |
+| 日记与同步 | 存储仓库位置、对话记录、工作记录、情节分段、Git 提交和推送。 |
 | 高级设置 | 调试日志、阈值、冷却时间、向量维度与超时、自动巩固、依据核对等。 |
 
 **查找设置**：宽屏一次显示一组，窄屏可点分组跳转或展开卡片。搜索框按标签、键名或说明筛选，导航只列出匹配组。高级设置默认收起，直接搜「常驻阈值」也能找到。
 
-**保存与撤销**：保存只把改过的键合并进 `$DSH_HOME/personality.json`。清空数字会阻止保存；如果要设为零，请在允许的范围内明确输入 `0`。保存期间继续编辑的内容会保留为未保存改动。「撤销」恢复到上次读取或保存的值。
+**保存与撤销**：保存时把改过的键按层合并——本机 5 键进 `$DSH_HOME/personality.json`，其余可移植键进 `<dataDir>/config/config.json`；同一笔保存里改了存储仓库（`dataDir`）时，可移植键写进新目录的 `config/config.json`，本机只记新路径。启动时开了 git 的话，保存后会立刻提交一次仓库改动（`commitAll`，含 `config/config.json`；若同次换了 `dataDir`，这次提交仍落在旧仓库，新目录等重启后接管）。清空数字会阻止保存；如果要设为零，请在允许的范围内明确输入 `0`。保存期间继续编辑的内容会保留为未保存改动。「撤销」恢复到上次读取或保存的值。
 
-**生效时间**：多数设置下一轮生效。标有「重启」的项保存后需重启 DSH；重新打开设置页仍会提示，改回插件启动时的值并保存即可消除该项提示。`dataDir` 和 `deviceId` 不在界面中提供，请在配置文件中修改并重启。
+**自定义补充与预览**：「自定义补充」最多 800 字，每轮接在人格块最后，按自己的预算裁剪，不会因为调小「注入上限」被丢掉。设置页有「当前提示词预览」卡片：展开可看当前已保存配置下的人格块和用户模型块原文，保存后刷新；预览不含每轮按会话动态加入的回忆、情节和提醒。
+
+**生效时间**：多数设置下一轮生效。标有「重启」的项保存后需重启 DSH；重新打开设置页仍会提示，改回插件启动时的值并保存即可消除该项提示。`deviceId` 不在界面中提供，请在配置文件中修改并重启。存储仓库路径也标「重启」：保存时会校验路径并创建新目录，但运行中的状态、向量、工具还握着旧路径，重启后才统一切过去。
 
 ---
 
@@ -225,11 +264,12 @@ $DSH_HOME/personality/                 ← 派生 / 本机私有不入库
 
 **关系层**（`src/bond.js`）：`生疏 → 熟络 → 亲近 → 信任` 四级台阶。
 
-- 升一级：距上次关系变化 ≥30 轮 **且** ≥3 天，之间有未解的疙瘩就不能升；
+- 升一级：距上次关系变化 ≥20 轮 **且** ≥2 天（默认，可用 `bond.minTurnsPerLevel` / `bond.minDaysPerLevel` 调），之间有未解的疙瘩就不能升；
+- 默认会**自动成长**（`bond.autoGrow: true`）：启动时和每条消息处理完后都会检查门槛，达标就自己写一条 `up` 事件，并把计时的起点挪到这一刻；关掉后只能手动调 `persona_bond`；
 - 退一级 = 掉一级 **并**留一道疙瘩；也可以只留疙瘩不掉级（`rift`）；
 - 疙瘩分轻重（热度 0–1），**随对话一点点凉**（`mend` 事件）：老大道歉一句话浇 0.3、示好/给台阶浇 0.2、我道歉浇 0.15；浇空了才算解开，解开会写一条里程碑；
 - 也可以一次性"把话说开了"（`repair`，仍需证据）；
-- 但没人理它，它**不会自己好**——没有按时间自动消退，晾着就一直在；
+- 但没人理它，它**不会自己好**——没有按时间自动消退，晾着就一直在；道歉 / 示好把疙瘩浇空（`mend`）或 `repair` 只会解开疙瘩，不再重置关系的计时起点；
 - 每级给亲密度 +0.06，疙瘩最多扣 0.12（按热度打折）—— 信任掉得比涨得快；
 - 关系变化会写进 PROFILE.md 的「关系」段和里程碑。
 
@@ -249,7 +289,7 @@ $DSH_HOME/personality/                 ← 派生 / 本机私有不入库
 记的是谁，分两种：
 
 - `subject: 'self'`（默认）：**我自己的记忆** —— 关于老大、约定、重要经历、我自己的判断；进人格注入块和 PROFILE 的「记忆」段；
-- `subject: 'user'`：**对老大的观察** —— 他的习惯、偏好、最近状态（不是他的自我描述）；单独进 `about-user` 注入块，并单独投影成 `view/USER.md`，只含这一类，可以单独拷走。旧事件没有 `subject`，一律按 `self` 读，不用迁移。
+- `subject: 'user'`：**对老大的观察** —— 他的习惯、偏好、最近状态（不是他的自我描述）；单独进 `about-user` 注入块，并单独投影成根目录的 `USER.md`，只含这一类，可以单独拷走。旧事件没有 `subject`，一律按 `self` 读，不用迁移。
 
 分三层看：
 
@@ -275,6 +315,18 @@ $DSH_HOME/personality/                 ← 派生 / 本机私有不入库
 - **敏感信息不进库**：自动草稿写之前先过一遍正则（`sk-`、`password:`、`token:`、17 位身份证、私钥头），命中就整条跳过 —— journal 里的东西不会自己消失，宁漏不存。
 - **同一个 key 只留当前值**：新的观察覆盖旧值时，旧值进 `history`（最多 5 条），`USER.md` 与卡片显示「旧值」「更新过 N 次」，不会把「不喜欢太长」和「不喜欢长回复」并排堆成两条。
 - **可选的轻提醒**：`memory.nudgeEnabled` 打开时，信号出现后下一轮注入会多一行「这句像…要不要记」。护栏是「同类信号一次会话只提一次 + 提醒后冷却 + 最近 24 小时写过就不提」，不按次数硬掐（`memory.nudgeMaxPerSession` 默认 0 = 不限）。偏好 / 习惯这两类看的是「最近写过观察没有」——天天写页不会把观察的提醒压掉。
+
+### 全局记忆与工作区记忆
+
+每条记忆页有一个范围：`global`（跨工作区通用的偏好、约定、长期判断）或 `workspace`（只在某个代码仓库成立的技术细节、命令、项目约定）。**别的仓库的记忆不注入、默认也搜不到**，要跨仓库找得显式调 `persona_recall(scope: "all")`。
+
+- **写入**：`persona_remember` 默认 `scope: "global"`；要记到当前工作区就传 `scope: "workspace"`（没有会话目录上下文会拒绝）。同一 path 重写且不点名范围时沿用原范围；想搬范围就显式传 `scope`。`persona_digest` 只能合并同一范围的页，整理页继承范围；跨范围会拒绝。
+- **工作区 id**：跟着 git 的 `origin` 走——`https://` / `ssh://` / `git@host:path` / 带凭据写法先归一成 `host/path` 再哈希，所以同一仓库换了机器、换了克隆路径仍是同一个工作区。没有远端（非 git 仓库 / 没配 origin）回退成「设备 id + 规范化路径」，两台电脑上同路径的两个本地仓库不会串。改动会即时生效，计算有缓存。
+- **注入**：每轮提示词里是两块，各自标题、各自预算——「全局·偏好、约定、长期判断」吃 `memory.globalMaxLines` / `memory.globalMaxChars`，默认 6 行 / 600 字；「当前工作区·这个项目的事」吃 `memory.indexMaxLines` / `memory.indexMaxChars`，默认 8 行 / 900 字。哪块排不下就只截哪块。全局块对所有工作区可用。
+- **旧数据不用迁移**：升级前的页没有 `scope` 字段，读取时按路径推断——`projects/<名>/…` 和 `worklog/<日期>/<名>` 归旧的 `legacy:<名>` 工作区（当前目录路径里有同名段就能命中），摘要页跟着来源走；认不出、或者来源混了多个范围 / 有全局页的，算全局。之后在旧 path 上重写会沿用旧范围，新写入的页带显式 `scope` / `workspace`。
+- **召回与整理**：`persona_recall` 默认 `scope: "auto"`（当前工作区 + 全局）；`scope: "workspace"` / `"global"` 限定一边，`"all"` 全看。折叠候选、自动腾位和自动巩固都按范围分桶，不会把 A 项目和 B 项目的同标签页揉成一条摘要；一次自动巩固只挑一个范围的页，工作区摘要路径带 8 位工作区后缀避免和全局撞名。
+- **工作记录**：新写入的工作记录路径是 `worklog/<日期>/<仓库>-<工作区 id 前 8 位>`，带 `scope: "workspace"`；升级当天如果旧格式的当天记录还在，会续写它并顺手升级成显式工作区范围，不另起一条。
+- **默认值**：`memory.indexMaxLines` 默认从 12 降到 8、新增 `globalMaxLines` 6 / `globalMaxChars` 600——两块加起来 14 行，比原来单块 12 行多两行，但各管各的，不会让全局偏好挤掉项目记忆。
 
 ### 写入门控
 
@@ -331,8 +383,9 @@ basis: "src/memory.js#strengthOf"
 工作记录换一条路：**只要真的动了手，就自动留一笔**。
 
 - 采集点是宿主的 `tools/result` 事件（一次工具调用结束），只认真的改动：写文件、跑命令、查网页、派子 agent、排定时任务；读文件、grep、`persona_*` 这类不算；
-- 动作先按会话攒在内存里，回合结束（`agent/turn-stopping`）才落盘，落成一条 page：`worklog/<YYYY-MM-DD>/<仓库目录名>`，标题 `11-23 · dsh-personality`，标签「工作记录」，权重 3（冷记忆，不抢占索引）；
-- 正文是结构化的几行：`- 09:05 改 worklog.js；跑 npm test`。同一天同一个仓库再来一轮，就往后追加，不会一天散成几十条；
+- 动作先按会话攒在内存里，回合结束（`agent/turn-stopping`）才落盘，写成一条 `worklog-append` 事件：只带本轮新写的 `append` 片段和裁剪参数，重放后成为普通记忆页 `worklog/<YYYY-MM-DD>/<仓库目录名>`，标题 `11-23 · dsh-personality`，标签「工作记录」，权重 3（冷记忆，不抢占索引）；
+- 正文是结构化的几行：`- 09:05 改 worklog.js；跑 npm test`。同一天同一个仓库再来一轮，只追加这一轮的新片段，不再把整页重抄进 journal；重放时按全局事件顺序拼接并裁剪（正文默认上限 2400 字，超出保留最近约 1800 字的整行）；
+- 旧版 journal 里每轮整页重抄的 `page` 快照仍然按原样重放，不会自动改写历史；
 - 一轮里没动过手（只是聊天、只是查记忆），一条都不写；少于 `worklog.minActions` 步也不写；
 - 不推断语义、不额外发请求、不花钱 —— 它记的是「做过什么」，不是「为什么做」；
 - 你手动删掉的页（`forget`）不会被后面的动作复活；
@@ -347,7 +400,7 @@ basis: "src/memory.js#strengthOf"
 - 切段不调模型、不发请求，只看三件事：相邻两条消息隔了多久（默认 20 分钟）、话题词重叠够不够（低于 12% 就当换话题）、一段是不是已经攒到 40 条；
 - 只存摘要：标题（首条用户消息）、关键词、消息 id、段起止时间、当时的心情快照。全文一条不动地留在 `message` 事件里，情节靠 `messageIds` 指回去；
 - 少于 2 条的碎段直接丢掉，不占地方；
-- 落成 `episode` 事件，重放后进 `state.episodes`；`view/PROFILE.md` 的「记录」段会写一共几段；
+- 落成 `episode` 事件，重放后进 `state.episodes`；`PROFILE.md` 的「记录」段会写一共几段；
 - 回合结束（`agent/turn-stopping`）时顺手检查一遍：这一段已经空闲超过阈值就封口，不用等下一条消息来触发。
 
 情节存下来之后有两处消费：
@@ -367,13 +420,13 @@ basis: "src/memory.js#strengthOf"
 - 候选只挑**放够久、够弱**的：超过 7 天没动过、强度低于 0.5、不是固定记忆、不是摘要页；一次最多 10 条；
 - 用宿主当前的默认模型（`ctx.llm.stream` + `agentDefaultModel`）生成 3–6 行摘要，只留还成立的事实、结论、偏好、约定、边界，不要过程和寒暄；
 - 落成一条 `fold` 事件：摘要页进索引，原页标 `supersededBy` 不再单独出现——和 `persona_digest` 手工整理是同一种落法，重放、`persona_forget`、图谱都不用改；
-- 护栏：一天最多 2 次（计数写 `distill.json`）、单次 60 秒超时、失败什么都不写、设置页可以整个关掉。
+- 护栏：一天最多 2 次（计数写 `runtime/distill.json`）、单次 60 秒超时、失败什么都不写、设置页可以整个关掉。
 
 这会花模型额度：一次请求、几百 token。不想让它自己跑，把 `distill.enabled` 关掉，改用 `persona_digest` 手点。
 
 ## 对话检索
 
-记忆页是「整理过的」，检索是「原话」：每条消息都会被记一条 `message` 事件（`role / text / session`，截 2000 字），journal 里留着，`state.json` 不存。
+记忆页是「整理过的」，检索是「原话」：每条消息都会被记一条 `message` 事件（`role / text / session`，截 2000 字），journal 里留着，`state/state.json` 不存。
 
 - **默认不是向量**：本地跑模型太重，所以先做一个中文二元组倒排索引 + BM25 打分，零依赖、可重建、结果确定；想要语义召回，见下面的「向量检索（可选）」；
 - 内存索引随消息追加而增量更新，日志被替换后重新构建，不额外落文件；
@@ -402,17 +455,36 @@ basis: "src/memory.js#strengthOf"
 - 每条都能删，顶部有「清空观察」（两步确认）；
 - 删除不是改文件，而是记一条事件（`observation-drop` / `observation-clear` / `forget`），journal 里留痕，重放能重建；
 - 接口：`GET /dsh-personality/user-model` 读，`POST` 传 `{action: 'drop-observation', key}` / `{action: 'clear-observations'}` / `{action: 'forget-page', path}`；
-- 同一份内容还会写进 `view/USER.md`，可以整份拷走。
+- 同一份内容还会写进根目录的 `USER.md`，可以整份拷走。
+
+### 后台自动整理观察
+
+- 每隔 `userReview.everyTurns`（默认 20）个用户回合，或者对话安静 `userReview.idleMinutes`（默认 10）分钟后，用宿主当前的默认模型从最近 16 条对话里挑 0–3 条「关于你」的观察；
+- 只收长期成立的偏好、习惯、沟通方式、边界和作息；模型提出 evidence 后还要逐条核验——必须是最近用户消息里逐字出现过的原话（空白差异不算），助手转述、敏感信息、一次性的事、猜测都会被丢弃；
+- 第一次写是低置信度 `0.45`，同一标签换一条不同原话再次被抽到才升到 `0.7`；已经是「较确定」（≥0.5）的观察不再自动改；
+- 护栏：每次最多 3 条、每天最多 2 次自动整理（计数写 `runtime/user-review.json`）、单次 60 秒超时、失败什么都不写；`userReview.enabled` 可关，关掉后仍可在「用户模型」卡里点「整理一次」（手动不受每日上限限制，每次同样最多 3 条）；
+- 空态提示：当「关于你」这块还没有任何观察和记忆页时，注入的提示会明确要求模型遇到有原话的长期偏好、习惯或边界时调用 `persona_observe` 记一条；
+- 设置页「记忆」组新增「用户模型整理」小节（3 项）；接口新增 `POST {action: 'review'}` 立即整理一次。
+
+## 个人技能（skills/）
+
+放在 `<dataDir>/skills/` 里的「说明书」（DSH 叫 skill）不写 journal，也不走 `persona_*` 工具：它归 DSH 原生 skills 服务管，模型通过 `skill` 工具按需加载。
+
+- 两种放法：目录包 `skills/<技能名>/SKILL.md`（可以带自己的参考文件），或扁平 `skills/<技能名>.md`。
+- frontmatter 必填 `name`（小写字母、数字、连字符）和 `description`（写清「什么时候用」）；可选 `whenToUse`、`disable-model-invocation: true`（禁止模型自动调用）、`user-invocable: false`（禁止手动 `/技能名`）。
+- 首次启动会建 `skills/README.md`（只补不覆盖），里面有一份可照抄的示例；坏文件只警告并跳过，不影响其它技能和插件。
+- 改完不用重启：注册成 rank 300 的 provider，监听目录变化后让技能目录缓存失效；平台不支持监听时退化为每次查询重新扫描（返回 `complete: false`，注册表就不缓存）。
+- 没有 skills 服务或旧版 DSH 时自动跳过，不影响别的功能。整仓迁移和 `persona_export` 的整包都会带上 `skills/`；技能不参与 `persona_forget` / `persona_digest`，删了就是删了。
 
 ## 导出 / 换机
 
 `persona_export` 一次做三件事：
 
-1. 把人格、性格、关系、记忆写成 `view/EXPORT.md`（给人看）；
-2. 把用户模型单独写成 `view/USER.md`（可以只拷这一份）；
-3. 打一个整包：`view/exports/personality-<时间戳>.zip`，里面有 `manifest.json`、`PROFILE.md`、`USER.md`、`state.json` 和整个 `journal/`。
+1. 把人格、性格、关系、记忆写成根目录的 `EXPORT.md`（给人看）；
+2. 把用户模型单独写成根目录的 `USER.md`（可以只拷这一份）；
+3. 打一个整包：`exports/personality-<时间戳>.zip`，里面有 `manifest.json`、`PROFILE.md`、`USER.md`、`state/state.json`、整个 `journal/`、`skills/` 下的技能文件（根上的 `skills/README.md` 脚手架不重复打包），以及 `config/config.json`（只含可移植设置；`dataDir`、`deviceId`、`journal.remote`、`memory.embedding.apiKey` 不随包走）。
 
-换机器时把 zip 解开、把 `journal/` 放进新的 `dataDir`，启动后插件会重放 journal 自己重建状态——`state.json` 只是缓存，丢了不心疼。zip 是手写的（store / deflate 两种方式，零第三方依赖），只留最近 `keep=10` 份，旧的自动清。
+换机器时把 zip 解开到新的 `dataDir`（目录结构就是 v2 布局），启动后插件会重放 journal 自己重建状态——`state/state.json` 只是缓存，丢了不心疼；行为设置从 `config/config.json` 恢复，本机的路径 / 设备 id / 远端 / 密钥到新机再填。zip 是手写的（store / deflate 两种方式，零第三方依赖），只留最近 `keep=10` 份，旧的自动清。
 
 ## 记忆图谱
 
@@ -485,10 +557,10 @@ basis: "src/memory.js#strengthOf"
 | `persona_bond` | 关系台阶：`up` / `down` / `rift` / `repair`（要证据；道歉示好会自动缓和，不用手动调） |
 | `persona_shift` | 性格突变：单轴 ±0.05（要证据、有冷却） |
 | `persona_reset` | 重置心情 / 性格 / 全部（必须 `confirm: true`） |
-| `persona_export` | 导出：`view/EXPORT.md`、`view/USER.md`，再打一个整包 zip（含 journal，可换机） |
-| `persona_remember` | 记一条：标题、正文（可给路径 / 摘要 / 标签 / 权重 / 关联页 `links` / `subject` 选 self 或 user / 依据 `basis`） |
+| `persona_export` | 导出：根目录的 `EXPORT.md`、`USER.md`，再打一个整包 zip（含 journal，可换机） |
+| `persona_remember` | 记一条：标题、正文（可给路径 / 摘要 / 标签 / 权重 / 关联页 `links` / `subject` 选 self 或 user / `scope` 选 global（默认）或 workspace / 依据 `basis`） |
 | `persona_observe` | 记一条对老大的观察（key / 一句话 / 原话 `evidence` / 置信度），进用户模型，不进人格记忆 |
-| `persona_recall` | 按关键词或路径翻记忆正文（可用 `subject` 只查一边） |
+| `persona_recall` | 按关键词或路径翻记忆正文（可用 `subject` 只查一边；`scope` 不填 = 当前工作区 + 全局，`all` 跨所有工作区，`global` / `workspace` 限定一边） |
 | `persona_recall_debug` | 只读检查历史召回、主题继承、去重和预算裁剪，不返回对话原文 |
 | `persona_digest` | 把几条旧记忆压成一条整理页（折叠） |
 | `persona_forget` | 软删一条记忆（原文仍留在 journal） |
@@ -539,6 +611,36 @@ cd ~/.personality && git remote add origin git@github.com:you/personality-data.g
 - 待评估：定期回顾、`grow` 工具、里程碑回顾、跨端合并后的冲突体检与多设备体验优化。
 
 ## 更新记录
+
+### 未发布 — 设置入口搬到左侧插件栏
+
+- **入口迁移**：不再注册 `settings.section` 和插件详情页的 `plugins.bundle.config` / `plugins.row.config`；改由 `sidebar.panellist` + `main`（key `personality`）在 DSH 主界面左侧「插件」正下方挂一个独立的「人格记忆」入口。DSH「设置」和「插件」详情页里都不再出现人格入口；配置项、接口、保存规则都不变。
+- **改名与配色**：入口从「人格设置」改名为「人格记忆」；设置页换成跟随 DSH 明暗主题的蓝紫毛玻璃配色，心情条按三条轴分色，并修正深色主题下主按钮 / 激活项的对比度。
+
+### 未发布 — 记忆分工作区与全局
+
+- **两种范围**：记忆页分 `global`（跨工作区）和 `workspace`（只在某个仓库成立）。`persona_remember` 默认写全局，传 `scope: "workspace"` 记到当前工作区；`persona_recall` 默认只搜当前工作区 + 全局，`scope: "all"` 才跨仓库找。工作区 id 由 git `origin` 归一化后哈希（同一仓库不同路径 / https 或 ssh 同一 id），无远端时退回设备 id + 路径。
+- **注入与检索隔离**：每轮提示词是两块、各自标题和预算——新增 `memory.globalMaxLines`（默认 6）/ `memory.globalMaxChars`（默认 600），`memory.indexMaxLines` 默认 12 → 8、`memory.indexMaxChars` 900 留给当前工作区。别的工作区的记忆不注入。旧页不用迁移：读取时按 `projects/<名>` / `worklog/<日期>/<名>` / 摘要来源推断，认不出或混范围的算全局。
+- **巩固按范围分桶**：折叠候选、自动腾位、自动巩固都按范围分开，不跨范围合并；`persona_digest` 拒绝混合范围的 path，整理页继承范围，工作区摘要路径带 8 位工作区后缀。工作记录路径带工作区后缀，升级当天续写旧格式记录并升级其范围。健康体检的索引计数按全局 / 工作区两块展示。
+
+### 未发布 — 用户模型自动整理
+
+- **后台整理观察**：每 `userReview.everyTurns`（默认 20）轮或安静 `userReview.idleMinutes`（默认 10）分钟后，用宿主当前默认模型从最近对话里抽取最多 3 条有用户原话的观察；evidence 逐字核验，第一次写 0.45，同一 key 换原话再支持才升 0.7，已经较确定的观察不再自动改；每天最多 2 次自动整理，计数写 `runtime/user-review.json`；失败什么都不写。
+- **手动入口与空态提示**：设置页「用户模型」卡新增「整理一次」按钮（`POST /dsh-personality/user-model {action:'review'}`）；用户模型块为空时，注入提示会明确要求模型遇到有原话的长期偏好/习惯/边界时调用 `persona_observe`。新增配置 `userReview.enabled` / `userReview.everyTurns` / `userReview.idleMinutes`（设置页「记忆」组、README 配置表同步）。
+
+### 未发布 — 关系自动成长
+
+- **关系会自动走近**：达到关系门槛（默认 20 轮 + 2 天，且无未解疙瘩）时，启动和每条消息处理后自动写一条 `up` 事件，不用再特意调 `persona_bond`；`bond.autoGrow` 可关，`bond.minTurnsPerLevel` / `bond.minDaysPerLevel` 可调。设置页「人格与心情」组新增「关系」小节（3 项）。
+- **修掉一个计时 bug**：以前 `mend` / `repair` 顺手重置了 `since` / `turnsAt`，一次道歉就能让关系计时重新开始；现在只有真正成级变化（`up` / `down`）才重置计时。
+
+### 未发布 — 自定义存储仓库与个人技能
+
+- **存储仓库**：设置页「日记与同步」新增「存储仓库」（`dataDir`，设置项 60 个）。支持 `~`、`$VAR`、`${VAR}`、`%VAR%`，空白回退默认 `~/.personality`。保存时校验路径并创建目录，指向文件或无法创建时直接拒绝；保存后重启 DSH 生效。换目录不会自动搬旧数据。
+- **仓库自描述**：启动时在数据目录生成 `README.md`，写清 journal 是唯一真源、哪些是派生投影、怎么迁移，并带一份「怎么记、怎么忆、怎么忘」的维护协议（学自参考仓的 `MEMORY.md`）；只在文件不存在时写，不覆盖用户改过的版本。
+- **个人技能**：新增 `<dataDir>/skills/`（目录包 `SKILL.md` 或扁平 `.md`），启动后接入 DSH 原生 skills 服务，模型用 `skill` 工具按需加载。支持 frontmatter 校验、坏文件跳过、目录变化使目录缓存失效（不能监听时退化为每次重扫）；首次生成 `skills/README.md`，不覆盖；`persona_export` 整包也会带上技能文件。没有 skills 服务时自动跳过。
+- **配置分层**：可移植设置搬进仓库 `config/config.json`，本机 `$DSH_HOME/personality.json` 只留 `dataDir` / `dshHome` / `deviceId` / `journal.remote` / `memory.embedding.apiKey` 5 个键。设置页保存自动拆分；同次改 `dataDir` 时可移植键写进新目录；旧配置启动时一次性迁移（仓库已有值优先，坏文件跳过不丢）。导出 zip 带可移植 `config/config.json`，不带本机路径、设备 id、远端地址或密钥。写入后 cfg 就地重载，下一轮生效（`dataDir`、`deviceId`、`journal.git` 仍要重启）。
+- **多设备汇总**：加载时扫描所有 `journal/<deviceId>/*.jsonl`，按事件 id 去重、按 `(at, id)` 全局排序后重放，得到同一份人格 / 心情 / 关系 / 记忆页 / 观察 / 召回 / 折叠 / 遗忘 / 情节摘要 / 里程碑。`state/state.json` 缓存戳覆盖全部设备，任一台有新事件或 pull 到新提交就整份重放。对话原文只在 journal 供检索，工作记录仍是普通记忆页。新增 `test/config-routing.test.js`、`test/multi-device.test.js`（全套 298 个测试）。
+- **文档**：修正「数据在哪」的目录树（`state/state.json` 与根目录 md 都在 dataDir 下，不在 `$DSH_HOME/personality`），新增 [docs/storage.md](docs/storage.md) 记录分层与参考仓取舍。
 
 ### v0.4.0 — 2026-12-16
 
@@ -641,11 +743,11 @@ cd ~/.personality && git remote add origin git@github.com:you/personality-data.g
 
 首个版本，一次性包含全部实现：
 
-- **内核**：append-only journal + 纯函数 replay；`state.json` 只是缓存，真源是 `journal/`。
+- **内核**：append-only journal + 纯函数 replay；`state/state.json` 只是缓存，真源是 `journal/`。
 - **性格**：六轴（温度 / 主动 / 严谨 / 活泼 / 直接 / 依恋）+ 成长护栏 + 稀有突变 `persona_shift`（7 天冷却、90 天最多 4 次、证据逐字核验）。
 - **心情**：愉悦 / 精力 / 紧绷三维，默认 6 小时半衰，启发式情绪标签，六档语气注入。
 - **关系**：`生疏 → 熟络 → 亲近 → 信任` 四级台阶；升级要 30 轮 + 3 天且无未解疙瘩，退级掉一级并留疙瘩；道歉 / 示好会把它一点点浇凉（`mend`）。
-- **记忆**：`page` / `recall` / `fold` / `forget` / `observation` 事件，索引每轮 ≤3 行 / 300 字，召回取全文，整理只提醒、由对话里的模型决定怎么压，软删保留原文；`subject` 把人格记忆和用户模型分开，后者单独投影成 `view/USER.md`。
+- **记忆**：`page` / `recall` / `fold` / `forget` / `observation` 事件，索引每轮 ≤3 行 / 300 字，召回取全文，整理只提醒、由对话里的模型决定怎么压，软删保留原文；`subject` 把人格记忆和用户模型分开，后者单独投影成根目录的 `USER.md`。
 - **设置页**：DSH 设置里的「人格 · 人格」卡片，七组可折叠配置、白名单校验、保存后热重载、需重启项有标记。
 - **主动开口**：空闲时从旧记忆里挑一条主动说一句；有节奏、有上限、有跨插件冷却，挑不出合适的就沉默。
 - **本地 git**：不交互、离线可写、`pull --rebase` 失败只退避不强推；commit / push 各自防抖。
@@ -665,23 +767,28 @@ git 相关用例探测不到 git 时自动 skip，不会假绿 —— 真机（D
 index.js         插件入口：加载配置并装配各模块
 src/wire/        启动、状态、持久化、对话、召回、提示词、工具和设置接口等接线模块
 src/journal.js   append-only 事件流（按设备分目录）
+src/paths.js     存储路径展开（~、$VAR、${VAR}、%VAR%）
+src/scaffold.js  仓库自述 README + skills/ 脚手架（只补缺失，不覆盖）
+src/skills.js    个人技能：frontmatter 解析 / 扫描 / DSH skills provider / 注册
 src/replay.js    事件 → state（唯一的状态计算逻辑，纯函数）
 src/traits.js    六轴 + 成长护栏
 src/mood.js      心情基线 / 衰减 / 档位
 src/appraisal.js 一句话 → 情绪信号（启发式）
 src/memory.js    记忆：强度 / 索引 / 折叠候选 / 检索
-src/settings.js  设置页后端：白名单 / 校验 / 原子写 / 同源接口
+src/settings.js  设置接口后端：白名单 / 校验 / 原子写 / 同源接口
 src/store.js     重放缓存 + 原子写
 src/prompt.js    注入块
-src/render.js    view/PROFILE.md
+src/render.js    PROFILE.md / USER.md（人读投影）
+src/layout.js    v2 存储布局路径表
+src/migrateLayout.js  v1 → v2 一次性目录迁移
 src/tools.js     十一个工具
 src/git.js       不交互的 git
-client/client.js 设置页 UI（模块加载器直接加载，不打包）
+client/client.js 设置 UI（左侧「插件」正下方的「人格记忆」；模块加载器直接加载，不打包）
 ```
 
 设计红线（改代码前先读）：
 
-1. **不写 state 到真源** —— 所有写操作都是 append 事件，`state.json` 只是缓存。
+1. **不写 state 到真源** —— 所有写操作都是 append 事件，`state/state.json` 只是缓存。
 2. **不交互 git** —— 失败只记日志 + 退避。
 3. **心情不碰性格** —— `appraise` 只产出 `affect`；成长必须有证据且限速。
 4. **语气不碰事实** —— 注入块里"不确定就说不确定"永远优先。

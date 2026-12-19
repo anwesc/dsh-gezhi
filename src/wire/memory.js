@@ -46,7 +46,8 @@ export function createMemoryHooks({ cfg, record, refresh, embedder, recallContex
       (error) => log.warn?.(`[personality] 查询向量失败：${error.message}`), projectId(session?.header?.cwd))
     if (!lastCue) return
     const { state } = refresh()
-    const index = memoryIndex(state, Date.now(), lastCue, { ...cfg.memory, cwd: session?.header?.cwd })
+    const cwd = session?.header?.cwd
+    const index = memoryIndex(state, Date.now(), lastCue, { ...cfg.memory, cwd, workspace: projectId(cwd) })
     const now = Date.now()
     for (const item of index.selected) {
       if (item.via !== 'hit') continue
@@ -117,17 +118,18 @@ export function createMemoryHooks({ cfg, record, refresh, embedder, recallContex
    * 折叠提醒：只提醒，不替模型压——摘要要用当前对话的上下文写，后台拿不到。
    * 每 foldEveryTurns 轮最多提一次；模型不接，下一轮就过去了。
    */
-  function foldReminder(state, now) {
+  function foldReminder(state, now, options = {}) {
     if (!(cfg.memory.foldEveryTurns > 0)) return null
     const turns = state.stats?.userTurns ?? 0
     if (turns === 0 || turns % cfg.memory.foldEveryTurns !== 0) return null
     if (reminderTurn === turns) return null
-    const groups = foldCandidates(state, now, cfg.memory)
+    const groups = foldCandidates(state, now, { ...cfg.memory, cwd: options.cwd, workspace: options.workspace })
     if (!groups.length) return null
     reminderTurn = turns
     const group = groups[0]
     const more = group.paths.length > 4 ? ' 等' : ''
-    return `记忆整理：标签「${group.tag}」有 ${group.paths.length} 条旧记忆可以压成一条（${group.paths.slice(0, 4).join('、')}${more}），要整理就调 persona_digest。`
+    const where = group.scope === 'workspace' ? '当前工作区' : '全局'
+    return `记忆整理：${where}标签「${group.tag}」有 ${group.paths.length} 条旧记忆可以压成一条（${group.paths.slice(0, 4).join('、')}${more}），要整理就调 persona_digest。`
   }
 
   /**

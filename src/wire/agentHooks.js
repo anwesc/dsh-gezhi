@@ -8,13 +8,13 @@ import { ActivityTracker, ProactiveNudge } from '../proactive.js'
 /**
  * @param {any} ctx
  * @param {{ cfg: any, log: any, worklogBuffer: any, episodeBuffer: any,
- *   flushWorklog: Function, writeEpisode: Function, getConsolidation: () => any,
+ *   flushWorklog: Function, writeEpisode: Function, getConsolidation: () => any, getUserReview?: () => any,
  *   refresh: Function, record: Function, sessionGate: any, sessionCwd: Function,
  *   setTracker: (tracker: any) => void }} deps
  */
 export function registerAgentHooks(ctx, deps) {
   const {
-    cfg, log, worklogBuffer, episodeBuffer, flushWorklog, writeEpisode, getConsolidation,
+    cfg, log, worklogBuffer, episodeBuffer, flushWorklog, writeEpisode, getConsolidation, getUserReview,
     refresh, record, sessionGate, sessionCwd, setTracker,
   } = deps
   const hookedAgents = new WeakSet()
@@ -55,6 +55,11 @@ export function registerAgentHooks(ctx, deps) {
               log.warn?.(`[personality] 回合结束时封情节失败：${error.message}`)
             }
             getConsolidation()?.onTurnEnd()
+            try {
+              getUserReview?.()?.onTurnEnd?.()
+            } catch (error) {
+              log.warn?.(`[personality] 用户模型整理计时失败：${error.message}`)
+            }
           })
         } catch (error) {
           log.warn?.(`[personality] 订阅 agent/turn-stopping 失败：${error.message}`)

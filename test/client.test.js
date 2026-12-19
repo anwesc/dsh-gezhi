@@ -45,19 +45,22 @@ function loadClient({ react, fetchImpl } = {}) {
   return captured.factory(require)
 }
 
-test('client: 导出 name/inject，并注册设置页与会话 chip 两个 slot', () => {
+test('client: 导出 name/inject，设置挂在左侧「插件」正下方的独立入口', () => {
   const client = loadClient()
   assert.equal(client.name, 'dsh-personality')
   assert.deepEqual(client.inject, ['slots', 'locale'])
 
   const slots = []
+  let dictionaries = null
   const ctx = {
     effect(fn) {
       fn()
       return () => {}
     },
     locale: {
-      register() {},
+      register(_namespace, value) {
+        dictionaries = value
+      },
       bind: () => (key) => key,
     },
     slots: {
@@ -72,11 +75,34 @@ test('client: 导出 name/inject，并注册设置页与会话 chip 两个 slot'
   }
   client.apply(ctx)
 
-  const settings = slots.find((slot) => slot.name === 'settings.section')
-  assert.ok(settings, '必须注册设置页卡片')
-  assert.equal(settings.id, 'dsh-personality')
-  assert.equal(settings.order, 70)
-  assert.equal(typeof settings.component, 'function')
+  assert.ok(!slots.some((slot) => slot.name === 'settings.section'), 'DSH 设置页里不能再有入口')
+  assert.ok(!slots.some((slot) => slot.name === 'plugins.bundle.config'), '不再占用插件 bundle 详情页')
+  assert.ok(!slots.some((slot) => slot.name === 'plugins.row.config'), '不再占用插件行详情页')
+  assert.ok(!slots.some((slot) => slot.name === 'plugins.item'), '左侧插件栏自己只列 bundle，不另占条目')
+
+  const page = slots.find((slot) => slot.name === 'main' && slot.key === 'personality')
+  assert.ok(page, '必须注册 main 槽的独立设置页面')
+  assert.equal(typeof page.component, 'function')
+  assert.equal(page.locale, 'dsh-personality')
+  const view = page.component()
+  assert.equal(view.type, 'section')
+  assert.equal(view.props['aria-label'], '人格记忆')
+  assert.equal(view.props['data-testid'], 'personality-settings-page')
+  assert.equal(view.props.style.height, '100%', '主区页面必须撑满可用高度')
+
+  const row = slots.find((slot) => slot.name === 'sidebar.panellist' && slot.id === 'personality')
+  assert.ok(row, '必须注册左侧栏入口')
+  assert.equal(row.id, page.key, '侧栏入口 id 必须和 main 面板的 key 相同')
+  assert.equal(row.order, 0.5, 'order 0.5 排在 order 0 的「插件」正下方、其他入口之前')
+  assert.equal(row.locale, 'dsh-personality')
+  assert.equal(row.label(), 'nav')
+  assert.equal(typeof row.component, 'function')
+  assert.equal(row.component({ size: 16, active: true }).type, 'svg')
+  assert.equal(dictionaries.zh.nav, '人格记忆')
+  assert.equal(dictionaries.en.nav, 'Personality & memory')
+
+  assert.equal(client.__test.SettingsPage, page.component)
+  assert.equal(client.__test.PersonalityNavIcon, row.component)
 
   const chip = slots.find((slot) => slot.name === 'conversation.input.left')
   assert.ok(chip, '必须注册会话内开关')
@@ -93,9 +119,19 @@ test('client: 五组设置覆盖全部界面字段且不重复，高级默认收
   assert.deepEqual(advanced.rows.map(row => row.key), advancedKeys())
   assert.ok(advancedKeys().includes('memory.strongThreshold'))
   const keys = rowKeys()
-  assert.deepEqual(keys.sort(), Object.keys(EDITABLE).filter(key => !['dataDir', 'deviceId'].includes(key)).sort())
+  assert.deepEqual(keys.sort(), Object.keys(EDITABLE).filter(key => key !== 'deviceId').sort())
   assert.ok(!keys.includes('memory.foldMaxPrompts'), '整理提醒上限应该删掉')
   assert.ok(!keys.includes('prompt.order') && !keys.includes('prompt.userOrder'))
+})
+
+test('client: 存储仓库在「日记与同步」组里可改，且标为重启生效', () => {
+  const { matchingGroups } = loadClient().__test
+  const journal = matchingGroups('').find(group => group.id === 'journal')
+  const row = journal.rows.find(item => item.key === 'dataDir')
+  assert.ok(row, '存储仓库应该出现在日记与同步组')
+  assert.equal(row.kind, 'text')
+  assert.equal(row.restart, true)
+  assert.match(row.hint, /重启/)
 })
 
 test('client: 搜索只返回匹配的导航和字段，包括折叠的高级参数', () => {
@@ -264,4 +300,63 @@ test('client: flyAngles 把节点转到正对镜头', () => {
   assert.ok(near(flyAngles({ x: 1, y: 0, z: 0 }).yaw, Math.PI / 2))
   assert.ok(near(flyAngles({ x: 0, y: -1, z: 0 }).pitch, Math.PI / 2))
   assert.ok(near(flyAngles({ x: 0, y: 1, z: 0 }).pitch, -Math.PI / 2))
+})
+
+test('client: 自定义补充是全宽多行输入，可恢复默认', () => {
+  const { Row, matchingGroups } = loadClient().__test
+  const group = matchingGroups('prompt.custom')[0]
+  const row = group.rows.find((item) => item.key === 'prompt.custom')
+  assert.equal(row.kind, 'textarea')
+  assert.equal(row.maxLength, 800)
+  assert.equal(row.rows, 4)
+
+  const changed = []
+  const view = Row({ row, value: '先给结论', onChange: (value) => changed.push(value), defaultValue: '' })
+  assert.equal(view.type, 'div')
+  const [control, unit, reset] = view.children[1].children
+  assert.equal(control.type, 'textarea')
+  assert.equal(control.props.value, '先给结论')
+  assert.equal(control.props.maxLength, 800)
+  assert.equal(control.props.rows, 4)
+  assert.ok(control.props.placeholder.length > 0)
+  assert.equal(unit, null)
+  assert.equal(reset.type, 'button')
+  assert.deepEqual(reset.children, ['恢复默认'])
+  reset.props.onClick()
+  assert.deepEqual(changed, [''])
+
+  const same = Row({ row, value: '先给结论', onChange() {}, defaultValue: '先给结论' })
+  assert.equal(same.children[1].children[2], null)
+  const empty = Row({ row, value: '', onChange() {}, defaultValue: '' })
+  assert.equal(empty.children[1].children[2], null)
+})
+
+test('client: 提示词预览默认折叠，展开后显示人格块与用户模型块', () => {
+  const collapsed = loadClient().__test.PromptPreviewCard({ preview: { persona: '人格内容', user: '用户内容' } })
+  assert.equal(collapsed.type, 'section')
+  assert.equal(collapsed.children[0].props['aria-expanded'], false)
+  assert.equal(collapsed.children[1], null)
+  assert.match(JSON.stringify(collapsed), /当前提示词预览/)
+  assert.match(JSON.stringify(collapsed), /保存后刷新/)
+
+  const createElement = (type, props, ...children) => ({ type, props: props ?? {}, children })
+  const react = {
+    createElement,
+    Fragment: 'Fragment',
+    useState: () => [true, () => {}],
+    useMemo: (factory) => factory(),
+    useRef: (value) => ({ current: value }),
+    useEffect() {},
+    useLayoutEffect() {},
+    useCallback: (fn) => fn,
+  }
+  const expanded = loadClient({ react }).__test.PromptPreviewCard({ preview: { persona: '人格内容', user: '' } })
+  assert.equal(expanded.children[0].props['aria-expanded'], true)
+  const body = expanded.children[1]
+  const blocks = body.children[0].children
+  assert.equal(blocks.length, 2)
+  assert.equal(blocks[0].children[0].children[0], '人格块（每轮注入）')
+  assert.equal(blocks[0].children[1].children[0], '人格内容')
+  assert.equal(blocks[1].children[0].children[0], '用户模型块（关于老大）')
+  assert.equal(blocks[1].children[1].children[0], '（当前不会注入）')
 })

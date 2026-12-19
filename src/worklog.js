@@ -37,6 +37,25 @@ export const WORKLOG = {
   ]),
 }
 
+/**
+ * 把用户配置或事件里存的局部 limits 补全成完整值。
+ * 配置里通常只写了 enabled / minActions；少了上限字段会让裁剪变成不裁剪。
+ */
+export function worklogLimits(overrides) {
+  const source = overrides && typeof overrides === 'object' ? overrides : {}
+  const positive = (value, fallback) => (Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback)
+  const maxContentChars = positive(source.maxContentChars, WORKLOG.maxContentChars)
+  const keepChars = Math.min(positive(source.keepChars, WORKLOG.keepChars), maxContentChars)
+  return {
+    ...WORKLOG,
+    ...source,
+    minActions: positive(source.minActions, WORKLOG.minActions),
+    maxActions: positive(source.maxActions, WORKLOG.maxActions),
+    maxContentChars,
+    keepChars,
+  }
+}
+
 function baseName(path) {
   const text = String(path ?? '').replace(/\\/g, '/')
   const parts = text.split('/').filter(Boolean)
@@ -114,6 +133,7 @@ export function describeAction(name, args) {
 
 /** 按会话攒动作；回合结束时取走。 */
 export function createWorklogBuffer(limits = WORKLOG) {
+  const config = worklogLimits(limits)
   const byAgent = new Map()
 
   function ensure(agentId) {
@@ -130,7 +150,7 @@ export function createWorklogBuffer(limits = WORKLOG) {
       const list = ensure(agentId)
       if (list[list.length - 1] === action) return // 同一个动作连着做，只记一次
       list.push(action)
-      if (list.length > limits.maxActions * 3) list.splice(0, list.length - limits.maxActions * 3)
+      if (list.length > config.maxActions * 3) list.splice(0, list.length - config.maxActions * 3)
     },
     take(agentId) {
       const list = byAgent.get(String(agentId ?? ''))
@@ -149,9 +169,10 @@ export function createWorklogBuffer(limits = WORKLOG) {
 
 /** 动作列表 → 一段日志（同一天里会往同一条 page 后面追加）。 */
 export function buildWorklogSegment(actions, nowMs = Date.now(), limits = WORKLOG) {
+  const config = worklogLimits(limits)
   const list = (actions ?? []).filter(Boolean)
   if (list.length === 0) return ''
-  const shown = list.slice(-limits.maxActions)
+  const shown = list.slice(-config.maxActions)
   const stamp = new Date(nowMs)
   const time = `${String(stamp.getHours()).padStart(2, '0')}:${String(stamp.getMinutes()).padStart(2, '0')}`
   const more = list.length > shown.length ? ` 等 ${list.length} 步` : ''
@@ -160,10 +181,11 @@ export function buildWorklogSegment(actions, nowMs = Date.now(), limits = WORKLO
 
 /** 追加到已有的工作记录后面，超长时保留最近的部分。 */
 export function mergeWorklog(existing, segment, limits = WORKLOG) {
+  const config = worklogLimits(limits)
   const head = String(existing ?? '').trimEnd()
   const next = head ? `${head}\n${segment}` : segment
-  if (next.length <= limits.maxContentChars) return next
-  const tail = next.slice(next.length - limits.keepChars)
+  if (next.length <= config.maxContentChars) return next
+  const tail = next.slice(next.length - config.keepChars)
   const cut = tail.indexOf('\n')
   // 从半行中间切开就把那半行丢掉，保证每条记录都是一整行
   return `…\n${cut >= 0 ? tail.slice(cut + 1) : tail}`
@@ -179,10 +201,15 @@ export function worklogSlug(text) {
   return slug || 'workspace'
 }
 
-/** 当天 + 当前目录 → 工作记录的 page 路径。 */
-export function worklogPath(cwd, nowMs = Date.now()) {
+/**
+ * 当天 + 当前目录 → 工作记录的 page 路径。
+ * 传了工作区 id 就带 8 位后缀（不同机器/同名目录的仓库不互相追加）；
+ * 不传保持旧格式，便于续写升级前的工作记录。
+ */
+export function worklogPath(cwd, nowMs = Date.now(), workspaceId) {
   const day = new Date(nowMs)
   const ymd = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`
   const name = String(cwd ?? '').replace(/\\/g, '/').split('/').filter(Boolean).pop() ?? ''
-  return `worklog/${ymd}/${worklogSlug(name)}`
+  const suffix = typeof workspaceId === 'string' && workspaceId ? `-${workspaceId.slice(0, 8)}` : ''
+  return `worklog/${ymd}/${worklogSlug(name)}${suffix}`
 }

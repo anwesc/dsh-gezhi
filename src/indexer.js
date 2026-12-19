@@ -5,6 +5,7 @@
  */
 
 import { cueKind } from './recallContext.js'
+import { projectMatches } from './scope.js'
 
 export const INDEXER = {
   maxDocs: 3000,
@@ -100,7 +101,7 @@ export function createMessageIndex(options) {
 // 共享窗口与词频统计，只让当前项目的候选进入两路排名。无项目的旧消息只认原会话。
 export function scopeIndex(index, project, session, excludeId) {
   const scoped = index.docs.filter(doc => !doc.lowInfo && (doc.project
-    ? doc.project === project : Boolean(session && doc.session === session)))
+    ? projectMatches(doc.project, project) : Boolean(session && doc.session === session)))
   // 本会话最近两个实质问题之后的回答通常仍在上下文中。「继续」不推进窗口。
   // 保留用户原话（当前主题本身除外），不误伤交错写入的其他会话。
   let start = scoped.length

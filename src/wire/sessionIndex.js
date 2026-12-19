@@ -5,7 +5,8 @@
 import { hasSensitive } from '../remind.js'
 import { createMessageIndex, recallLinesDetailed, scopeIndex } from '../indexer.js'
 import { searchVectors } from '../vectors.js'
-import { WORKLOG, buildWorklogSegment, mergeWorklog, worklogPath } from '../worklog.js'
+import { buildWorklogSegment, worklogLimits, worklogPath, worklogSlug } from '../worklog.js'
+import { legacyProjectId } from './host.js'
 
 /**
  * @param {{ cfg: object, record: (draft: object) => any, refresh: () => any, getCurrent: () => any,
@@ -22,7 +23,11 @@ export function createSessionIndex({ cfg, record, refresh, getCurrent, vectors, 
     else if (cfg.memory.recallEnabled === false) skipped = '历史召回已关闭'
     else if (Number(cfg.memory.recallMaxLines ?? 2) <= 0) skipped = '行数上限为零'
     if (skipped) return { text: '', skipped }
-    const index = scopeIndex(messageIndexNow(getCurrent().scan.events), projectId(session?.header?.cwd),
+    const cwd = session?.header?.cwd
+    const workspace = projectId(cwd)
+    // 旧 journal 的 message.project 是纯路径哈希；新 id 之外再带上旧 id，升级后还能召回旧对话
+    const projects = workspace ? [workspace, legacyProjectId(cwd)].filter(Boolean) : undefined
+    const index = scopeIndex(messageIndexNow(getCurrent().scan.events), projects,
       session?.header?.id ?? session?.id, query.messageId)
     const vectorHits = query.vector
       ? searchVectors(vectors.store(), query.vector, undefined, new Set(index.docs.map(doc => doc.id))) : []
@@ -36,24 +41,38 @@ export function createSessionIndex({ cfg, record, refresh, getCurrent, vectors, 
   function flushWorklog(agent) {
     if (!agent || cfg.worklog?.enabled === false) return
     const actions = worklogBuffer.take(agent.id)
-    const min = Math.max(1, Number(cfg.worklog?.minActions ?? WORKLOG.minActions))
+    const limits = worklogLimits(cfg.worklog)
+    const min = Math.max(1, Number(limits.minActions))
     if (actions.length < min) return
     const now = Date.now()
-    const path = worklogPath(sessionCwd(agent), now)
-    const prev = refresh().state.pages?.[path]
+    const cwd = sessionCwd(agent)
+    const workspace = projectId(cwd)
+    const pages = refresh().state.pages ?? {}
+    let path = worklogPath(cwd, now, workspace)
+    // 升级当天：旧格式（无工作区后缀）的当天工作记录还在 → 续写它并升级成显式工作区范围，不另起一条
+    const legacyPath = worklogPath(cwd, now)
+    const legacyPrev = pages[legacyPath]
+    if (workspace && path !== legacyPath && !pages[path] && legacyPrev && !legacyPrev.scope && !legacyPrev.forgottenAt) {
+      path = legacyPath
+    }
+    const prev = pages[path]
     if (prev?.forgottenAt) return // 记过又被删掉，就别再复活
-    const segment = buildWorklogSegment(actions, now, cfg.worklog ?? WORKLOG)
-    const content = mergeWorklog(prev?.content, segment, cfg.worklog ?? WORKLOG)
-    const [, day = '', name = ''] = path.split('/')
+    const segment = buildWorklogSegment(actions, now, limits)
+    if (!segment) return
+    const [, day = ''] = path.split('/')
+    const name = worklogSlug(String(cwd ?? '').replace(/\\/g, '/').split('/').filter(Boolean).pop() ?? '')
     try {
       record({
-        kind: 'page',
+        kind: 'worklog-append',
         path,
         title: `${day.slice(5)} · ${name}`,
-        content,
+        append: segment,
         gist: `${actions.length} 步：${actions.slice(0, 2).join('；')}`,
         tags: ['工作记录'],
         salience: 3,
+        // 重放只拿到增量，要把当时的裁剪参数一起带上，才能得到和写入时一致的正文。
+        limits: { maxContentChars: limits.maxContentChars, keepChars: limits.keepChars },
+        ...(workspace ? { scope: 'workspace', workspace } : {}),
       })
     } catch (error) {
       log.warn?.(`[personality] 写工作记录失败：${error.message}`)

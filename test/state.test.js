@@ -108,7 +108,7 @@ test('store: 原子写不留半截文件', () => {
     const file = join(dir, 'nested', 'x.json')
     writeJsonAtomic(file, { ok: 1 })
     assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { ok: 1 })
-    assert.equal(personaPaths(dir).profile, join(dir, 'view', 'PROFILE.md'))
+    assert.equal(personaPaths(dir).profile, join(dir, 'PROFILE.md'))
   } finally {
     cleanup()
   }
@@ -183,10 +183,10 @@ test('render: PROFILE 分「我」和「关于老大」，USER.md 可单独拿�
     assert.match(text, /## 关于老大/)
     assert.match(text, /观察 \*\*1\*\* 条/)
     assert.match(text, /下班打游戏/)
-    assert.match(text, /view\/USER\.md/)
+    assert.match(text, /单独一份：`USER\.md`/)
 
     writeProfile(dir, state, at('2026-11-01T10:10:00+08:00').getTime())
-    assert.equal(personaPaths(dir).userModel, join(dir, 'view', 'USER.md'))
+    assert.equal(personaPaths(dir).userModel, join(dir, 'USER.md'))
     const user = readFileSync(personaPaths(dir).userModel, 'utf8')
     assert.match(user, /# 关于老大/)
     assert.match(user, /## 观察/)

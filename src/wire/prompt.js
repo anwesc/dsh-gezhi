@@ -5,6 +5,49 @@ import { memoryIndex } from '../memory.js'
 import { nudgeLine } from '../remind.js'
 import { createRecallFilter } from '../recallContext.js'
 import { episodeRecallLine, findEpisodes } from '../episode.js'
+import { legacyProjectId } from './host.js'
+
+const aboutUserHeader = (call) => `【关于${call}】你观察到的事（不是他自己说的）：`
+
+const aboutUserEmptyHint = (call) => `【关于${call}】还没有形成关于${call}的稳定观察。聊天中如果${call}明确说出长期成立的偏好、习惯、沟通方式或边界，并且有可引用的原话，就调用 persona_observe 记一条（evidence 填原话，至少 4 个字）；一次性的事、猜测和敏感信息不要记。`
+
+/** 关于用户的块：实时注入和设置页预览共用同一套拼装/截断逻辑。 */
+function aboutUserText({ state, cfg, now, cue = '', cwd, workspace, scope }) {
+  if (!state || state.phase === 'seed') return ''
+  const call = userCall(state, cfg.userName)
+  const index = memoryIndex(state, now, cue, {
+    ...cfg.memory,
+    cwd,
+    workspace,
+    ...(scope ? { scope } : {}),
+    subject: 'user',
+    header: aboutUserHeader(call),
+  })
+  const memory = [observationLines(state).join('\n'), index.text].filter(Boolean).join('\n')
+  const text = buildUserInjection(state, { memory, emptyHint: aboutUserEmptyHint(call) })
+  const cap = Number(cfg.prompt.userMaxChars) || 0
+  return cap > 0 && text.length > cap ? `${text.slice(0, Math.max(1, cap - 1))}…` : text
+}
+
+/**
+ * 设置页的「当前提示词预览」：用默认的、不随会话变化的上下文渲染同样的人格块与
+ * 用户模型块；不含按会话动态召回的旧对话、情节与提醒。
+ */
+export function buildPromptPreview({ cfg, state, now = Date.now() } = {}) {
+  const generatedAt = new Date(now).toISOString()
+  if (!state) return { persona: '', user: '', generatedAt }
+  const persona = buildInjection(state, now, {
+    mood: cfg.mood,
+    userName: cfg.userName,
+    maxChars: Number(cfg.prompt.maxChars) || 0,
+    custom: cfg.prompt.custom,
+    memory:
+      state.phase === 'seed'
+        ? ''
+        : memoryIndex(state, now, '', { ...cfg.memory, subject: 'self', scope: 'all' }).text,
+  }) ?? ''
+  return { persona, user: aboutUserText({ state, cfg, now, scope: 'all' }), generatedAt }
+}
 
 /**
  * 注册两块 system prompt：persona（人格 + 心情 + 说话方式 + 记忆/召回）
@@ -21,15 +64,21 @@ export function registerPromptContexts({ ctx, cfg, refresh, recallContext, recal
         const now = Date.now()
         const entry = recallContext(session)
         const { text: lastCue } = entry.query
-        const index = memoryIndex(state, now, lastCue, { ...cfg.memory, subject: 'self', cwd: session?.header?.cwd })
+        const cwd = session?.header?.cwd
+        const workspace = projectId?.(cwd)
+        const index = memoryIndex(state, now, lastCue, { ...cfg.memory, subject: 'self', cwd, workspace })
         const nudge = entry.pendingNudge ? nudgeLine(entry.pendingNudge) : ''
         entry.pendingNudge = null
-        const reminder = foldReminder(state, now)
+        const reminder = foldReminder(state, now, { cwd, workspace })
         const filter = createRecallFilter(entry)
         const { text: recall, ...counts } = recallFor(session, entry, filter.acceptHistory)
         const options = { reminder, nudge, mood: cfg.mood, userName: cfg.userName }
         // 这句话聊到过的旧情节：给一行「上次聊到」，比只给记忆目录更有上下文
-        const scope = { project: projectId(session?.header?.cwd), session: session?.header?.id ?? session?.id }
+        const project = projectId?.(cwd)
+        const scope = {
+          project: project ? [project, legacyProjectId(cwd)].filter(Boolean) : undefined,
+          session: session?.header?.id ?? session?.id,
+        }
         const episodeHits = lastCue ? findEpisodes(state, lastCue, { nowMs: now, limit: 2, minScore: 0.34, scope }) : []
         const selectedEpisodes = episodeHits.filter(filter.acceptEpisode)
         if (selectedEpisodes.length) {
@@ -41,6 +90,7 @@ export function registerPromptContexts({ ctx, cfg, refresh, recallContext, recal
           ...options,
           memory: index.text,
           recall,
+          custom: cfg.prompt.custom,
           maxChars: Number(cfg.prompt.maxChars) || 0,
         })
         // 两段均整块裁剪。只保存本插件最终返回的计数，不保存提示词或候选原文。
@@ -69,18 +119,15 @@ export function registerPromptContexts({ ctx, cfg, refresh, recallContext, recal
     text: ({ session } = {}) => {
       try {
         const { state } = refresh()
-        if (state.phase === 'seed') return ''
-        const index = memoryIndex(state, Date.now(), recallContext(session).query.text, {
-          ...cfg.memory,
-          cwd: session?.header?.cwd,
-          subject: 'user',
-          header: `【关于${userCall(state, cfg.userName)}】你观察到的事（不是他自己说的）：`,
+        const cwd = session?.header?.cwd
+        return aboutUserText({
+          state,
+          cfg,
+          now: Date.now(),
+          cue: recallContext(session).query.text,
+          cwd,
+          workspace: projectId?.(cwd),
         })
-        const text = buildUserInjection(state, {
-          memory: [observationLines(state).join('\n'), index.text].filter(Boolean).join('\n'),
-        })
-        const cap = Number(cfg.prompt.userMaxChars) || 0
-        return cap > 0 && text.length > cap ? `${text.slice(0, Math.max(1, cap - 1))}…` : text
       } catch (error) {
         log.warn?.(`[personality] 生成用户模型块失败：${error.message}`)
         return ''

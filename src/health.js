@@ -54,7 +54,8 @@ export function buildHealth(state, nowMs = Date.now(), options = {}) {
   }
 
   // 1) 索引是不是被塞满了 —— 塞满说明该折叠了，不然每轮都在挤预算。
-  const index = memoryIndex(state, nowMs, '', memory)
+  // 健康检查看全库：全局 + 所有工作区一起算，不因当前在哪个目录而变化
+  const index = memoryIndex(state, nowMs, '', { ...memory, scope: 'all' })
   // 行数刚好用满不算问题；有「同样够格」的页被挤掉才值得提醒。
   const indexHidden = Math.max(0, (index.candidates ?? index.lines.length) - index.lines.length)
   const queueWarn = Math.max(1, Number(memory.indexQueueWarn ?? HEALTH.indexQueueWarn))
@@ -62,12 +63,14 @@ export function buildHealth(state, nowMs = Date.now(), options = {}) {
     id: 'index',
     label: '索引预算',
     ok: indexHidden <= queueWarn,
-    detail:
-      indexHidden === 0
-        ? `索引 ${index.lines.length}/${memory.indexMaxLines} 行，够格的都在里面。`
+    detail: (() => {
+      const total = `全局 ${index.blocks.global.lines.length}/${memory.globalMaxLines} 行 + 工作区 ${index.blocks.workspace.lines.length}/${memory.indexMaxLines} 行`
+      return indexHidden === 0
+        ? `索引够格的都在里面（${total}）。`
         : indexHidden <= queueWarn
-          ? `索引 ${index.lines.length}/${memory.indexMaxLines} 行，${indexHidden} 条在排队（正常，超过 ${queueWarn} 条才提醒）。`
-          : `索引 ${index.lines.length}/${memory.indexMaxLines} 行已满，${indexHidden} 条够格的在排队：折叠旧的，或把上限调高。`,
+          ? `${indexHidden} 条在排队（${total}；正常，超过 ${queueWarn} 条才提醒）。`
+          : `${indexHidden} 条够格的在排队（${total}）：折叠旧的，或把上限调高。`
+    })(),
   })
 
   // 2) 关系：孤点太多说明记得散，召回时带不出上下文。

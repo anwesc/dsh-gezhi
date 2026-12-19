@@ -11,6 +11,8 @@ import { clamp01, defaultTraits, growthResistance, crossedSteps, isAxis } from '
 import { BOND, BOND_ACTIONS, MEND, MEND_LABELS, bondOffset, clampHeat, defaultBond } from './bond.js'
 import { isVisible, normalizeLinks, normalizeTags } from './memory.js'
 import { OBSERVATION, normalizeObservationKey } from './observations.js'
+import { mergeWorklog, worklogLimits } from './worklog.js'
+import { pageScope, eventScope } from './scope.js'
 
 export const STATE_VERSION = 2
 
@@ -72,7 +74,7 @@ function touch(state, event) {
  * 单条事件。不认识/不合法的返回 false，由 fold 计入 diagnostics。
  * 注意：这里**不做**成长合法性判断（那是写入时的护栏），只做"能不能应用"。
  */
-export function applyEvent(state, event) {
+export function applyEvent(state, event, opts = {}) {
   if (!event || typeof event.kind !== 'string') return false
   const atMs = Date.parse(event.at)
   if (Number.isNaN(atMs)) return false
@@ -137,7 +139,7 @@ export function applyEvent(state, event) {
     case 'affect': {
       const signal = event.signal
       if (!signal || ![signal.v, signal.e, signal.t].every((x) => Number.isFinite(x))) return false
-      state.mood = applySignal(state.mood, state.traits, signal, state.intimacy, atMs)
+      state.mood = applySignal(state.mood, state.traits, signal, state.intimacy, atMs, opts)
       if (event.role !== 'assistant') state.stats.userTurns += 1
       break
     }
@@ -195,8 +197,6 @@ export function applyEvent(state, event) {
         const heat = clampHeat((bond.rift.heat ?? MEND.riftHeat) - delta)
         if (heat <= MEND.clearBelow) {
           bond.rift = null
-          bond.since = event.at
-          bond.turnsAt = state.stats.userTurns
           state.milestones.push({ at: event.at, kind: 'bond', label: 'mend', gist: MEND_LABELS[event.why] ?? '疙瘩解开了' })
         } else {
           bond.rift.heat = heat
@@ -204,8 +204,6 @@ export function applyEvent(state, event) {
       } else if (action === 'repair') {
         if (!bond.rift) return false
         bond.rift = null
-        bond.since = event.at
-        bond.turnsAt = state.stats.userTurns
       }
       if (action !== 'mend') {
         state.milestones.push({
@@ -217,16 +215,33 @@ export function applyEvent(state, event) {
       }
       break
     }
-    case 'page': {
+    case 'page':
+    case 'worklog-append': {
       if (typeof event.path !== 'string' || !event.path) return false
       const prev = state.pages[event.path] ?? {}
+      // 显式 scope 优先（同 path 重写可以移动范围）；没带就沿用旧页的显式范围；
+      // 旧页一直没带过 scope → 不写这两个字段，读取时按 legacy 路径/来源推。
+      const explicit = eventScope(event)
+      const nextScope = explicit ?? (prev.scope ? { scope: prev.scope, workspace: prev.workspace ?? null } : null)
+      let content
+      if (event.kind === 'worklog-append') {
+        if (typeof event.append !== 'string' || !event.append) return false
+        // 旧 page 事件是整页快照；新 worklog-append 只带本轮增量，在这里按顺序叠加。
+        content = mergeWorklog(
+          typeof prev.content === 'string' ? prev.content : '',
+          event.append,
+          worklogLimits(event.limits),
+        )
+      } else {
+        content = typeof event.content === 'string' ? event.content : (prev.content ?? '')
+      }
       const title =
         typeof event.title === 'string' && event.title.trim() ? event.title.trim() : (prev.title ?? event.path)
       state.pages[event.path] = {
         ...prev,
         path: event.path,
         title,
-        content: typeof event.content === 'string' ? event.content : (prev.content ?? ''),
+        content,
         gist: typeof event.gist === 'string' ? event.gist : (prev.gist ?? null),
         tags: Array.isArray(event.tags)
           ? normalizeTags(event.tags)
@@ -252,6 +267,9 @@ export function applyEvent(state, event) {
         links: event.links === undefined ? (prev.links ?? []) : normalizeLinks(event.links),
         forgottenAt: null,
         forgottenWhy: null,
+        ...(nextScope
+          ? { scope: nextScope.scope, workspace: nextScope.scope === 'workspace' ? nextScope.workspace : null }
+          : {}),
       }
       break
     }
@@ -302,6 +320,16 @@ export function applyEvent(state, event) {
       )
       const subjects = new Set(sources.map((path) => (state.pages[path]?.subject === 'user' ? 'user' : 'self')))
       const subject = subjects.size === 1 ? (subjects.has('user') ? 'user' : 'self') : (prev.subject ?? 'self')
+      // 折叠页继承来源的范围：显式事件 > 所有来源一致的范围 > 全局。
+      let nextScope = eventScope(event)
+      if (!nextScope) {
+        const scopes = new Map()
+        for (const path of sources) {
+          const info = pageScope(state.pages[path], state.pages)
+          scopes.set(info.scope === 'workspace' ? `workspace:${info.workspace}` : 'global', info)
+        }
+        nextScope = scopes.size === 1 ? [...scopes.values()][0] : { scope: 'global', workspace: null }
+      }
       state.pages[into] = {
         ...prev,
         path: into,
@@ -327,6 +355,8 @@ export function applyEvent(state, event) {
         subject,
         sources: merged,
         links,
+        scope: nextScope.scope,
+        workspace: nextScope.scope === 'workspace' ? nextScope.workspace : null,
       }
       break
     }
@@ -429,11 +459,11 @@ export function applyEvent(state, event) {
  * 全量重放。
  * @returns {{state:object, diagnostics:{applied:number, skipped:number, skippedKinds:Record<string,number>}}}
  */
-export function fold(events = []) {
+export function fold(events = [], opts = {}) {
   const state = emptyState()
   const diagnostics = { applied: 0, skipped: 0, skippedKinds: {} }
   for (const event of events) {
-    if (applyEvent(state, event)) {
+    if (applyEvent(state, event, opts)) {
       diagnostics.applied += 1
     } else {
       diagnostics.skipped += 1

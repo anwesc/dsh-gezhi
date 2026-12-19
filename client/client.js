@@ -1,5 +1,5 @@
 /**
- * 人格的客户端半侧：在 DSH「设置」里加一张「人格」卡片。
+ * 人格的客户端半侧：在 DSH 主界面左侧「插件」正下方的「人格记忆」入口里展示设置。
  *
  * 手写、不打包：DSH 的模块加载器按约定加载 `client.js`（package.json 的
  * `exports["./client"]`），内容就是 `window.__ModuleLoader__.load({ id, factory })`
@@ -7,9 +7,10 @@
  *
  * 数据全部走宿主同源的 `/dsh-personality/config`（服务端在 src/settings.js 里注册）：
  * GET 拿「生效配置 + 默认值 + 运行状态 + 重启项」，PUT 只提交改动过的键，
- * 宿主写进 $DSH_HOME/personality.json 后立刻热重载；标了「重启」的项下一轮 DSH 启动才生效。
+ * 宿主按层写配置（本机 5 键进 $DSH_HOME/personality.json，可移植键进 <dataDir>/config.json）后立刻热重载；
+ * 标了「重启」的项下一轮 DSH 启动才生效。
  *
- * 布局（设置页通常很窄，移动端优先）：
+ * 布局（占满主区，保留与「插件」「自动化任务」一致的 960px 内容栏，移动端优先）：
  * - 顶部一条运行状态，收起时也知道这崽子现在什么阶段；
  * - 每个分组一张可折叠卡片，标题右边显示「改了几项」；
  * - 开关/短数字用紧凑行（说明在左、控件在右），长文本整行；
@@ -25,10 +26,35 @@ window.__ModuleLoader__.load({
     const API = '/dsh-personality/config'
     const SESSION_API = '/dsh-personality/session'
 
-    // 用宿主主题变量（--dsw-alias-*），跟随明暗主题；fallback 只兜底老版本。
-    const BORDER = 'var(--dsw-alias-border-l1, rgba(127,127,127,.28))'
-    const ACCENT = 'var(--dsw-alias-brand-primary, #4c6ef5)'
-    const SURFACE = 'var(--dsw-alias-bg-base, transparent)'
+    // 配色全部吃宿主主题变量（--dsw-alias-*），深浅主题自动切换；fallback 只兜底老版本。
+    // 玻璃底用当前文字色低透明度叠加，不依赖在透明/壁纸外观下会发虚的 bg-base。
+    // 强调色用 DSH 的真蓝色 + 紫色，和人格星球的蓝紫渐变呼应。
+    const INK = 'var(--dsw-alias-label-primary, #1f2328)'
+    const INK_2 = 'var(--dsw-alias-label-secondary, #5b6470)'
+    const INK_3 = 'var(--dsw-alias-label-tertiary, #7a828d)'
+    const BLEND = 'var(--dsw-alias-label-primary, #808080)'
+    const ACCENT = 'var(--dsw-alias-brand-primary-new-colorprimary-new-color, #4176e6)'
+    const ACCENT_2 = 'var(--dsw-alias-state-done-primary, #7c3aed)'
+    const ON_ACCENT = 'var(--dsw-alias-label-on-color, #fff)'
+    const SUCCESS = 'var(--dsw-alias-state-success-primary, #22c55e)'
+    const WARN = 'var(--dsw-alias-state-warn-primary, #f59e0b)'
+    const DANGER = 'var(--dsw-alias-state-error-primary, #e5484d)'
+    const SUCCESS_TEXT = `color-mix(in srgb, ${SUCCESS} 68%, ${INK})`
+    const WARN_TEXT = `color-mix(in srgb, ${WARN} 66%, ${INK})`
+    const DANGER_TEXT = `color-mix(in srgb, ${DANGER} 88%, ${INK})`
+    const alpha = (percent) => `color-mix(in srgb, ${BLEND} ${percent}%, transparent)`
+    const BORDER = alpha(14)
+    const HAIRLINE = alpha(8)
+    const GLASS = alpha(4)
+    const GLASS_STRONG = alpha(8)
+    const ACCENT_GRADIENT = `linear-gradient(135deg, ${ACCENT}, ${ACCENT_2})`
+    // 白字按钮/开关用更深的同色系渐变，避免深色主题里亮紫上的白字发虚。
+    const CTA_GRADIENT = 'linear-gradient(135deg, var(--dsw-static-deepseek-600, #4868b2), var(--dsw-static-violet-600, #7c3aed))'
+    const MOOD_COLORS = {
+      v: `linear-gradient(90deg, color-mix(in srgb, ${WARN} 70%, transparent), ${WARN})`,
+      e: `linear-gradient(90deg, color-mix(in srgb, ${SUCCESS} 70%, transparent), ${SUCCESS})`,
+      t: `linear-gradient(90deg, color-mix(in srgb, ${ACCENT_2} 70%, transparent), ${ACCENT_2})`,
+    }
     const MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
 
     /** 字段表：一行一个可配项。`key` 与服务端 EDITABLE 白名单一一对应。 */
@@ -42,6 +68,14 @@ window.__ModuleLoader__.load({
           { key: 'enabled', kind: 'switch', label: '启用人格', hint: '关掉后不再注入人格，也不记事件', restart: true },
           { key: 'userName', kind: 'text', label: '默认称呼', hint: '怎么称呼用户；seed 时问到的称呼优先，这里只是兜底', placeholder: '老大' },
           { key: 'debug', kind: 'switch', label: '调试日志', hint: '把每条事件写进宿主日志，排查用', advanced: true },
+        ],
+      },
+      {
+        id: 'storage',
+        title: '存储',
+        hint: '存储仓库（人格数据的根目录）可以自定义；换目录前请先备份或拷贝旧目录。',
+        rows: [
+          { key: 'dataDir', kind: 'text', label: '存储仓库', hint: '人格仓库根目录：最外层是给人看的 PROFILE.md、USER.md，journal 真源、state 缓存、可移植设置 config/config.json 各自在文件夹里。支持 ~ 和环境变量（$VAR、${VAR}、%VAR%）；保存后重启 DSH 生效。新目录会自动创建；换目录不会搬旧数据，要保留记忆请先把旧目录整个拷过去。', placeholder: '~/.personality', restart: true },
         ],
       },
       {
@@ -78,12 +112,33 @@ window.__ModuleLoader__.load({
         ],
       },
       {
+        id: 'relationship',
+        title: '关系',
+        hint: '关系四级台阶：够轮次和天数就自动走近一级；有裂痕或到顶时不升。',
+        rows: [
+          { key: 'bond.autoGrow', kind: 'switch', label: '自动成长', hint: '每轮和启动时结算：达到门槛自动升一级；关掉后仍可手动记关系变化' },
+          { key: 'bond.minTurnsPerLevel', kind: 'number', label: '升级轮次门槛', hint: '距上次升级至少聊这么多轮；0 表示不限', unit: '轮', min: 0, max: 1000, step: 1 },
+          { key: 'bond.minDaysPerLevel', kind: 'number', label: '升级天数门槛', hint: '距上次升级至少过这么多天；0 表示不限', unit: '天', min: 0, max: 365, step: 0.5 },
+        ],
+      },
+      {
         id: 'prompt',
         title: '注入',
         hint: '每轮塞进 system prompt 的那段人格文本。',
         rows: [
           { key: 'prompt.maxChars', kind: 'number', label: '注入上限', hint: '超过就截断，宁短勿长', unit: '字符', min: 200, max: 8000, step: 100 },
           { key: 'prompt.userMaxChars', kind: 'number', label: '用户模型上限', hint: '用户模型的观察单独一块，0 表示关掉', unit: '字符', min: 0, max: 4000, step: 50 },
+          { key: 'prompt.custom', kind: 'textarea', rows: 4, maxLength: 800, label: '自定义补充', hint: '每轮附在人格块最后，最多 800 字；单独预算，不占「注入上限」。写现有设置没覆盖的长期要求：语气、称呼、表达习惯等。', placeholder: '例：回答先给结论；别用语气词堆情绪；不确定就直说。' },
+        ],
+      },
+      {
+        id: 'review',
+        title: '用户模型整理',
+        hint: '每 N 轮或空闲 M 分钟后，从最近对话里挑 0–3 条有用户原话的观察；第一次是低置信度，同一标签被不同原话再次支持才升级。每次最多 3 条、每天最多 2 次自动整理。',
+        rows: [
+          { key: 'userReview.enabled', kind: 'switch', label: '自动整理观察', hint: '开着才会按轮次/空闲自动跑；关掉后仍可在「用户模型」卡片里手动点「整理一次」' },
+          { key: 'userReview.everyTurns', kind: 'number', label: '每多少轮', hint: '距上次整理又聊了这么多轮就整理一次；0 表示不按轮次', unit: '轮', min: 0, max: 500, step: 1 },
+          { key: 'userReview.idleMinutes', kind: 'number', label: '空闲多久后', hint: '对话安静这么久后整理一次；0 表示不按空闲', unit: '分钟', min: 0, max: 1440, step: 1 },
         ],
       },
       {
@@ -92,8 +147,10 @@ window.__ModuleLoader__.load({
         hint: '每轮只带一小段目录：重要的常驻，不重要的自己淡出。',
         open: true,
         rows: [
-          { key: 'memory.indexMaxLines', kind: 'number', label: '索引行数', hint: '每轮最多带几条记忆', unit: '行', min: 1, max: 20, step: 1 },
-          { key: 'memory.indexMaxChars', kind: 'number', label: '索引字数', hint: '目录总长度上限', unit: '字', min: 40, max: 4000, step: 20, advanced: true },
+          { key: 'memory.globalMaxLines', kind: 'number', label: '全局索引行数', hint: '每轮最多带几条全局记忆（跨工作区的偏好、约定、长期判断）', unit: '行', min: 1, max: 20, step: 1 },
+          { key: 'memory.globalMaxChars', kind: 'number', label: '全局索引字数', hint: '全局目录总长度上限', unit: '字', min: 40, max: 4000, step: 20, advanced: true },
+          { key: 'memory.indexMaxLines', kind: 'number', label: '工作区索引行数', hint: '每轮最多带几条当前工作区的记忆', unit: '行', min: 1, max: 20, step: 1 },
+          { key: 'memory.indexMaxChars', kind: 'number', label: '工作区索引字数', hint: '当前工作区目录总长度上限', unit: '字', min: 40, max: 4000, step: 20, advanced: true },
           { key: 'memory.halfLifeDays', kind: 'number', label: '记忆半衰期', hint: '强度多久减半', unit: '天', min: 1, max: 365, step: 1, advanced: true },
           { key: 'memory.strongThreshold', kind: 'number', label: '常驻阈值', hint: '强度高于此值每轮都在索引里', unit: '0–1', min: 0.05, max: 1, step: 0.05, advanced: true },
           { key: 'memory.hideBelow', kind: 'number', label: '淡出阈值', hint: '低于此值退出索引，只能显式召回', unit: '0–1', min: 0, max: 0.99, step: 0.05, advanced: true },
@@ -169,10 +226,10 @@ window.__ModuleLoader__.load({
       return { id, title, hint, rows, open }
     }
     const GROUPS = [
-      groupOf('basic', '人格与心情', '启用、称呼、心情恢复速度和提示词长度。', ['basic', 'mood', 'prompt'], true),
+      groupOf('basic', '人格与心情', '启用、称呼、心情与关系成长速度和提示词长度。', ['basic', 'mood', 'relationship', 'prompt'], true),
       groupOf('proactive', '主动开口', '设置主动消息的频率和写入记忆的提醒。', ['proactive', 'nudge']),
-      groupOf('memory', '记忆', '管理记忆目录、历史对话检索和旧记忆整理。', ['index', 'recall', 'fold']),
-      groupOf('journal', '日记与同步', '选择记录哪些内容，以及是否用 Git 同步。', ['journal']),
+      groupOf('memory', '记忆', '管理记忆目录、历史对话检索和旧记忆整理。', ['index', 'review', 'recall', 'fold']),
+      groupOf('journal', '日记与同步', '人格仓库放哪、记录哪些内容，以及是否用 Git 同步。', ['storage', 'journal']),
       groupOf('advanced', '高级设置', '调试、阈值、冷却和同步参数。', SECTIONS.map((section) => section.id)),
     ]
 
@@ -257,82 +314,122 @@ window.__ModuleLoader__.load({
     }
 
     const S = {
+      page: {
+        display: 'flex', flexDirection: 'column', width: '100%', height: '100%',
+        minWidth: 0, minHeight: 0, overflow: 'hidden', boxSizing: 'border-box',
+        color: INK, fontSize: 14, lineHeight: 1.6,
+        backgroundImage: `radial-gradient(820px 320px at 8% -12%, color-mix(in srgb, ${ACCENT} 16%, transparent), transparent 72%)`,
+      },
+      pageScroll: { flex: '1 1 auto', minHeight: 0, overflow: 'auto', scrollbarWidth: 'thin', scrollbarColor: `${alpha(26)} transparent` },
+      pageContent: {
+        display: 'flex', flexDirection: 'column', boxSizing: 'border-box', minHeight: '100%',
+        maxWidth: 'calc(960px + 2 * clamp(24px, 4vw, 48px))', margin: '0 auto',
+        padding: '0 clamp(24px, 4vw, 48px) 40px',
+      },
+      pageHeading: { display: 'flex', flexDirection: 'column', gap: 6, paddingTop: 28, marginBottom: 18 },
+      pageTitle: { margin: 0, fontSize: 21, lineHeight: '30px', fontWeight: 600, letterSpacing: '-.01em' },
+      pageHint: { margin: 0, fontSize: 12, lineHeight: 1.6, color: INK_2 },
       root: { display: 'flex', flexDirection: 'column', gap: 12, padding: '2px 2px 6px' },
       status: {
         display: 'flex', flexDirection: 'column', gap: 12, padding: '14px 16px',
-        borderRadius: 14, background: 'var(--dsw-alias-bg-layer-1, transparent)',
-        backgroundImage: `linear-gradient(125deg, color-mix(in srgb, ${ACCENT} 9%, transparent), transparent 65%)`,
-        border: `1px solid ${BORDER}`, fontVariantNumeric: 'tabular-nums',
+        borderRadius: 16, backgroundColor: GLASS,
+        backgroundImage: `linear-gradient(125deg, color-mix(in srgb, ${ACCENT} 24%, transparent), transparent 55%, color-mix(in srgb, ${ACCENT_2} 14%, transparent))`,
+        border: `1px solid color-mix(in srgb, ${ACCENT} 30%, transparent)`,
+        boxShadow: `0 10px 30px color-mix(in srgb, ${ACCENT} 10%, transparent)`,
+        fontVariantNumeric: 'tabular-nums',
       },
       chips: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
       chip: {
         display: 'inline-flex', alignItems: 'center', gap: 5, padding: '2px 9px',
-        borderRadius: 999, fontSize: 12, border: `1px solid ${BORDER}`, whiteSpace: 'nowrap',
+        borderRadius: 999, fontSize: 12, border: `1px solid ${BORDER}`, background: GLASS, whiteSpace: 'nowrap',
       },
-      path: { margin: 0, fontSize: 11.5, lineHeight: 1.5, opacity: 0.6, fontFamily: MONO, wordBreak: 'break-all' },
+      path: { margin: 0, fontSize: 11.5, lineHeight: 1.5, color: INK_3, fontFamily: MONO, wordBreak: 'break-all' },
 
-      card: { border: `1px solid ${BORDER}`, borderRadius: 14, overflow: 'hidden' },
+      card: { border: `1px solid ${BORDER}`, borderRadius: 16, overflow: 'hidden', background: GLASS },
       cardHeader: {
         display: 'flex', alignItems: 'center', gap: 10, width: '100%', padding: '12px 14px',
         border: 0, background: 'transparent', color: 'inherit', font: 'inherit', textAlign: 'left', cursor: 'pointer',
       },
       cardText: { display: 'flex', flexDirection: 'column', gap: 3, flex: '1 1 auto', minWidth: 0 },
       cardTitle: { fontSize: 13.5, fontWeight: 700 },
-      cardHint: { fontSize: 11.5, lineHeight: 1.5, opacity: 0.62 },
+      cardHint: { fontSize: 11.5, lineHeight: 1.5, color: INK_2 },
       cardCount: { fontSize: 11.5, color: ACCENT, whiteSpace: 'nowrap' },
-      caret: { fontSize: 10, opacity: 0.5, transform: 'rotate(0deg)', transition: 'transform .15s ease' },
+      sectionLabel: {
+        display: 'flex', alignItems: 'center', gap: 7, margin: '14px 0 2px',
+        fontSize: 11.5, fontWeight: 600, letterSpacing: '.04em', color: INK_3,
+      },
+      sectionMark: { width: 3, height: 11, borderRadius: 999, background: CTA_GRADIENT, flex: '0 0 auto' },
+      caret: { fontSize: 10, color: INK_3, transform: 'rotate(0deg)', transition: 'transform .15s ease' },
       caretOpen: { transform: 'rotate(90deg)' },
 
-      body: { display: 'flex', flexDirection: 'column', borderTop: `1px solid ${BORDER}` },
+      body: { display: 'flex', flexDirection: 'column', borderTop: `1px solid ${HAIRLINE}` },
       row: {
         display: 'flex', alignItems: 'center', gap: 12, padding: '10px 14px', flexWrap: 'wrap',
-        borderTop: '1px solid rgba(127,127,127,.12)',
+        borderTop: `1px solid ${HAIRLINE}`,
       },
       rowFirst: { borderTop: 0 },
       rowMain: { display: 'flex', flexDirection: 'column', gap: 2, flex: '1 1 220px', minWidth: 0 },
       label: { display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6, fontSize: 12.5, fontWeight: 600 },
-      rowHint: { fontSize: 11.5, lineHeight: 1.5, opacity: 0.6 },
+      rowHint: { fontSize: 11.5, lineHeight: 1.5, color: INK_2 },
       restartBadge: {
         fontSize: 10, padding: '0 6px', borderRadius: 999, lineHeight: '16px',
-        border: '1px solid rgba(214,140,60,.55)', color: 'rgba(214,140,60,.95)',
+        border: `1px solid color-mix(in srgb, ${WARN} 45%, transparent)`, color: WARN_TEXT,
+        background: `color-mix(in srgb, ${WARN} 10%, transparent)`,
       },
 
       control: { flex: '0 0 auto', display: 'flex', alignItems: 'center', gap: 8, marginLeft: 'auto' },
 
       switch: {
         position: 'relative', width: 38, height: 22, borderRadius: 999, border: `1px solid ${BORDER}`,
-        background: 'rgba(127,127,127,.18)', cursor: 'pointer', padding: 0, transition: 'background .15s ease',
+        background: alpha(20), cursor: 'pointer', padding: 0, transition: 'background .15s ease',
       },
-      switchOn: { background: ACCENT, borderColor: ACCENT },
+      switchOn: { background: CTA_GRADIENT, borderColor: 'transparent' },
       thumb: {
         position: 'absolute', top: 2, left: 2, width: 16, height: 16, borderRadius: '50%',
-        background: '#fff', transition: 'transform .15s ease', boxShadow: '0 1px 2px rgba(0,0,0,.25)',
+        background: '#fff', transition: 'transform .15s ease', boxShadow: '0 1px 3px rgba(0,0,0,.3)',
       },
       thumbOn: { transform: 'translateX(16px)' },
 
       input: {
         width: 96, padding: '5px 8px', borderRadius: 8, border: `1px solid ${BORDER}`,
-        background: 'transparent', color: 'inherit', font: 'inherit', fontSize: 12.5, textAlign: 'right',
+        background: GLASS, color: 'inherit', font: 'inherit', fontSize: 12.5, textAlign: 'right',
       },
       inputWide: { width: '100%', textAlign: 'left' },
-      unit: { fontSize: 11.5, opacity: 0.55, minWidth: 26 },
+      textarea: {
+        width: '100%', padding: '8px 10px', borderRadius: 10, border: `1px solid ${BORDER}`,
+        background: GLASS, color: 'inherit', font: 'inherit', fontSize: 12.5, lineHeight: 1.6,
+        boxSizing: 'border-box', resize: 'vertical', minHeight: 88,
+      },
+      miniButton: {
+        padding: '3px 8px', borderRadius: 7, border: `1px solid ${BORDER}`, background: GLASS,
+        color: 'inherit', font: 'inherit', fontSize: 11.5, cursor: 'pointer', whiteSpace: 'nowrap',
+      },
+      preview: {
+        margin: 0, padding: '10px 12px', borderRadius: 10, border: `1px solid ${BORDER}`,
+        background: alpha(5), fontFamily: MONO, fontSize: 12, lineHeight: 1.65,
+        whiteSpace: 'pre-wrap', wordBreak: 'break-word', maxHeight: 320, overflow: 'auto',
+      },
+      unit: { fontSize: 11.5, color: INK_3, minWidth: 26 },
 
-      notice: { margin: 0, fontSize: 11.5, lineHeight: 1.6, opacity: 0.8 },
-      error: { margin: 0, fontSize: 12, color: 'rgba(214,80,80,.95)', lineHeight: 1.6 },
+      notice: { margin: 0, fontSize: 11.5, lineHeight: 1.6, color: INK_2 },
+      error: { margin: 0, fontSize: 12, color: DANGER, lineHeight: 1.6 },
 
       footer: {
         position: 'sticky', bottom: 0, zIndex: 2, display: 'flex', alignItems: 'center', gap: 10,
-        padding: '10px 2px', background: SURFACE,
-        borderTop: '1px solid rgba(127,127,127,.12)', flexWrap: 'wrap',
+        padding: '10px 14px', margin: '4px 0 0', borderRadius: 14, boxSizing: 'border-box',
+        background: GLASS_STRONG, backdropFilter: 'blur(18px) saturate(1.2)',
+        border: `1px solid ${BORDER}`, flexWrap: 'wrap',
+        boxShadow: `0 12px 28px color-mix(in srgb, #000 16%, transparent)`,
       },
-      footerState: { flex: '1 1 auto', fontSize: 12, opacity: 0.65 },
+      footerState: { flex: '1 1 auto', fontSize: 12, color: INK_2 },
       button: {
-        padding: '7px 16px', borderRadius: 10, border: 0, background: ACCENT, color: '#fff',
-        font: 'inherit', fontSize: 13, cursor: 'pointer',
+        padding: '7px 16px', borderRadius: 10, border: 0, background: CTA_GRADIENT, color: ON_ACCENT,
+        font: 'inherit', fontSize: 13, fontWeight: 600, cursor: 'pointer',
+        boxShadow: `0 6px 18px color-mix(in srgb, ${ACCENT} 26%, transparent)`,
       },
       buttonGhost: {
-        padding: '7px 12px', borderRadius: 10, border: `1px solid ${BORDER}`, background: 'transparent',
-        color: 'inherit', font: 'inherit', fontSize: 13, cursor: 'pointer',
+        padding: '7px 12px', borderRadius: 10, border: `1px solid ${BORDER}`, background: GLASS,
+        color: 'inherit', font: 'inherit', fontSize: 13, fontWeight: 500, cursor: 'pointer',
       },
       buttonDisabled: { opacity: 0.45, cursor: 'not-allowed' },
     }
@@ -349,12 +446,23 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function Row({ row, value, onChange, compact = false }) {
+    function Row({ row, value, onChange, compact = false, defaultValue }) {
       const id = `personality-${row.key.replace(/\./g, '-')}`
       const invalid = row.kind === 'number' && invalidNumber(value)
       const unit = row.kind === 'number' && row.unit ? h('span', { style: S.unit }, row.unit) : null
       const control = row.kind === 'switch'
         ? h(Switch, { id, checked: Boolean(value), onChange })
+        : row.kind === 'textarea'
+          ? h('textarea', {
+              id,
+              rows: row.rows ?? 4,
+              maxLength: row.maxLength,
+              value: value ?? '',
+              placeholder: row.placeholder ?? '',
+              'aria-describedby': row.hint ? `${id}-hint` : undefined,
+              style: S.textarea,
+              onChange: (event) => onChange(event.target.value),
+            })
         : h('input', {
             id,
             type: row.kind === 'number' ? 'number' : 'text',
@@ -368,14 +476,17 @@ window.__ModuleLoader__.load({
             style: { ...S.input, ...(row.kind === 'text' ? S.inputWide : null) },
             onChange: (event) => onChange(event.target.value),
           })
+      const reset = row.kind === 'textarea' && defaultValue !== undefined && String(value ?? '') !== String(defaultValue)
+        ? h('button', { type: 'button', style: S.miniButton, onClick: () => onChange(defaultValue) }, '恢复默认')
+        : null
 
       const error = invalid ? h('span', { id: `${id}-error`, style: S.error }, '请填写有效数字') : null
-      if (row.kind === 'text' || compact) {
+      if (row.kind === 'text' || row.kind === 'textarea' || compact) {
         return h(
           'div',
           { style: { ...S.row, flexDirection: 'column', alignItems: 'stretch', gap: 6 } },
-          h('div', { style: { ...S.rowMain, flex: '0 0 auto' } }, h('label', { htmlFor: id, style: S.label }, row.label, row.restart ? h('span', { style: S.restartBadge }, '重启') : null), row.hint ? h('span', { style: S.rowHint }, row.hint) : null),
-          h('div', { style: { ...S.control, marginLeft: 0, justifyContent: 'flex-end' } }, control, unit),
+          h('div', { style: { ...S.rowMain, flex: '0 0 auto' } }, h('label', { htmlFor: id, style: S.label }, row.label, row.restart ? h('span', { style: S.restartBadge }, '重启') : null), row.hint ? h('span', { id: `${id}-hint`, style: S.rowHint }, row.hint) : null),
+          h('div', { style: { ...S.control, marginLeft: 0, justifyContent: 'flex-end', ...(row.kind === 'textarea' ? { flexWrap: 'wrap' } : null) } }, control, unit, reset),
           error,
         )
       }
@@ -492,7 +603,7 @@ window.__ModuleLoader__.load({
         .filter((group) => group.rows.length)
     }
 
-    function Card({ group, draft, changed, onToggle, filter = '', openSignal = 0, registerRef, alwaysOpen = false, wide = true }) {
+    function Card({ group, draft, changed, onToggle, filter = '', openSignal = 0, registerRef, alwaysOpen = false, wide = true, defaults = {} }) {
       const [open, setOpen] = React.useState(() => {
         try {
           const saved = window.localStorage?.getItem(`dsh-personality:card:${group.id}`)
@@ -555,8 +666,10 @@ window.__ModuleLoader__.load({
               { style: S.body },
               rows.map((row, index) => h(React.Fragment, { key: row.key },
                 row.section !== group.title && row.section !== rows[index - 1]?.section
-                  ? h('h4', { style: { margin: '12px 0 4px', fontSize: 13, color: ACCENT } }, row.section) : null,
-                h(Row, { row, value: draft[row.key], onChange: (value) => onToggle(row.key, value), compact: !wide }),
+                  ? h('h4', { style: S.sectionLabel },
+                      h('span', { 'aria-hidden': true, style: S.sectionMark }),
+                      row.section) : null,
+                h(Row, { row, value: draft[row.key], onChange: (value) => onToggle(row.key, value), compact: !wide, defaultValue: defaults[row.key] }),
               )),
             )
           : null,
@@ -642,13 +755,15 @@ window.__ModuleLoader__.load({
           const to = byId.get(edge.target)
           if (!from || !to) continue
           const depth = Math.max(0, Math.min(1, (2 - (from.z + to.z)) / 4))
-          ctx.strokeStyle = `rgba(140,140,140,${(0.08 + depth * 0.32).toFixed(3)})`
+          ctx.globalAlpha = 0.08 + depth * 0.32
+          ctx.strokeStyle = ink
           ctx.lineWidth = 1
           ctx.beginPath()
           ctx.moveTo(from.x, from.y)
           ctx.lineTo(to.x, to.y)
           ctx.stroke()
         }
+        ctx.globalAlpha = 1
 
         const nodeById = new Map(positions.map((item) => [item.node.id, item.node]))
         const matchIds = new Set(matches.map((node) => node.id))
@@ -661,13 +776,13 @@ window.__ModuleLoader__.load({
           const matched = matchIds.has(node.id)
           const dimmed = matchIds.size > 0 && !matched
           ctx.globalAlpha = (0.3 + depth * 0.7) * (dimmed ? 0.22 : 1)
-          ctx.fillStyle = node.subject === 'user' ? '#e8590c' : '#4c6ef5'
+          ctx.fillStyle = node.subject === 'user' ? '#f59e0b' : '#5686fe'
           ctx.beginPath()
           ctx.arc(point.x, point.y, r, 0, Math.PI * 2)
           ctx.fill()
           if (matched && !dimmed) {
             ctx.globalAlpha = 0.95
-            ctx.strokeStyle = '#f0a020'
+            ctx.strokeStyle = '#a78bfa'
             ctx.lineWidth = 1.8
             ctx.beginPath()
             ctx.arc(point.x, point.y, r + 4, 0, Math.PI * 2)
@@ -849,7 +964,7 @@ window.__ModuleLoader__.load({
                         key: match.id,
                         type: 'button',
                         onClick: () => flyTo(match.id),
-                        style: { ...S.chip, cursor: 'pointer', borderColor: 'rgba(240,160,32,.55)' },
+                        style: { ...S.chip, cursor: 'pointer', borderColor: `color-mix(in srgb, ${ACCENT_2} 55%, transparent)` },
                       },
                       match.title,
                     )),
@@ -863,7 +978,7 @@ window.__ModuleLoader__.load({
                   height: 340,
                   cursor: 'grab',
                   touchAction: 'none',
-                  background: 'var(--dsw-alias-bg-layer-1, rgba(127,127,127,.05))',
+                  background: GLASS_STRONG,
                 },
                 onPointerDown,
                 onPointerMove,
@@ -913,7 +1028,8 @@ window.__ModuleLoader__.load({
       const [open, setOpen] = React.useState(false)
       if (!health) return null
       const score = health.score ?? 0
-      const tone = score >= 85 ? '#2f9e44' : score >= 70 ? '#f0a020' : '#e5484d'
+      const tone = score >= 85 ? SUCCESS : score >= 70 ? WARN : DANGER
+      const toneText = `color-mix(in srgb, ${tone} 68%, ${INK})`
       const buckets = HEALTH_BUCKETS.filter(([key]) => (health.freshness?.[key] ?? 0) > 0)
       const bad = (health.checks ?? []).filter((check) => !check.ok).length
       return h(
@@ -929,7 +1045,7 @@ window.__ModuleLoader__.load({
             h('span', { style: S.cardTitle }, '记忆健康'),
             h('span', { style: S.cardHint }, bad ? `${bad} 项可以修` : '索引、关系、新鲜度都还行。'),
           ),
-          h('span', { style: { ...S.cardCount, color: tone } }, `${score} 分 · ${health.grade ?? ''}`),
+          h('span', { style: { ...S.cardCount, color: toneText } }, `${score} 分 · ${health.grade ?? ''}`),
         ),
         open
           ? h(
@@ -940,7 +1056,7 @@ window.__ModuleLoader__.load({
             { style: { display: 'flex', flexDirection: 'column', gap: 8, padding: '10px 14px' } },
             h(
               'div',
-              { style: { height: 6, borderRadius: 999, background: 'rgba(127,127,127,.18)', overflow: 'hidden' } },
+              { style: { height: 6, borderRadius: 999, background: alpha(14), overflow: 'hidden' } },
               h('div', { style: { width: `${score}%`, height: '100%', background: tone, borderRadius: 999 } }),
             ),
             h(
@@ -956,7 +1072,7 @@ window.__ModuleLoader__.load({
             ...(health.checks ?? []).map((check) => h(
               'div',
               { key: check.id, style: { display: 'flex', gap: 8, alignItems: 'baseline' } },
-              h('span', { style: { fontSize: 11, width: 12, color: check.ok ? '#2f9e44' : '#e5484d' } }, check.ok ? '✓' : '!'),
+              h('span', { style: { fontSize: 11, width: 12, color: check.ok ? SUCCESS_TEXT : DANGER } }, check.ok ? '✓' : '!'),
               h('span', { style: S.rowHint }, `${check.label}：${check.detail}`),
             )),
             health.stale?.length
@@ -965,6 +1081,47 @@ window.__ModuleLoader__.load({
           ),
         )
           : null,
+      )
+    }
+
+    /**
+     * 只读提示词预览：后端按当前已保存的配置和状态拼一份同样的块，
+     * 方便用户改完提示词直接看效果（不含每轮按会话动态召回的内容）。
+     */
+    function PromptPreviewCard({ preview }) {
+      const [open, setOpen] = React.useState(false)
+      const persona = String(preview?.persona ?? '')
+      const user = String(preview?.user ?? '')
+      const block = (label, text) => h(
+        'div',
+        { style: { display: 'flex', flexDirection: 'column', gap: 5 } },
+        h('span', { style: S.label }, label),
+        h('pre', { style: S.preview }, text || '（当前不会注入）'),
+      )
+      return h(
+        'section',
+        { style: S.card },
+        h(
+          'button',
+          { type: 'button', style: S.cardHeader, 'aria-expanded': open, onClick: () => setOpen((value) => !value) },
+          h('span', { style: { ...S.caret, ...(open ? S.caretOpen : null) } }, '▶'),
+          h(
+            'span',
+            { style: S.cardText },
+            h('span', { style: S.cardTitle }, '当前提示词预览'),
+            h('span', { style: S.cardHint }, '保存后刷新：人格块与用户模型块实际拼出来的文本；不含每轮按会话动态加入的回忆、情节和提醒。'),
+          ),
+        ),
+        open ? h(
+          'div',
+          { style: S.body },
+          h(
+            'div',
+            { style: { display: 'flex', flexDirection: 'column', gap: 10, padding: '10px 14px' } },
+            block('人格块（每轮注入）', persona),
+            block('用户模型块（关于老大）', user),
+          ),
+        ) : null,
       )
     }
 
@@ -977,6 +1134,7 @@ window.__ModuleLoader__.load({
     function UserModelCard() {
       const [model, setModel] = React.useState(null)
       const [error, setError] = React.useState('')
+      const [notice, setNotice] = React.useState('')
       const [busy, setBusy] = React.useState('')
       const [open, setOpen] = React.useState(false)
       const [query, setQuery] = React.useState('')
@@ -1001,6 +1159,7 @@ window.__ModuleLoader__.load({
       const post = async (payload, mark) => {
         setBusy(mark)
         setError('')
+        setNotice('')
         try {
           const response = await fetch(USER_MODEL_API, {
             method: 'POST',
@@ -1010,6 +1169,7 @@ window.__ModuleLoader__.load({
           const body = await response.json().catch(() => null)
           if (!response.ok) throw new Error(body?.error ?? `HTTP ${response.status}`)
           setModel(body)
+          if (body?.message) setNotice(body.message)
           setPending('')
         } catch (err) {
           setError(String(err?.message ?? err))
@@ -1039,7 +1199,7 @@ window.__ModuleLoader__.load({
 
       const sectionLabel = (text, total) => h(
         'div',
-        { style: { display: 'flex', alignItems: 'baseline', gap: 6, marginTop: 10, fontSize: 11.5, opacity: 0.72 } },
+        { style: { display: 'flex', alignItems: 'baseline', gap: 6, marginTop: 10, fontSize: 11.5, color: INK_3 } },
         h('span', null, text),
         h('span', { style: { ...S.cardCount, fontSize: 10 } }, String(total)),
       )
@@ -1075,6 +1235,7 @@ window.__ModuleLoader__.load({
             h(
               'div',
               { style: { display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' } },
+              smallButton(busy === 'review' ? '整理中…' : '整理一次', () => void post({ action: 'review' }, 'review'), Boolean(busy)),
               smallButton('刷新', () => void load(), Boolean(busy)),
               pending === 'clear'
                 ? smallButton('再点一次清空', () => void post({ action: 'clear-observations' }, 'clear'), Boolean(busy))
@@ -1102,14 +1263,14 @@ window.__ModuleLoader__.load({
                     Number(item.confidence ?? 0) < 0.5
                       ? h('span', { style: { ...S.chip, fontSize: 10, padding: '1px 6px', marginLeft: 6, opacity: 0.8 } }, '不太确定')
                       : null,
-                    h('span', { style: { opacity: 0.55 } }, ` · 置信度 ${Number(item.confidence ?? 0).toFixed(2)}`),
+                    h('span', { style: { color: INK_3 } }, ` · 置信度 ${Number(item.confidence ?? 0).toFixed(2)}`),
                     item.history?.length
                       ? h('span', {
-                          style: { opacity: 0.5 },
+                          style: { color: INK_3 },
                           title: `旧值：${item.history.map((entry) => entry.value).join(' / ')}`,
                         }, ` · 更新过 ${item.history.length} 次`)
                       : null,
-                    h('span', { style: { display: 'block', opacity: 0.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, title: item.evidence ?? '' }, item.evidence ? `原话「${item.evidence}」` : '（没有原话）'),
+                    h('span', { style: { display: 'block', color: INK_3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, title: item.evidence ?? '' }, item.evidence ? `原话「${item.evidence}」` : '（没有原话）'),
                   ),
                   ...actions(`obs:${item.key}`, () => void post({ action: 'drop-observation', key: item.key }, `drop-${item.key}`)),
                 ))
@@ -1131,7 +1292,8 @@ window.__ModuleLoader__.load({
                 ))
               : null,
 
-            error ? h('p', { style: S.error }, `用户模型读不出来：${error}`) : null,
+            error ? h('p', { style: S.error }, `用户模型请求失败：${error}`) : null,
+            notice ? h('p', { style: S.rowHint }, notice) : null,
           ),
         ) : null,
       )
@@ -1229,9 +1391,9 @@ window.__ModuleLoader__.load({
             const pct = moodPercent(mood[axis])
             return h('div', { key: axis, style: { display: 'grid', gridTemplateColumns: 'auto 1fr 4ch', alignItems: 'center', gap: 12, fontSize: 12 } },
               h('span', null, label),
-              h('div', { 'aria-hidden': true, style: { height: 6, borderRadius: 6, background: BORDER } },
-                h('div', { style: { height: '100%', borderRadius: 6, background: ACCENT, width: `${pct ?? 0}%` } })),
-              h('span', { style: { textAlign: 'right' } }, pct === null ? '—' : `${pct}%`))
+              h('div', { 'aria-hidden': true, style: { height: 6, borderRadius: 6, background: alpha(14) } },
+                h('div', { style: { height: '100%', borderRadius: 6, background: MOOD_COLORS[axis], width: `${pct ?? 0}%`, transition: 'width .25s ease' } })),
+              h('span', { style: { textAlign: 'right', color: INK_2, fontVariantNumeric: 'tabular-nums' } }, pct === null ? '—' : `${pct}%`))
           })) : null,
         h('div', { style: { ...S.chips, justifyContent: 'space-around', borderTop: `1px solid ${BORDER}`, paddingTop: 10, fontSize: 12 } },
           ...[[status.turns, '轮对话'], [status.memories, '条记忆'], [(status.observations ?? 0) + (status.userMemories ?? 0), '条观察']].map(([count, label]) =>
@@ -1350,6 +1512,7 @@ window.__ModuleLoader__.load({
       const status = snapshot?.status ?? {}
       const overridden = Array.isArray(snapshot?.overridden) ? snapshot.overridden : []
       const statusLine = saveStatus(count, savedAt)
+      const flatDefaults = flatten(snapshot?.defaults ?? {})
 
       return h(
         'div',
@@ -1402,8 +1565,11 @@ window.__ModuleLoader__.load({
                       display: 'flex',
                       flexWrap: 'wrap',
                       gap: 6,
-                      paddingBottom: 4,
-                      background: SURFACE,
+                      padding: 6,
+                      borderRadius: 16,
+                      background: GLASS_STRONG,
+                      backdropFilter: 'blur(18px) saturate(1.15)',
+                      border: `1px solid ${HAIRLINE}`,
                     },
                   },
                   ...visibleGroups.map((group) => {
@@ -1419,19 +1585,29 @@ window.__ModuleLoader__.load({
                           display: 'inline-flex',
                           alignItems: 'center',
                           gap: 5,
-                          padding: '5px 10px',
+                          padding: '6px 13px',
                           borderRadius: 999,
-                          border: `1px solid ${isActive ? ACCENT : BORDER}`,
-                          background: isActive ? 'rgba(76,110,245,.10)' : 'transparent',
-                          color: 'inherit',
+                          border: '1px solid transparent',
+                          background: isActive ? CTA_GRADIENT : 'transparent',
+                          color: isActive ? ON_ACCENT : INK_2,
+                          boxShadow: isActive ? `0 4px 14px color-mix(in srgb, ${ACCENT} 28%, transparent)` : 'none',
                           font: 'inherit',
                           fontSize: 12,
+                          fontWeight: isActive ? 600 : 500,
                           textAlign: 'left',
                           cursor: 'pointer',
                         },
                       },
                       h('span', null, group.title),
-                      groupChanged ? h('span', { style: { ...S.cardCount, fontSize: 10 } }, String(groupChanged)) : null,
+                      groupChanged
+                        ? h('span', {
+                            style: {
+                              ...S.cardCount,
+                              fontSize: 10,
+                              ...(isActive ? { color: ON_ACCENT, background: 'rgba(255,255,255,.22)', borderRadius: 999, padding: '0 5px' } : null),
+                            },
+                          }, String(groupChanged))
+                        : null,
                     )
                   }),
                 ),
@@ -1444,6 +1620,7 @@ window.__ModuleLoader__.load({
                       key: group.id,
                       group,
                       draft,
+                      defaults: flatDefaults,
                       filter,
                       wide,
                       alwaysOpen: true,
@@ -1460,6 +1637,7 @@ window.__ModuleLoader__.load({
                 key: group.id,
                 group,
                 draft,
+                defaults: flatDefaults,
                 filter,
                 wide,
                 openSignal: jump.id === group.id ? jump.n : 0,
@@ -1471,6 +1649,8 @@ window.__ModuleLoader__.load({
                 onToggle: change,
               }))
           : null,
+
+        !loading && !loadError && !needle ? h(PromptPreviewCard, { preview: snapshot?.preview }) : null,
 
         !loading && !loadError ? h(UserModelCard) : null,
 
@@ -1507,6 +1687,35 @@ window.__ModuleLoader__.load({
               },
               saving ? '保存中…' : '保存',
             ),
+          ),
+        ),
+      )
+    }
+
+    /** 左侧导航里的「人格记忆」图标：三条滑杆，跟随当前文字色。 */
+    function PersonalityNavIcon({ size = 16, active = false } = {}) {
+      return h('svg', {
+        width: size, height: size, viewBox: '0 0 24 24', fill: 'none',
+        stroke: 'currentColor', strokeWidth: active ? 1.9 : 1.6,
+        strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true', focusable: 'false',
+      },
+        h('path', { d: 'M4 6h9M19 6h1M4 12h1M11 12h9M4 18h6M16 18h4' }),
+        h('circle', { cx: 16, cy: 6, r: 2.2 }),
+        h('circle', { cx: 8, cy: 12, r: 2.2 }),
+        h('circle', { cx: 13, cy: 18, r: 2.2 }),
+      )
+    }
+
+    /** 左侧「插件」下方的独立「人格记忆」页；main 槽没有自己的滚动容器，页面自己撑满并滚动。 */
+    function SettingsPage() {
+      return h('section', { 'aria-label': '人格记忆', 'data-testid': 'personality-settings-page', style: S.page },
+        h('div', { style: S.pageScroll },
+          h('div', { style: S.pageContent },
+            h('header', { style: S.pageHeading },
+              h('h1', { style: S.pageTitle }, '人格记忆'),
+              h('p', { style: S.pageHint }, '称呼、性格、记忆与日记同步都在这里改；保存后立即热重载，标了「重启」的项下次启动 DSH 生效。'),
+            ),
+            h(Section),
           ),
         ),
       )
@@ -1654,27 +1863,30 @@ window.__ModuleLoader__.load({
     }
 
     const name = 'dsh-personality'
+    // 侧栏入口 id 必须与 main 面板的 key 相同，宿主用它来选中主区页面。
+    // order 0.5：内置「插件」是 0，现有其他入口从 1 起，所以正好排在「插件」正下方。
+    const PANEL_ID = 'personality'
+    const NAV_ORDER = 0.5
     const inject = ['slots', 'locale']
 
     function apply(ctx) {
       ctx.effect(() => ctx.locale.register(NS, {
-        zh: { nav: '人格' },
-        en: { nav: 'Personality · Persona' },
+        zh: { nav: '人格记忆' },
+        en: { nav: 'Personality & memory' },
       }), `${NS}: dictionaries`)
       const t = ctx.locale.bind(NS)
-      ctx.slots.inject('settings.section', () => ctx.slots.register(
-        {
-          name: 'settings.section',
-          id: NS,
-          order: 70,
-          label: () => t('nav'),
-          locale: NS,
-          inject: () => ({ t, locale: ctx.locale }),
-        },
-        () => h(Section, { t: ctx.locale.bind(NS) }),
+
+      // 主界面左侧「插件」正下方的独立入口；不再挂进插件详情页或 DSH「设置」页。
+      ctx.slots.inject('sidebar.panellist', () => ctx.slots.register(
+        { name: 'sidebar.panellist', id: PANEL_ID, order: NAV_ORDER, label: () => t('nav'), locale: NS },
+        PersonalityNavIcon,
+      ))
+      ctx.slots.inject('main', () => ctx.slots.register(
+        { name: 'main', key: PANEL_ID, locale: NS },
+        SettingsPage,
       ))
       // 会话内开关（composer 工具行左侧）。旧宿主可能不声明该 slot：
-      // 注册失败只影响 chip，/personality 命令与设置面板仍然可用。
+      // 注册失败只影响 chip，/personality 命令与独立设置页仍然可用。
       try {
         ctx.slots.inject('conversation.input.left', () => ctx.slots.register(
           {
@@ -1692,7 +1904,7 @@ window.__ModuleLoader__.load({
 
     // 纯逻辑给单测用；运行时形态不变（客户端拿不到本地模块，只能这样暴露）
     const __test = {
-      PersonaCard, moodPercent, nameError, renamePersona, Row, rowMatches, layoutNodes, projectPoint, flyAngles, matchingGroups, changesOf, saveStatus, mergeSavedDraft, restartNotice,
+      PersonaCard, PersonalityNavIcon, SettingsPage, moodPercent, nameError, renamePersona, Row, rowMatches, PromptPreviewCard, layoutNodes, projectPoint, flyAngles, matchingGroups, changesOf, saveStatus, mergeSavedDraft, restartNotice,
       groupOrder: () => GROUPS.map((group) => group.id),
       advancedKeys: () => GROUPS.flatMap((group) => group.rows.filter((row) => row.advanced).map((row) => row.key)),
       rowKeys: () => GROUPS.flatMap((group) => group.rows.map((row) => row.key)),

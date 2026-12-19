@@ -1,13 +1,24 @@
 /**
- * 配置：默认值 + $DSH_HOME/personality.json 覆盖。
+ * 配置：默认值 ← 可移植设置（仓库里的 config.json） ← 本机锚点 ← 行内 config。
  *
- * 刻意不用 schemastery：一个小插件只需要一个 JSON 文件，少一个运行时依赖。
- * 读取顺序：默认值 ← $DSH_HOME/personality.json（或 DSH_PERSONALITY_CONFIG 指定） ← 行内 config。
+ * 分两层是为了整仓迁移：
+ * - <dataDir>/config/config.json：跟着仓库/设备走的可移植设置（只存改过的键，不写默认值）；
+ * - $DSH_HOME/personality.json（或 DSH_PERSONALITY_CONFIG）：只留本机路径、设备 id、
+ *   远端地址与密钥，这些不该跟着仓库泄出去。
+ *
+ * 旧版本把全部设置写在 personality.json 里：读取时仍把它们当「低优先级可移植设置」兼容，
+ * 启动时 migratePortableConfig() 会把它们搬进仓库、并把本机文件剥到只剩本机键。
  * 环境变量 DSH_PERSONALITY_DIR 可直接改数据目录（测试用）。
  */
-import { readFileSync } from 'node:fs'
+import { randomBytes } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
+
+import { expandPath } from './paths.js'
+import { legacyRepoConfigPath, repoConfigPath } from './layout.js'
+import { BOND } from './bond.js'
+import { USER_REVIEW } from './userReview.js'
 
 export const DEFAULT_CONFIG = {
   enabled: true,
@@ -33,19 +44,35 @@ export const DEFAULT_CONFIG = {
     debounceMs: 2_000,
     halfLifeHours: 6,
   },
+  bond: {
+    /** 关系够轮次和天数就自动升一级；手动 persona_bond 仍可用 */
+    autoGrow: true,
+    minTurnsPerLevel: BOND.minTurnsPerLevel,
+    minDaysPerLevel: BOND.minDaysPerLevel,
+  },
   prompt: {
     order: 130,
     maxChars: 1_600,
+    /** 用户自己补的要求：接在人格块最后，单独预算（800 字），不参与 maxChars 裁剪 */
+    custom: '',
     /** 关于老大的观察：单独一块注入，单独预算 */
     userOrder: 131,
     userMaxChars: 400,
   },
+  /** 用户模型的后台整理：每 N 轮或空闲 M 分钟后，从最近对话里抽 0-3 条有原话的观察 */
+  userReview: {
+    enabled: true,
+    everyTurns: USER_REVIEW.everyTurns,
+    idleMinutes: USER_REVIEW.idleMinutes,
+  },
   memory: {
     /** 强度减半天数 */
     halfLifeDays: 21,
-    /** 索引：最多几行、总字数（每轮注入的记忆目录） */
-    indexMaxLines: 12,
+    /** 索引预算：工作区块（当前项目）最多几行、总字数；全局块另有 globalMax* 预算 */
+    indexMaxLines: 8,
     indexMaxChars: 900,
+    globalMaxLines: 6,
+    globalMaxChars: 600,
     /** 强度 ≥ 此值常驻索引；低于 hideBelow 只能显式召回 */
     strongThreshold: 0.5,
     hideBelow: 0.2,
@@ -147,6 +174,111 @@ export const DEFAULT_CONFIG = {
 
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 
+/**
+ * 绝不进仓库的本机键：路径、设备身份、可能带凭据的远端与密钥。
+ * 其余白名单设置都可移植；新增键默认归可移植，除非显式列在这里。
+ */
+export const LOCAL_ONLY_PATHS = Object.freeze([
+  'dataDir',
+  'dshHome',
+  'deviceId',
+  'journal.remote',
+  'memory.embedding.apiKey',
+])
+const LOCAL_ONLY = new Set(LOCAL_ONLY_PATHS)
+
+export function isLocalOnlyPath(path) {
+  return LOCAL_ONLY.has(path)
+}
+
+function flattenLeaves(value, prefix, entries) {
+  if (!isPlain(value)) {
+    if (prefix) entries.push([prefix, value])
+    return
+  }
+  const keys = Object.keys(value)
+  if (!keys.length) {
+    if (prefix) entries.push([prefix, {}])
+    return
+  }
+  for (const key of keys) {
+    const path = prefix ? `${prefix}.${key}` : key
+    const child = value[key]
+    if (isPlain(child) && Object.keys(child).length) flattenLeaves(child, path, entries)
+    else entries.push([path, child])
+  }
+}
+
+function writeNested(out, path, value) {
+  const parts = path.split('.')
+  let cursor = out
+  for (const part of parts.slice(0, -1)) {
+    if (!isPlain(cursor[part])) cursor[part] = {}
+    cursor = cursor[part]
+  }
+  cursor[parts[parts.length - 1]] = value
+}
+
+/**
+ * 把一个配置对象按「可移植 / 仅本机」拆开。数组与标量整体归到所在路径。
+ * @returns {{ portable: object, local: object }}
+ */
+export function splitConfig(config = {}) {
+  const portable = {}
+  const local = {}
+  const entries = []
+  if (isPlain(config)) flattenLeaves(config, '', entries)
+  for (const [path, value] of entries) {
+    writeNested(isLocalOnlyPath(path) ? local : portable, path, value)
+  }
+  return { portable, local }
+}
+
+function clonePlain(value) {
+  if (Array.isArray(value)) return value.map(clonePlain)
+  if (isPlain(value)) {
+    const out = {}
+    for (const [key, child] of Object.entries(value)) out[key] = clonePlain(child)
+    return out
+  }
+  return value
+}
+
+/** 只补目标缺失的叶子，不覆盖已有值（仓库已有设置优先于旧本机遗留）。 */
+function fillMissing(target, source) {
+  let changed = false
+  for (const [key, value] of Object.entries(source ?? {})) {
+    if (target[key] === undefined) {
+      target[key] = clonePlain(value)
+      changed = true
+    } else if (isPlain(target[key]) && isPlain(value)) {
+      changed = fillMissing(target[key], value) || changed
+    }
+  }
+  return changed
+}
+
+function readJsonObject(file, { warn = true } = {}) {
+  try {
+    const parsed = JSON.parse(readFileSync(file, 'utf8'))
+    if (isPlain(parsed)) return parsed
+    if (warn) console.warn(`[personality] 读取 ${file} 失败，忽略：不是 JSON 对象`)
+  } catch (error) {
+    if (error?.code !== 'ENOENT' && warn) {
+      // 配置坏了不应该让插件起不来：退回默认值，并在启动日志里留一条。
+      console.warn(`[personality] 读取 ${file} 失败：${error.message}`)
+    }
+  }
+  return {}
+}
+
+function writeJsonAtomic(file, value) {
+  mkdirSync(dirname(file), { recursive: true })
+  const tmp = join(dirname(file), `.persona.${randomBytes(4).toString('hex')}.tmp`)
+  writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, 'utf8')
+  renameSync(tmp, file)
+}
+
 /** 深合并 plain object；数组和标量直接覆盖 */
 export function mergeConfig(base, patch) {
   const out = { ...base }
@@ -158,9 +290,19 @@ export function mergeConfig(base, patch) {
 }
 
 export function resolveDshHome(config = {}, env = process.env) {
-  if (config.dshHome) return resolve(config.dshHome.replace(/^~(?=$|[\\\\/])/, homedir()))
+  const fromConfig = expandPath(config.dshHome, { env })
+  if (fromConfig) return resolve(fromConfig)
   if (env.DSH_HOME) return resolve(env.DSH_HOME)
   return join(homedir(), '.dsh')
+}
+
+/**
+ * 存储仓库路径：空白回退默认目录；支持 `~`、`$VAR`、`${VAR}`、`%VAR%`。
+ * 配置读取和设置页保存校验共用这一处，避免两边的展开规则漂移。
+ */
+export function resolveDataDir(value, env = process.env) {
+  const expanded = expandPath(value, { env }) || expandPath(DEFAULT_CONFIG.dataDir, { env })
+  return resolve(expanded)
 }
 
 /** 配置文件位置：DSH_PERSONALITY_CONFIG 优先，否则 $DSH_HOME/personality.json。设置页要用同一个路径。 */
@@ -172,21 +314,95 @@ export function configFilePath(config = {}, env = process.env) {
 
 export function loadConfig(inline = {}, env = process.env) {
   const dshHome = resolveDshHome(inline, env)
-  const file = configFilePath(inline, env)
-  let fromFile = {}
-  try {
-    fromFile = JSON.parse(readFileSync(file, 'utf8'))
-  } catch (error) {
-    if (error?.code !== 'ENOENT') {
-      // 配置坏了不应该让插件起不来：退回默认值，并在启动日志里留一条。
-      console.warn(`[personality] 读取 ${file} 失败，使用默认配置：${error.message}`)
-    }
-  }
-  const merged = mergeConfig(mergeConfig(DEFAULT_CONFIG, fromFile), inline)
+  const localFile = configFilePath(inline, env)
+  const fromLocal = readJsonObject(localFile)
+  // 先确定数据目录，才能去读仓库里的 config/config.json。
+  const provisional = mergeConfig(mergeConfig(DEFAULT_CONFIG, fromLocal), inline)
+  if (env.DSH_PERSONALITY_DIR) provisional.dataDir = env.DSH_PERSONALITY_DIR
+  const dataDir = resolveDataDir(provisional.dataDir, env)
+  const repoFile = repoConfigPath(dataDir)
+  // 启动迁移发生在 loadConfig 之后：旧仓库还只有根目录 config.json 时也能读到。
+  const fromRepo = readJsonObject(existsSync(repoFile) ? repoFile : legacyRepoConfigPath(dataDir))
+
+  const localParts = splitConfig(fromLocal)
+  const repoParts = splitConfig(fromRepo)
+  // 默认值 ← 旧本机配置里的可移植键（兼容旧版） ← 仓库 config.json ← 仅本机键 ← 行内 config。
+  let merged = mergeConfig(DEFAULT_CONFIG, localParts.portable)
+  merged = mergeConfig(merged, repoParts.portable)
+  merged = mergeConfig(merged, localParts.local)
+  merged = mergeConfig(merged, inline)
   merged.dshHome = dshHome
   if (env.DSH_PERSONALITY_DIR) merged.dataDir = env.DSH_PERSONALITY_DIR
-  merged.dataDir = resolve(String(merged.dataDir).replace(/^~(?=$|[\\\\/])/, homedir()))
-  /** 实际读到的配置文件；设置页写回同一处 */
-  merged.configFile = file
+  merged.dataDir = resolveDataDir(merged.dataDir, env)
+  /** 可移植设置文件（仓库内）；设置页把可移植键写到这里 */
+  merged.configFile = repoFile
+  /** 本机锚点文件：路径、设备 id、remote、密钥 */
+  merged.localConfigFile = localFile
   return merged
+}
+
+/**
+ * 启动时的一次性迁移：把旧 personality.json 里的可移植键搬进 <dataDir>/config/config.json，
+ * 本机文件只留 LOCAL_ONLY_PATHS。已有仓库设置优先（只补仓库缺的键），不覆盖别的设备写过的值。
+ * 同时保证仓库里有一个 config.json（没有可移植设置时就是 `{}`），让仓库自描述。
+ * 解析失败时什么都不写，宁可暂时保留旧文件，也不丢用户的设置。
+ */
+export function migratePortableConfig(cfg) {
+  const localFile = cfg?.localConfigFile ?? configFilePath(cfg ?? {})
+  const dataDir = cfg?.dataDir
+  if (!dataDir) return { ok: false, error: '没有数据目录，跳过配置迁移' }
+  const repoFile = repoConfigPath(dataDir)
+
+  let localRaw = {}
+  if (existsSync(localFile)) {
+    const parsed = readJsonObject(localFile)
+    if (Object.keys(parsed).length === 0) {
+      // 可能是空对象文件，也可能是坏 JSON；只有确认能解析才继续（空对象本身无迁移意义）。
+      try {
+        JSON.parse(readFileSync(localFile, 'utf8'))
+      } catch (error) {
+        return { ok: false, error: `本机配置 ${localFile} 读取失败：${error.message}` }
+      }
+    }
+    localRaw = parsed
+  }
+  const localParts = splitConfig(localRaw)
+  const legacyPortable = localParts.portable
+  const hasLegacy = Object.keys(legacyPortable).length > 0
+
+  let repoExists = existsSync(repoFile)
+  let repoRaw = {}
+  if (repoExists) {
+    try {
+      const parsed = JSON.parse(readFileSync(repoFile, 'utf8'))
+      if (!isPlain(parsed)) throw new Error('不是 JSON 对象')
+      repoRaw = parsed
+    } catch (error) {
+      return { ok: false, error: `仓库配置 ${repoFile} 读取失败：${error.message}` }
+    }
+  }
+  const repoParts = splitConfig(repoRaw)
+  let repo = repoParts.portable
+  let changed = Object.keys(repoParts.local).length > 0
+  if (!repoExists) changed = true
+  if (hasLegacy) changed = fillMissing(repo, legacyPortable) || changed
+
+  if (changed) {
+    try {
+      writeJsonAtomic(repoFile, repo)
+      repoExists = true
+    } catch (error) {
+      return { ok: false, error: `写入仓库配置 ${repoFile} 失败：${error.message}` }
+    }
+  }
+  let stripped = false
+  if (hasLegacy) {
+    try {
+      writeJsonAtomic(localFile, localParts.local)
+      stripped = true
+    } catch (error) {
+      return { ok: false, error: `更新本机配置 ${localFile} 失败：${error.message}` }
+    }
+  }
+  return { ok: true, imported: hasLegacy, changed, stripped, repoFile, localFile }
 }

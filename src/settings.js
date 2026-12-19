@@ -1,5 +1,6 @@
 /**
- * 设置页的后端：读写 $DSH_HOME/personality.json，并给客户端一个同源 JSON 接口。
+ * 设置页的后端：可移植设置写仓库的 <dataDir>/config/config.json，本机键写
+ * $DSH_HOME/personality.json，并给客户端一个同源 JSON 接口。
  *
  * 约定与 qqbot-guard 一致：
  * - 路由 `GET/PUT /dsh-personality/config`，只接受本机回环来源；
@@ -9,9 +10,11 @@
  * 为什么不让客户端直接读文件：客户端跑在浏览器里，没有 fs；而且写配置要原子、
  * 要校验类型，放在宿主侧做一次比在 UI 里散着做可靠。
  */
-import { readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { randomBytes } from 'node:crypto'
+
+import { resolveDataDir } from './config.js'
 
 /** 可配项白名单：类型、范围、（是否）重启生效。没列在这里的键，设置页改不了。 */
 export const EDITABLE = {
@@ -29,11 +32,20 @@ export const EDITABLE = {
   'journal.recordMessages': { type: 'boolean', restart: true },
   'mood.debounceMs': { type: 'number', min: 0, max: 120_000 },
   'mood.halfLifeHours': { type: 'number', min: 1, max: 72 },
+  'bond.autoGrow': { type: 'boolean' },
+  'bond.minTurnsPerLevel': { type: 'number', min: 0, max: 1000 },
+  'bond.minDaysPerLevel': { type: 'number', min: 0, max: 365 },
   'prompt.maxChars': { type: 'number', min: 200, max: 8000 },
   'prompt.userMaxChars': { type: 'number', min: 0, max: 4000 },
+  'prompt.custom': { type: 'string', maxLength: 800 },
+  'userReview.enabled': { type: 'boolean' },
+  'userReview.everyTurns': { type: 'number', min: 0, max: 500 },
+  'userReview.idleMinutes': { type: 'number', min: 0, max: 1440 },
   'memory.halfLifeDays': { type: 'number', min: 1, max: 365 },
   'memory.indexMaxLines': { type: 'number', min: 1, max: 20 },
   'memory.indexMaxChars': { type: 'number', min: 40, max: 4000 },
+  'memory.globalMaxLines': { type: 'number', min: 1, max: 20 },
+  'memory.globalMaxChars': { type: 'number', min: 40, max: 4000 },
   'memory.strongThreshold': { type: 'number', min: 0.05, max: 1 },
   'memory.hideBelow': { type: 'number', min: 0, max: 0.99 },
   'memory.foldAfterDays': { type: 'number', min: 0, max: 3650 },
@@ -170,6 +182,21 @@ export function sanitizePatch(patch) {
   return { ok: true, patch: nested }
 }
 
+/**
+ * 存储仓库保存前先落地校验：路径要能创建、得是目录。
+ * 不校验的话，写错的路径要等重启时才炸；这里提前给出 400 和原因。
+ */
+export function validateDataDir(value, env = process.env) {
+  try {
+    const dir = resolveDataDir(value, env)
+    mkdirSync(dir, { recursive: true })
+    if (!statSync(dir).isDirectory()) return { ok: false, error: `存储仓库不是目录：${dir}` }
+    return { ok: true, path: dir }
+  } catch (error) {
+    return { ok: false, error: `存储仓库路径不可用：${error?.message ?? error}` }
+  }
+}
+
 export function readConfigFile(file) {
   try {
     const parsed = JSON.parse(readFileSync(file, 'utf8'))
@@ -182,6 +209,7 @@ export function readConfigFile(file) {
 
 export function writeConfigFile(file, value) {
   const text = `${JSON.stringify(value, null, 2)}\n`
+  mkdirSync(dirname(file), { recursive: true })
   const tmp = join(dirname(file), `.persona.${randomBytes(4).toString('hex')}.tmp`)
   writeFileSync(tmp, text, 'utf8')
   renameSync(tmp, file)
@@ -268,21 +296,36 @@ export function configSnapshot({ file, config, defaults, status = {}, overridden
  * 注册设置页接口。`reload()` 在写盘后调用，把新配置合进运行中的 cfg。
  * @returns {boolean} 宿主有没有注入能力
  */
-export function installSettingsApi(ctx, { file, getConfig, getDefaults, reload, status, overridden, rename, log } = {}) {
+export function installSettingsApi(
+  ctx,
+  { file, save, onSaved, getConfig, getDefaults, reload, status, overridden, preview, rename, log } = {},
+) {
   if (typeof ctx?.inject !== 'function') return false
+  const currentFile = () => (typeof file === 'function' ? file() : file)
   // reload 会原地更新配置；只保留启动时需重启的标量值，不写配置文件。
   const startup = getConfig()
   const restartBaseline = Object.fromEntries(restartKeys().map(key => [key, readPath(startup, key)]))
-  const snapshot = () => ({
-    restartBaseline,
-    ...configSnapshot({
-      file,
+  const snapshot = () => {
+    let previewValue
+    if (typeof preview === 'function') {
+      try {
+        previewValue = preview()
+      } catch (error) {
+        log?.warn?.(`[personality] 生成提示词预览失败：${error.message}`)
+      }
+    }
+    const base = {
+      restartBaseline,
+      ...configSnapshot({
+      file: currentFile(),
       config: getConfig(),
       defaults: getDefaults(),
       status: typeof status === 'function' ? status() : status,
       overridden: typeof overridden === 'function' ? overridden() : overridden,
-    }),
-  })
+      }),
+    }
+    return previewValue === undefined ? base : { ...base, preview: previewValue }
+  }
 
   const handle = async (request, response) => {
     if (!isSameOrigin(request)) return sendJson(response, 403, { error: '来源不被信任（只允许本机）' })
@@ -290,13 +333,28 @@ export function installSettingsApi(ctx, { file, getConfig, getDefaults, reload, 
     try {
       if (method === 'GET') return sendJson(response, 200, snapshot())
       if (method === 'PUT' || method === 'POST') {
-        if (!file) return sendJson(response, 400, { error: '没有可写的配置文件' })
+        if (!currentFile() && typeof save !== 'function') return sendJson(response, 400, { error: '没有可写的配置文件' })
         const parsed = JSON.parse(await readBody(request))
         const checked = sanitizePatch(parsed)
         if (!checked.ok) return sendJson(response, 400, { error: checked.error })
-        mergeIntoFile(file, checked.patch)
+        if (Object.prototype.hasOwnProperty.call(checked.patch, 'dataDir')) {
+          const dir = validateDataDir(checked.patch.dataDir)
+          if (!dir.ok) return sendJson(response, 400, { error: dir.error })
+        }
+        let written
+        if (typeof save === 'function') written = save(checked.patch)
+        else {
+          mergeIntoFile(currentFile(), checked.patch)
+          written = [currentFile()]
+        }
         reload?.()
-        log?.info?.(`[personality] 设置页已保存：${file}`)
+        const files = Array.isArray(written) ? written.filter(Boolean) : []
+        log?.info?.(`[personality] 设置页已保存：${files.length ? files.join('、') : currentFile()}`)
+        try {
+          onSaved?.(checked.patch, files)
+        } catch (error) {
+          log?.warn?.(`[personality] 设置保存后的钩子失败：${error.message}`)
+        }
         return sendJson(response, 200, snapshot())
       }
       return sendJson(response, 405, { error: '不支持的方法' })
@@ -465,11 +523,11 @@ export function installGraphApi(ctx, { getGraph, log } = {}) {
 
 /**
  * 注册用户模型接口：`GET /dsh-personality/user-model` 读观察与用户页，
- * `POST` 用 drop-observation / clear-observations / forget-page 删除。
+ * `POST` 用 drop-observation / clear-observations / forget-page 删除，或用 review 立刻整理一次观察。
  * 删除也走事件（observation-drop / observation-clear / forget），
  * 所以「删了」在 journal 里有痕，重放能重建——不是偷偷改文件。
  */
-export function installUserModelApi(ctx, { getModel, dropObservation, clearObservations, forgetPage, log } = {}) {
+export function installUserModelApi(ctx, { getModel, dropObservation, clearObservations, forgetPage, review, log } = {}) {
   if (typeof ctx?.inject !== 'function' || typeof getModel !== 'function') return false
   const handle = async (request, response) => {
     if (!isSameOrigin(request)) return sendJson(response, 403, { error: '来源不被信任（只允许本机）' })
@@ -489,6 +547,18 @@ export function installUserModelApi(ctx, { getModel, dropObservation, clearObser
           const path = typeof body?.path === 'string' ? body.path.trim() : ''
           if (!path) return sendJson(response, 400, { error: '缺少 path' })
           forgetPage?.(path)
+        } else if (action === 'review') {
+          if (typeof review !== 'function') {
+            return sendJson(response, 503, { error: '当前没有可用的用户模型整理功能' })
+          }
+          const result = await review()
+          if (!result?.ok) {
+            return sendJson(response, result?.code === 'busy' ? 409 : 503, {
+              error: result?.reason ?? '整理失败',
+              ...getModel(),
+            })
+          }
+          return sendJson(response, 200, { ok: true, message: result.message, review: result, ...getModel() })
         } else {
           return sendJson(response, 400, { error: `不认识的操作：${JSON.stringify(action)}` })
         }

@@ -124,17 +124,35 @@ test('仅展示标题不会屏蔽完整历史；去重不跨会话或工作目�
   assert.ok(createRecallFilter(a).acceptEpisode({ title }))
 })
 
-test('项目按完整目录段匹配，保留置顶、全局和主动点名的项目', () => {
-  const paths = ['projects/sdk/page', 'projects/sdk2/page', 'projects/other/pin', 'global/style']
+test('旧项目页按完整目录段归属：只带当前目录对应项目 + 全局，别的项目不因置顶或 cue 被带进来', () => {
+  const paths = ['projects/sdk/page', 'projects/sdk2/page', 'projects/other/pin', 'global/style', 'notes/plain']
   const now = Date.now()
   const pages = paths.map(path => ({ path, title: path, pinned: path.endsWith('/pin'), updatedAt: new Date(now).toISOString() }))
   const selected = (cwd, cue = '') => memoryIndex({ pages }, now, cue, { cwd, strongThreshold: 0 }).selected.map(x => x.path).sort()
-  assert.deepEqual(selected('D:\\work\\SDK2\\src'), paths.slice(1).sort())
-  assert.deepEqual(selected('/work/sdk2', '看看 SDK 的进度'), [...paths].sort())
-  assert.deepEqual(selected(undefined), [...paths].sort())
+  assert.deepEqual(selected('D:\\work\\SDK2\\src'), ['global/style', 'notes/plain', 'projects/sdk2/page'])
+  assert.deepEqual(selected('/work/sdk2', '看看 SDK 的进度'), ['global/style', 'notes/plain', 'projects/sdk2/page'])
+  // 没有目录上下文：只有全局块，旧项目页不进来
+  assert.deepEqual(selected(undefined), ['global/style', 'notes/plain'])
 })
 
-test('摘要页按来源归项目，最高重要度也按项目筛，混合来源当全局，认不出的来源不参与', () => {
+test('显式 scope 决定注入：全局每条都带，工作区只带命中的 id；两种 id 不相通', () => {
+  const now = Date.now()
+  const at = new Date(now).toISOString()
+  const pages = Object.fromEntries([
+    { path: 'notes/global', title: 'g', scope: 'global', updatedAt: at },
+    { path: 'notes/a', title: 'a', scope: 'workspace', workspace: 'aaaaaaaaaaaaaaaaaaaaaaaa', updatedAt: at },
+    { path: 'notes/b', title: 'b', scope: 'workspace', workspace: 'bbbbbbbbbbbbbbbbbbbbbbbb', updatedAt: at },
+  ].map(p => [p.path, p]))
+  const selected = (options) => memoryIndex({ pages }, now, '', { strongThreshold: 0, ...options }).selected.map(x => x.path).sort()
+  assert.deepEqual(selected({ workspace: 'aaaaaaaaaaaaaaaaaaaaaaaa' }), ['notes/a', 'notes/global'])
+  assert.deepEqual(selected({ workspace: 'bbbbbbbbbbbbbbbbbbbbbbbb' }), ['notes/b', 'notes/global'])
+  assert.deepEqual(selected({}), ['notes/global'])
+  // 按旧目录名（legacy:<段>）也能命中同一批页
+  assert.deepEqual(selected({ cwd: 'D:\\work\\SDK2\\src' }), ['notes/global'])
+  assert.deepEqual(selected({ scope: 'all' }), ['notes/a', 'notes/b', 'notes/global'])
+})
+
+test('摘要页按来源归范围：全出自同一个旧项目才算那个项目，混来源或认不出来当全局', () => {
   const now = new Date().toISOString()
   const page = (path, extra = {}) => ({ path, title: path, updatedAt: now, ...extra })
   const pages = Object.fromEntries([
@@ -148,5 +166,9 @@ test('摘要页按来源归项目，最高重要度也按项目筛，混合来�
   ].map(p => [p.path, p]))
   const got = memoryIndex({ pages }, Date.now(), '', { cwd: 'D:\\code\\dsh-personality', strongThreshold: 0 })
     .selected.map(x => x.path)
-  assert.deepEqual(got.sort(), ['digest/mix', 'digest/notes-only'])
+  assert.deepEqual(got.sort(), ['digest/mix', 'digest/notes-mist', 'digest/notes-only'])
+  // 当前目录正是 mist-sdk 时，按来源归属的摘要页跟着进来
+  const inMist = memoryIndex({ pages }, Date.now(), '', { cwd: 'D:\\code\\mist-sdk', strongThreshold: 0 })
+    .selected.map(x => x.path).sort()
+  assert.deepEqual(inMist, ['digest/mist-sdk-1', 'digest/mix', 'digest/notes-mist', 'digest/notes-only', 'projects/mist-sdk/top'])
 })
