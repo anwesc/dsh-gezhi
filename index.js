@@ -16,7 +16,7 @@
  */
 import { join } from 'node:path'
 
-import { loadConfig } from './src/config.js'
+import { loadStartupConfig } from './src/config.js'
 import { mergeIntoFile, readConfigFile } from './src/settings.js'
 import { defineTool as localDefineTool } from './src/define-tool.js'
 import { createRecallContexts } from './src/recallContext.js'
@@ -65,12 +65,15 @@ try {
 }
 
 export function apply(ctx, inlineConfig = {}) {
-  const cfg = loadConfig(inlineConfig)
   const log = pickLogger(ctx)
+  const startup = loadStartupConfig(inlineConfig)
+  const cfg = startup.cfg
   if (cfg.enabled === false) {
     log.info?.('[personality] enabled=false，跳过')
     return
   }
+  if (startup.migrated) log.info?.(`[personality] 旧默认存储仓库已迁到 ${startup.migrated}`)
+  else if (startup.error) log.warn?.(`[personality] 旧默认存储仓库迁移失败（继续使用旧目录）：${startup.error.message}`)
 
   /** 数据目录 / 设备 id / journal 仓库（见 src/wire/bootstrap.js） */
   const { dataDir, paths, deviceId } = bootstrapData(cfg, log)

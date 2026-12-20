@@ -1,5 +1,5 @@
 /**
- * 路径展开：用户可以把存储仓库写到 `~/.personality`、`%USERPROFILE%\persona`、
+ * 路径展开：用户可以把存储仓库写到 `~/.gezhi`、`%USERPROFILE%\persona`、
  * `$HOME/persona` 或 `${DSH_HOME}/persona`。参考 dsh-plugin-memory 的 expandPath：
  * 跨平台、未知变量原样保留（不静默变成一个空路径或当前目录）。
  */

@@ -15,7 +15,7 @@ CI 和发版都跑在 GitHub Actions 里，配置在 `.github/workflows/`。
 
 `.github/workflows/release.yml` 监听 `v*.*.*` tag。发一个版本：
 
-1. 改 `package.json` 和 `package-lock.json` 的 `version`，在 README 的「更新记录」加一节，提交并 push 到 `main`。
+1. 改 `package.json` 和 `package-lock.json` 的 `version`，在 CHANGELOG.md 的「更新记录」加一节，提交并 push 到 `main`。
 2. 打 annotated tag，**tag 的说明就是 GitHub Release 的正文**，然后 push：
 
    ```bash
@@ -57,7 +57,7 @@ npm 上必须已经有这个包，才能配置 Trusted Publisher；而这个配�
 
 ```bash
 npm view dsh-gezhi dist-tags.latest dist.tarball
-npm pack dsh-gezhi@0.5.0 --dry-run
+npm pack dsh-gezhi@0.5.1 --dry-run
 npm install dsh-gezhi
 ```
 

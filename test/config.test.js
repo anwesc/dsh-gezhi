@@ -2,12 +2,12 @@
  * 配置读取：仓库 config.json（可移植）与本机 personality.json（路径/凭据）分层、环境变量、dataDir 展开。
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { loadConfig, migratePortableConfig, splitConfig } from '../src/config.js'
+import { loadConfig, loadStartupConfig, migrateDefaultDataDir, migratePortableConfig, splitConfig } from '../src/config.js'
 
 const tempHome = () => mkdtempSync(join(tmpdir(), 'personality-config-'))
 
@@ -93,8 +93,8 @@ test('config: 行内配置最高，dataDir 支持环境变量与 ~ 展开', () =
   assert.equal(cfg.prompt.maxChars, 900)
   assert.equal(cfg.dataDir, dataDir)
   assert.equal(loadConfig({ dataDir: '~/Custom' }, { DSH_HOME: home, DSH_PERSONALITY_DIR: join(home, 'Custom') }).dataDir, join(home, 'Custom'))
-  // 全新环境（本机文件里没有 dataDir）才回退到 ~/.personality
-  assert.equal(loadConfig({}, { DSH_HOME: tempHome() }).dataDir, join(homedir(), '.personality'))
+  // 全新环境（本机文件里没有 dataDir）才回退到 ~/.gezhi
+  assert.equal(loadConfig({}, { DSH_HOME: tempHome() }).dataDir, join(homedir(), '.gezhi'))
 })
 
 test('config: DSH_PERSONALITY_DIR 覆盖数据目录', () => {
@@ -224,4 +224,84 @@ test('config: 没有旧本机配置也会建空 config.json；坏配置不覆盖
   const bad = migratePortableConfig({ dataDir: badDir, localConfigFile: badLocal })
   assert.equal(bad.ok, false)
   assert.equal(readFileSync(badLocal, 'utf8'), badText)
+})
+
+test('config: 默认目录改名迁移只在旧默认存在、新默认不存在且当前目录就是新默认时动手', () => {
+  const root = tempHome()
+  const legacy = join(root, 'old')
+  const next = join(root, 'new')
+  mkdirSync(join(legacy, 'config'), { recursive: true })
+  writeFileSync(join(legacy, 'config', 'config.json'), JSON.stringify({ name: '格' }), 'utf8')
+  writeFileSync(join(legacy, 'journal.txt'), 'keep', 'utf8')
+
+  // 自定义目录、显式指向旧路径：都不搬
+  assert.equal(migrateDefaultDataDir({ dataDir: join(root, 'custom') }, { legacyDir: legacy, nextDir: next }), null)
+  assert.equal(migrateDefaultDataDir({ dataDir: legacy }, { legacyDir: legacy, nextDir: next }), null)
+  assert.ok(existsSync(legacy))
+
+  // 当前 dataDir 就是新默认：整体改名，内容原样，随后 loadConfig 能读到仓库设置
+  const moved = migrateDefaultDataDir({ dataDir: next }, { legacyDir: legacy, nextDir: next })
+  assert.equal(moved, next)
+  assert.ok(!existsSync(legacy))
+  assert.equal(readFileSync(join(next, 'journal.txt'), 'utf8'), 'keep')
+  assert.deepEqual(JSON.parse(readFileSync(join(next, 'config', 'config.json'), 'utf8')), { name: '格' })
+  assert.equal(loadConfig({}, { DSH_HOME: root, DSH_PERSONALITY_DIR: next }).name, '格')
+
+  // 再跑一次是 no-op（旧目录已不在）
+  assert.equal(migrateDefaultDataDir({ dataDir: next }, { legacyDir: legacy, nextDir: next }), null)
+})
+
+test('config: 目标已存在时默认目录迁移跳过，不覆盖也不合并', () => {
+  const root = tempHome()
+  const legacy = join(root, 'old')
+  const next = join(root, 'new')
+  mkdirSync(legacy)
+  mkdirSync(next)
+  writeFileSync(join(legacy, 'old.txt'), 'old', 'utf8')
+  writeFileSync(join(next, 'new.txt'), 'new', 'utf8')
+
+  assert.equal(migrateDefaultDataDir({ dataDir: next }, { legacyDir: legacy, nextDir: next }), null)
+  assert.equal(readFileSync(join(legacy, 'old.txt'), 'utf8'), 'old')
+  assert.equal(readFileSync(join(next, 'new.txt'), 'utf8'), 'new')
+  assert.ok(!existsSync(join(next, 'old.txt')))
+})
+
+test('config: 启动迁移成功后会重读新仓库的可移植设置；改名失败回退旧目录且不建空的新目录', () => {
+  const root = tempHome()
+  const legacy = join(root, 'old')
+  const next = join(root, 'new')
+  const options = { legacyDir: legacy, nextDir: next }
+  const seedLegacy = () => {
+    mkdirSync(join(legacy, 'config'), { recursive: true })
+    writeFileSync(join(legacy, 'config', 'config.json'), JSON.stringify({ name: '格', userName: '老大' }), 'utf8')
+  }
+  const env = { DSH_HOME: join(root, 'dsh') }
+  seedLegacy()
+
+  const ok = loadStartupConfig({ dataDir: next }, env, options)
+  assert.equal(ok.migrated, next)
+  assert.equal(ok.error, null)
+  assert.equal(ok.cfg.dataDir, next)
+  assert.equal(ok.cfg.name, '格')
+  assert.equal(ok.cfg.userName, '老大')
+  assert.ok(existsSync(join(next, 'config', 'config.json')))
+  assert.ok(!existsSync(legacy))
+
+  // 同名旧目录再放一份，模拟改名失败（被占用）：继续读旧仓库，不创建仍为空的新目录
+  const root2 = tempHome()
+  const legacy2 = join(root2, 'old')
+  const next2 = join(root2, 'new')
+  mkdirSync(join(legacy2, 'config'), { recursive: true })
+  writeFileSync(join(legacy2, 'config', 'config.json'), JSON.stringify({ name: '格' }), 'utf8')
+  const failed = loadStartupConfig({ dataDir: next2 }, { DSH_HOME: join(root2, 'dsh') }, {
+    legacyDir: legacy2,
+    nextDir: next2,
+    rename() { const error = new Error('EACCES: permission denied'); error.code = 'EACCES'; throw error },
+  })
+  assert.ok(failed.error instanceof Error)
+  assert.equal(failed.migrated, null)
+  assert.equal(failed.cfg.dataDir, legacy2)
+  assert.equal(failed.cfg.name, '格')
+  assert.ok(!existsSync(next2))
+  assert.ok(existsSync(join(legacy2, 'config', 'config.json')))
 })

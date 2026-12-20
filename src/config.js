@@ -20,10 +20,13 @@ import { legacyRepoConfigPath, repoConfigPath } from './layout.js'
 import { BOND } from './bond.js'
 import { USER_REVIEW } from './userReview.js'
 
+/** 旧版默认存储仓库：默认目录改名后只用于一次性迁移与迁移失败时的回退 */
+export const LEGACY_DEFAULT_DATA_DIR = join(homedir(), '.personality')
+
 export const DEFAULT_CONFIG = {
   enabled: true,
   /** 数据目录（git 仓库）：跨端同步的就是它 */
-  dataDir: join(homedir(), '.personality'),
+  dataDir: join(homedir(), '.gezhi'),
   /** DSH home；留空自动取 $DSH_HOME 或 ~/.dsh */
   dshHome: '',
   /** 设备 id；留空自动生成并写入 $DSH_HOME/personality/device.json */
@@ -341,6 +344,40 @@ export function loadConfig(inline = {}, env = process.env) {
   /** 本机锚点文件：路径、设备 id、remote、密钥 */
   merged.localConfigFile = localFile
   return merged
+}
+
+/**
+ * 默认目录改名时的一次性迁移：把旧默认存储仓库整体改名为新默认仓库。
+ * 只有在当前生效的 dataDir 正好是新默认目录、旧默认目录存在且新目录不存在时才动手；
+ * 显式指向旧路径、自定义路径（含环境变量覆盖）都不动。目标已存在时跳过，不覆盖也不合并。
+ * 必须在 loadConfig 读取仓库配置之前执行，迁移成功后重新 loadConfig 才能读到随仓库搬来的设置。
+ * 返回迁移后的目录；没有迁移返回 null。失败时原样抛出（由启动流程告警，旧目录不动）。
+ */
+export function migrateDefaultDataDir(cfg, { legacyDir = LEGACY_DEFAULT_DATA_DIR, nextDir = DEFAULT_CONFIG.dataDir, rename = renameSync } = {}) {
+  if (!cfg?.dataDir) return null
+  const legacy = resolve(legacyDir)
+  const next = resolve(nextDir)
+  if (legacy === next || resolve(cfg.dataDir) !== next) return null
+  if (!existsSync(legacy) || existsSync(next)) return null
+  rename(legacy, next)
+  return next
+}
+
+/**
+ * 启动时加载配置：先按现在的默认目录读配置，需要时迁移旧默认仓库，迁完重读仓库设置。
+ * 如果改名失败（例如旧目录正被占用），回退到旧默认仓库继续读配置，绝不切到空的新目录。
+ * 返回 { cfg, migrated, error }；migrated 是迁移后的目录或 null，error 是迁移失败原因或 null。
+ */
+export function loadStartupConfig(inline = {}, env = process.env, options = {}) {
+  let cfg = loadConfig(inline, env)
+  try {
+    const migrated = migrateDefaultDataDir(cfg, options)
+    if (migrated) cfg = loadConfig(inline, env)
+    return { cfg, migrated, error: null }
+  } catch (error) {
+    const legacy = resolve(options.legacyDir ?? LEGACY_DEFAULT_DATA_DIR)
+    return { cfg: loadConfig({ ...inline, dataDir: legacy }, env), migrated: null, error }
+  }
 }
 
 /**

@@ -10,7 +10,7 @@
 | `package.json` 有 `dsh.bundle`（`cordis.patch.yml`）和真实可用代码 | ✅ 有完整测试套件 |
 | `package.json` 的 `repository.url` 指向本仓库 | ✅ |
 | 仓库有 `dsh-plugin` topic | ❌ 目前 topics 是空的——去仓库主页右侧 About 加上 `dsh-plugin` |
-| npm 上已有 `dsh-gezhi` | ⏳ `dsh-personality@0.4.0` 已通过 CI 发布；`dsh-gezhi` 待用 `v0.5.0` tag 首发，发布后 `npm view dsh-gezhi version` 核对（npm 发布是推荐项，不是收录硬门槛，但条目有 npm 才完整） |
+| npm 上已有 `dsh-gezhi` | ✅ `dsh-gezhi` 已通过 CI 发布（0.5.x）；市场 PR 前用 `npm view dsh-gezhi version` 复核（npm 发布是推荐项，不是收录硬门槛，但条目有 npm 才完整） |
 | `icon` 字段 | 不写。仓库只有 `icon.svg`，列表的 `icon` 只收 GitHub 托管的位图；缺省用 GitHub 头像 |
 
 ## 新增文件

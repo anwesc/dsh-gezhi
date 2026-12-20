@@ -102,7 +102,7 @@ window.__ModuleLoader__.load({
         title: '存储',
         hint: '存储仓库（格·记忆数据的根目录）可以自定义；换目录前请先备份或拷贝旧目录。',
         rows: [
-          { key: 'dataDir', kind: 'text', label: '存储仓库', hint: '格·记忆仓库根目录：最外层是给人看的 PROFILE.md、USER.md，journal 真源、state 缓存、可移植设置 config/config.json 各自在文件夹里。支持 ~ 和环境变量（$VAR、${VAR}、%VAR%）；保存后重启 DSH 生效。新目录会自动创建；换目录不会搬旧数据，要保留记忆请先把旧目录整个拷过去。本机专用；不进仓库。', placeholder: '~/.personality', restart: true, local: true },
+          { key: 'dataDir', kind: 'text', label: '存储仓库', hint: '格·记忆仓库根目录：最外层是给人看的 PROFILE.md、USER.md，journal 真源、state 缓存、可移植设置 config/config.json 各自在文件夹里。支持 ~ 和环境变量（$VAR、${VAR}、%VAR%）；保存后重启 DSH 生效。新目录会自动创建；手动换目录不会搬旧数据，要保留记忆请先把旧目录整个拷过去。旧版默认 ~/.personality 升级后首次启动会自动改名迁到 ~/.gezhi。本机专用；不进仓库。', placeholder: '~/.gezhi', restart: true, local: true },
         ],
       },
       {
