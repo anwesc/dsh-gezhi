@@ -888,7 +888,7 @@ test('plugin: 索引满了，不调模型也会把同标签的页合成摘要', 
 
   const { dir, ctx } = setup(
     t,
-    { memory: { indexMaxLines: 1, globalMaxLines: 1, strongThreshold: 0.5, hideBelow: 0, foldMinGroup: 2 }, distill: { enabled: false } },
+    { memory: { indexMaxChars: 1, globalMaxChars: 1, strongThreshold: 0.5, hideBelow: 0, foldMinGroup: 2 }, distill: { enabled: false } },
     (fake) => {
       fake.agents = { list: () => [agent], roots: () => [agent], get: (id) => (id === agent.id ? agent : undefined) }
     },

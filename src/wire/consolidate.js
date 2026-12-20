@@ -10,10 +10,10 @@ import { join } from 'node:path'
 
 import { BASIS, buildReviewPrompt, checkBasis, parseReview, pickChecks } from '../basis.js'
 import { DISTILL, buildDistillPrompt, buildFoldDraft, canRun, nextCounter, parseDistill, pickCandidates } from '../distill.js'
-import { isVisible, memoryIndex, strengthOf, truncate } from '../memory.js'
+import { foldCandidates, isVisible, memoryIndex, strengthOf, truncate } from '../memory.js'
 import { readJson, writeJsonAtomic } from '../store.js'
 import { layoutPaths } from '../layout.js'
-import { pageScope, scopeKeyOf } from '../scope.js'
+import { pageScope, parseTargetScope, scopeKeyOf } from '../scope.js'
 
 const MODEL_TIMEOUT_MS = 60 * 1000
 const DEFRAG_COOLDOWN_MS = 30 * 60_000
@@ -63,6 +63,16 @@ export function createConsolidation(ctx, { cfg, dataDir, refresh, record, log })
   let basisTimer = null
   let basisBusy = false
   let lastAutoDefragAt = 0
+
+  /** 旧标签合并用的确定性摘要行（不调模型） */
+  function defragLines(pages) {
+    const lines = []
+    for (const page of pages) {
+      const text = truncate(`${page.title ?? page.path}：${page.gist ?? page.content ?? ''}`.replace(/\s+/g, ' '), 56)
+      if (text && !lines.includes(text)) lines.push(text)
+    }
+    return lines
+  }
 
   function armBasisCheck() {
     const options = { ...BASIS, ...(cfg.basis ?? {}) }
@@ -164,11 +174,7 @@ export function createConsolidation(ctx, { cfg, dataDir, refresh, record, log })
     const picked = group[1]
       .sort((a, b) => strengthOf(a, now, cfg.memory) - strengthOf(b, now, cfg.memory))
       .slice(0, 4)
-    const lines = []
-    for (const page of picked) {
-      const text = truncate(`${page.title ?? page.path}：${page.gist ?? page.content ?? ''}`.replace(/\s+/g, ' '), 56)
-      if (text && !lines.includes(text)) lines.push(text)
-    }
+    const lines = defragLines(picked)
     if (lines.length < 2) return
 
     const draft = buildFoldDraft(state, picked, lines, now, cfg.distill)
@@ -189,48 +195,179 @@ export function createConsolidation(ctx, { cfg, dataDir, refresh, record, log })
     distillTimer.unref?.()
   }
 
+  /**
+   * 把一批候选交给宿主模型压成摘要；调用方负责置 distillBusy。
+   * counter 传 null 表示手动整理，不占自动巩固的每日次数。
+   */
+  async function distillPages(pages, options, now, counter) {
+    const target = pickModel(ctx)
+    if (!target) {
+      return { ok: false, code: 'no-model', message: '没有可用的模型，当前无法生成摘要' }
+    }
+    try {
+      const { system, user } = buildDistillPrompt(pages, options)
+      const text = await complete(target, { system, user, maxTokens: 600, temperature: 0.3, purpose: 'personality-distill' })
+      const lines = parseDistill(text, options)
+      if (lines.length < 2) {
+        return { ok: false, code: 'failed', message: '模型没有给出可用的摘要，什么也没改' }
+      }
+      const draft = buildFoldDraft(refresh().state, pages, lines, now, options)
+      record(draft)
+      if (counter) writeJsonAtomic(distillFile, nextCounter(counter, now))
+      log.info?.(`[personality] ${counter ? '自动巩固' : '手动整理'}了 ${pages.length} 条旧记忆 → ${draft.title}`)
+      return {
+        ok: true,
+        code: 'done',
+        mode: 'distill',
+        message: `把 ${pages.length} 条旧记忆整理成了「${draft.title}」`,
+        pages: pages.length,
+        into: draft.into,
+      }
+    } catch (error) {
+      log.warn?.(`[personality] 自动巩固失败（没写任何东西）：${error.message}`)
+      return { ok: false, code: 'failed', message: `整理失败：${error.message}` }
+    }
+  }
+
   /** 用宿主默认模型压一次；模型不可用就安静退出，绝不写半条 */
   async function runDistill() {
     if (distillBusy) return
     const options = { ...DISTILL, ...(cfg.distill ?? {}) }
     if (options.enabled === false) return
-    const counter = readJson(distillFile, null)
-    if (!canRun(counter, Date.now(), options).ok) return
+    const counter = readJson(distillFile, {})
+    const now = Date.now()
+    if (!canRun(counter, now, options).ok) return
     let pages = []
     try {
-      pages = pickCandidates(refresh().state, Date.now(), options)
+      pages = pickCandidates(refresh().state, now, options)
     } catch (error) {
       log.warn?.(`[personality] 巩固挑选失败：${error.message}`)
       return
     }
     if (pages.length < Number(options.minCandidates)) return
-    const target = pickModel(ctx)
-    if (!target) {
+    if (!pickModel(ctx)) {
       log.warn?.('[personality] 没有可用的模型，自动巩固跳过')
       return
     }
     distillBusy = true
     try {
-      const { system, user } = buildDistillPrompt(pages, options)
-      const text = await complete(target, { system, user, maxTokens: 600, temperature: 0.3, purpose: 'personality-distill' })
-      const lines = parseDistill(text, options)
-      if (lines.length < 2) return
-      const draft = buildFoldDraft(refresh().state, pages, lines, Date.now(), options)
-      record(draft)
-      writeJsonAtomic(distillFile, nextCounter(counter, Date.now()))
-      log.info?.(`[personality] 自动巩固了 ${pages.length} 条旧记忆 → ${draft.title}`)
-    } catch (error) {
-      log.warn?.(`[personality] 自动巩固失败（没写任何东西）：${error.message}`)
+      return await distillPages(pages, options, now, counter)
     } finally {
       distillBusy = false
     }
   }
 
+  /**
+   * 全局索引被字数预算挤出队列时，用模型把全局候选蒸馏一轮。
+   * 只处理 scope=global 的页，不动任何工作区；自动开关和每日次数照常生效。
+   */
+  function armGlobalDistill() {
+    if (cfg.distill?.enabled === false || distillBusy) return false
+    const now = Date.now()
+    const options = { ...DISTILL, ...(cfg.distill ?? {}) }
+    let state
+    try {
+      state = refresh().state
+    } catch (error) {
+      log.warn?.(`[personality] 全局巩固刷新失败：${error.message}`)
+      return false
+    }
+    const index = memoryIndex(state, now, '', { ...(cfg.memory ?? {}), scope: 'global' })
+    if (index.candidates <= index.selected.length) return false
+    const counter = readJson(distillFile, {})
+    if (!canRun(counter, now, options).ok) return false
+    let pages = []
+    try {
+      pages = pickCandidates(state, now, { ...options, scope: 'global' })
+    } catch (error) {
+      log.warn?.(`[personality] 全局巩固挑选失败：${error.message}`)
+      return false
+    }
+    if (pages.length < Number(options.minCandidates)) return false
+    if (!pickModel(ctx)) {
+      log.warn?.('[personality] 没有可用的模型，全局自动巩固跳过')
+      return false
+    }
+    distillBusy = true
+    void distillPages(pages, options, now, counter)
+      .catch((error) => log.warn?.(`[personality] 全局自动巩固失败：${error.message}`))
+      .finally(() => { distillBusy = false })
+    return true
+  }
+
+  /**
+   * 设置页「整理这个范围」：只动一个全局或工作区，不碰别的范围。
+   * 候选够多就先用模型蒸馏（手动不受自动开关/每日次数限制）；
+   * 不够或没有模型时退回确定性同标签合并；都没有就如实说没有可整理的。
+   */
+  async function organizeScope(target) {
+    const goal = parseTargetScope(target?.scope, target?.workspace)
+    if (!goal) return { ok: false, code: 'invalid', message: '不认识的范围' }
+    if (distillBusy) return { ok: false, code: 'busy', message: '正在整理，稍等一下再点' }
+    const now = Date.now()
+    const options = { ...DISTILL, ...(cfg.distill ?? {}) }
+    let pages = []
+    try {
+      pages = pickCandidates(refresh().state, now, { ...options, scope: goal.scope, workspace: goal.workspace ?? undefined })
+    } catch (error) {
+      log.warn?.(`[personality] 巩固挑选失败：${error.message}`)
+      return { ok: false, code: 'failed', message: `整理失败：${error.message}` }
+    }
+    let modelFailure = null
+    if (pages.length >= Number(options.minCandidates)) {
+      distillBusy = true
+      try {
+        const result = await distillPages(pages, options, now, null)
+        if (result.ok) return result
+        modelFailure = result
+      } finally {
+        distillBusy = false
+      }
+    }
+
+    const state = refresh().state
+    const memoryOptions = { ...(cfg.memory ?? {}), scope: goal.scope }
+    if (goal.workspace) memoryOptions.workspace = goal.workspace
+    const group = foldCandidates(state, now, memoryOptions)[0]
+    if (group) {
+      const picked = group.paths.slice(0, 4).map((path) => state.pages?.[path]).filter(Boolean)
+      const lines = defragLines(picked)
+      if (lines.length >= 2) {
+        const draft = buildFoldDraft(state, picked, lines, now, options)
+        record({ ...draft, why: 'manual-scope' })
+        log.info?.(`[personality] 手动合并 ${picked.length} 条到 ${draft.into}`)
+        return {
+          ok: true,
+          code: 'done',
+          mode: 'defrag',
+          message: `把 ${picked.length} 条旧记忆并进了「${draft.title}」`,
+          pages: picked.length,
+          into: draft.into,
+        }
+      }
+    }
+    return modelFailure ?? { ok: false, code: 'empty', message: '这个范围暂时没有够旧、够弱的记忆可以整理' }
+  }
+
   /** 回合结束时调：三件事各自容错，一件失败不拖累另一件 */
   function onTurnEnd() {
-    for (const step of [armDistill, armBasisCheck, autoDefragIndex]) {
+    for (const step of [armDistill, armBasisCheck]) {
       try {
         step()
+      } catch (error) {
+        log.warn?.(`[personality] 安排自动巩固失败：${error.message}`)
+      }
+    }
+    // 全局索引排队时先让模型挑一轮；它跑着的时候不能再让确定性合并动同一批页。
+    let globalStarted = false
+    try {
+      globalStarted = Boolean(armGlobalDistill())
+    } catch (error) {
+      log.warn?.(`[personality] 安排自动巩固失败：${error.message}`)
+    }
+    if (!globalStarted) {
+      try {
+        autoDefragIndex()
       } catch (error) {
         log.warn?.(`[personality] 安排自动巩固失败：${error.message}`)
       }
@@ -244,5 +381,5 @@ export function createConsolidation(ctx, { cfg, dataDir, refresh, record, log })
     distillTimer = basisTimer = null
   }
 
-  return { onTurnEnd, armDistill, armBasisCheck, autoDefragIndex, runDistill, runBasisCheck, dispose }
+  return { onTurnEnd, armDistill, armBasisCheck, autoDefragIndex, runDistill, organizeScope, runBasisCheck, dispose }
 }

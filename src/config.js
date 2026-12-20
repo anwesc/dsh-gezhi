@@ -53,7 +53,7 @@ export const DEFAULT_CONFIG = {
   prompt: {
     order: 130,
     maxChars: 1_600,
-    /** 用户自己补的要求：接在人格块最后，单独预算（800 字），不参与 maxChars 裁剪 */
+    /** 用户自己补的要求：接在人格块最后，单独预算（500 字），不参与 maxChars 裁剪 */
     custom: '',
     /** 关于老大的观察：单独一块注入，单独预算 */
     userOrder: 131,
@@ -68,10 +68,8 @@ export const DEFAULT_CONFIG = {
   memory: {
     /** 强度减半天数 */
     halfLifeDays: 21,
-    /** 索引预算：工作区块（当前项目）最多几行、总字数；全局块另有 globalMax* 预算 */
-    indexMaxLines: 8,
+    /** 索引预算：工作区块（当前项目）与全局块各有一份总字数；能装几条由字数决定 */
     indexMaxChars: 900,
-    globalMaxLines: 6,
     globalMaxChars: 600,
     /** 强度 ≥ 此值常驻索引；低于 hideBelow 只能显式召回 */
     strongThreshold: 0.5,

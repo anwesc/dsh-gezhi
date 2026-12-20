@@ -22,6 +22,18 @@ export function normalizeWorkspace(value) {
   return /^[a-z0-9][a-z0-9:_-]{0,79}$/.test(id) ? id : null
 }
 
+/**
+ * 把「整理某个范围」的请求（scope + workspace）收敛成稳定的目标；不认识返回 null。
+ * key 和 pageScope/scopeKeyOf 的字符串保持一致：global 或 workspace:<id>。
+ */
+export function parseTargetScope(scope, workspace) {
+  if (scope === GLOBAL) return { scope: GLOBAL, workspace: null, key: GLOBAL }
+  if (scope !== WORKSPACE) return null
+  const id = normalizeWorkspace(workspace)
+  if (!id) return null
+  return { scope: WORKSPACE, workspace: id, key: `${WORKSPACE}:${id}` }
+}
+
 /** 旧的 worklog 名：和 worklogSlug 一致（小写，非字母数字变 -，空则 workspace） */
 export function legacySlug(text) {
   return worklogSlug(text)

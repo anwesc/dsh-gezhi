@@ -4,7 +4,7 @@
  * 写完 reload 把 cfg 就地更新，下一轮生效；onSaved 负责把仓库配置的改动提交进 git。
  * dataDir / deviceId / prompt.order / journal.git 启动时已经定下，UI 上标「需重启」。
  */
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 
 import { DEFAULT_CONFIG, loadConfig, resolveDataDir, splitConfig } from '../config.js'
 import { repoConfigPath } from '../layout.js'
@@ -14,10 +14,11 @@ import { memoryStats } from '../memory.js'
 import { band, baseline, decay, moodSummary } from '../mood.js'
 import { buildGraph } from '../graph.js'
 import { buildHealth } from '../health.js'
+import { buildMemoryView } from '../memoryView.js'
 import { normalizeRename } from '../replay.js'
 import { buildPromptPreview } from './prompt.js'
 import {
-  installGraphApi, installSessionApi, installSettingsApi, installUserModelApi, mergeIntoFile,
+  installGraphApi, installMemoryApi, installSessionApi, installSettingsApi, installUserModelApi, mergeIntoFile,
 } from '../settings.js'
 
 /**
@@ -27,6 +28,7 @@ import {
  */
 export function registerSettingsApis({
   ctx, cfg, inlineConfig, getCurrent, deviceId, dataDir, sessionGate, findAgent, refresh, record, log, onSaved, reviewUserModel,
+  projectId, organizeMemory,
 }) {
   function reloadConfig() {
     Object.assign(cfg, loadConfig(inlineConfig))
@@ -136,6 +138,44 @@ export function registerSettingsApis({
     clearObservations: () => record({ kind: 'observation-clear' }),
     forgetPage: (path) => record({ kind: 'forget', path, why: '用户模型里删除' }),
     review: typeof reviewUserModel === 'function' ? () => reviewUserModel() : undefined,
+    log,
+  })
+
+  /** 宿主的 workspaceRegistry 里记着工作区标题和路径；projectId 能把路径对回工作区 id */
+  function workspaceLabels() {
+    const labels = {}
+    const list = ctx?.get?.('workspaceRegistry')?.list?.() ?? []
+    for (const workspace of Array.isArray(list) ? list : []) {
+      const path = workspace?.path
+      if (typeof path !== 'string' || !path) continue
+      try {
+        const id = projectId?.(path)
+        if (!id) continue
+        const label = workspace?.title || workspace?.name || basename(path)
+        if (label) labels[id] = String(label)
+      } catch {
+        /* 单个工作区算不出 id 不影响其他项 */
+      }
+    }
+    return labels
+  }
+
+  installMemoryApi(ctx, {
+    getView: () => buildMemoryView(refresh().state, Date.now(), { memory: cfg.memory, labels: workspaceLabels() }),
+    organize: typeof organizeMemory === 'function' ? (target) => organizeMemory(target) : undefined,
+    setIndex: (target, paths, manual) => record({
+      kind: 'index-set',
+      scope: target.scope,
+      ...(target.workspace ? { workspace: target.workspace } : {}),
+      paths,
+      ...(manual ? { manual: true } : {}),
+    }),
+    forgetScope: (target) => record({
+      kind: 'forget-scope',
+      scope: target.scope,
+      workspace: target.workspace,
+      why: '设置页删除工作区',
+    }),
     log,
   })
 }

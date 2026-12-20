@@ -20,11 +20,9 @@ export const MEMORY = {
   /** 每次被召回加一点强度，避免"重要的东西因为没人问就被埋掉" */
   recallBonus: 0.15,
   recallBonusCap: 0.45,
-  /** 索引（工作区块）：最多几行、总字数、单行字数 */
-  indexMaxLines: 8,
+  /** 索引（工作区块）：总字数、单行字数；条数由字数预算决定 */
   indexMaxChars: 900,
-  /** 全局块独立预算：最多几行、总字数（别让全局 salience 1 挤掉项目细节） */
-  globalMaxLines: 6,
+  /** 全局块独立预算：总字数（别让全局 salience 1 挤掉项目细节） */
   globalMaxChars: 600,
   /** 两块各自的标题；persona_recall 能跨范围搜（默认当前工作区 + 全局） */
   globalHeader: '【记忆】全局·偏好、约定、长期判断（要细节就调 persona_recall）：',
@@ -230,6 +228,40 @@ export function linkMap(state, options = {}) {
  * 从一组候选页里挑一块索引（全局块/工作区块各调一次，预算互不影响）。
  * 命中页的邻居只在本块内扩散，不把另一个范围的东西带进来。
  */
+/** 把选好的条目按字数预算装进一块索引；装不下就停，不再有行数上限。 */
+function packIndexBlock(chosen, candidates, cfg, opts) {
+  const empty = { text: '', selected: [], lines: [], candidates, omitted: candidates, chars: 0, budgetChars: Number(opts.maxChars) || 0 }
+  const header = opts.header
+  if (!chosen.length) return empty
+  const budget = Math.max(0, Number(opts.maxChars) - header.length - 1)
+  const lines = []
+  const selected = []
+  let used = 0
+  for (const item of chosen) {
+    const line = lineFor(item.page, cfg)
+    if (used + line.length > budget) break
+    lines.push(line)
+    used += line.length + 1
+    const entry = {
+      path: item.page.path,
+      via: item.via ?? (item.page.pinned || item.page.salience === 1 ? 'fixed' : item.hit > 0 ? 'hit' : 'strong'),
+      scope: opts.scope,
+    }
+    if (item.linked) entry.linked = true
+    selected.push(entry)
+  }
+  if (!lines.length) return empty
+  return {
+    text: `${header}\n${lines.join('\n')}`,
+    selected,
+    lines,
+    candidates,
+    omitted: Math.max(0, candidates - lines.length),
+    chars: used,
+    budgetChars: Number(opts.maxChars) || 0,
+  }
+}
+
 function pickIndexBlock(pages, cfg, nowMs, cue, opts) {
   const fixed = []
   const rest = []
@@ -258,37 +290,24 @@ function pickIndexBlock(pages, cfg, nowMs, cue, opts) {
     .filter((item) => item.strength < cfg.strongThreshold && item.hit > 0 && item.strength >= cfg.hideBelow)
     .sort((a, b) => b.hit - a.hit || b.strength - a.strength)
 
-  const chosen = [...fixed, ...strong, ...hits].slice(0, Math.max(0, Number(opts.maxLines) || 0))
+  const chosen = [...fixed, ...strong, ...hits]
   const candidates = fixed.length + strong.length + hits.length
-  const empty = { text: '', selected: [], lines: [], candidates, omitted: candidates }
-  if (!chosen.length) return empty
+  return packIndexBlock(chosen, candidates, cfg, opts)
+}
 
-  const header = opts.header
-  const budget = opts.maxChars - header.length - 1
-  const lines = []
-  const selected = []
-  let used = 0
-  for (const item of chosen) {
-    const line = lineFor(item.page, cfg)
-    if (used + line.length > budget) break
-    lines.push(line)
-    used += line.length + 1
-    const entry = {
-      path: item.page.path,
-      via: item.page.pinned || item.page.salience === 1 ? 'fixed' : item.hit > 0 ? 'hit' : 'strong',
-      scope: opts.scope,
-    }
-    if (item.linked) entry.linked = true
-    selected.push(entry)
+/** 自选索引：按用户勾选的 path 顺序取当前范围里仍生效的页，不看强度。 */
+function manualIndexBlock(pages, cfg, opts, paths) {
+  const byPath = new Map(pages.map((page) => [page.path, page]))
+  const chosen = []
+  const seen = new Set()
+  for (const raw of Array.isArray(paths) ? paths : []) {
+    const path = String(raw ?? '')
+    if (!path || seen.has(path)) continue
+    seen.add(path)
+    const page = byPath.get(path)
+    if (page) chosen.push({ page, via: 'manual' })
   }
-  if (!lines.length) return empty
-  return {
-    text: `${header}\n${lines.join('\n')}`,
-    selected,
-    lines,
-    candidates,
-    omitted: candidates - lines.length,
-  }
+  return packIndexBlock(chosen, chosen.length, cfg, opts)
 }
 
 /**
@@ -303,6 +322,7 @@ export function memoryIndex(state, nowMs = Date.now(), cue = '', options = {}) {
   const pages = state?.pages ?? {}
   const keys = workspaceKeys(cfg.workspace, cfg.cwd)
   const showAll = cfg.scope === 'all'
+  const overrides = showAll ? null : (state?.indexOverrides ?? {})
   const globalPages = []
   const workspacePages = []
   for (const page of Object.values(pages)) {
@@ -313,18 +333,63 @@ export function memoryIndex(state, nowMs = Date.now(), cue = '', options = {}) {
     else if (showAll || keys.has(info.workspace)) workspacePages.push(page)
   }
   const headerOverride = cfg.header
-  const global = pickIndexBlock(globalPages, cfg, nowMs, cue, {
+  const globalOpts = {
     header: headerOverride ?? cfg.globalHeader,
-    maxLines: cfg.globalMaxLines,
     maxChars: cfg.globalMaxChars,
     scope: SCOPE_GLOBAL,
-  })
-  const workspace = pickIndexBlock(workspacePages, cfg, nowMs, cue, {
+  }
+  const workspaceOpts = {
     header: headerOverride ?? cfg.workspaceHeader,
-    maxLines: cfg.indexMaxLines,
     maxChars: cfg.indexMaxChars,
     scope: SCOPE_WORKSPACE,
-  })
+  }
+  const globalOverride = overrides?.global
+  const global = globalOverride && Array.isArray(globalOverride.paths)
+    ? manualIndexBlock(globalPages, cfg, globalOpts, globalOverride.paths)
+    : pickIndexBlock(globalPages, cfg, nowMs, cue, globalOpts)
+
+  // 工作区块可能同时命中工作区 id 和旧目录名的几个桶；逐桶看有没有自选覆盖。
+  // 被自选的桶只用它勾选的路径（不再自动挑）；没被自选的桶照常按强度/命中挑。
+  const manualBuckets = new Map()
+  const autoPages = []
+  for (const page of workspacePages) {
+    const info = pageScope(page, pages)
+    const override = overrides?.[`${SCOPE_WORKSPACE}:${info.workspace}`]
+    if (!override || !Array.isArray(override.paths)) {
+      autoPages.push(page)
+      continue
+    }
+    const key = `${SCOPE_WORKSPACE}:${info.workspace}`
+    if (!manualBuckets.has(key)) manualBuckets.set(key, { paths: override.paths, pages: new Map() })
+    manualBuckets.get(key).pages.set(page.path, page)
+  }
+  const orderedManual = []
+  const seenManual = new Set()
+  for (const bucket of manualBuckets.values()) {
+    for (const raw of bucket.paths) {
+      const path = String(raw ?? '')
+      if (!path || seenManual.has(path)) continue
+      const page = bucket.pages.get(path)
+      if (!page) continue
+      seenManual.add(path)
+      orderedManual.push({ page, via: 'manual' })
+    }
+  }
+  const hasManual = manualBuckets.size > 0
+  let workspace
+  if (!hasManual) {
+    workspace = pickIndexBlock(workspacePages, cfg, nowMs, cue, workspaceOpts)
+  } else {
+    const autoBlock = autoPages.length
+      ? pickIndexBlock(autoPages, cfg, nowMs, cue, workspaceOpts)
+      : { selected: [], candidates: 0 }
+    const autoByPath = new Map(autoPages.map((page) => [page.path, page]))
+    const chosen = [
+      ...orderedManual,
+      ...autoBlock.selected.map((entry) => ({ page: autoByPath.get(entry.path), via: entry.via, linked: entry.linked })).filter((item) => item.page),
+    ]
+    workspace = packIndexBlock(chosen, orderedManual.length + autoBlock.candidates, cfg, workspaceOpts)
+  }
   const text = [global.text, workspace.text].filter(Boolean).join('\n')
   return {
     text,

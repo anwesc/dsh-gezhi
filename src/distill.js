@@ -5,7 +5,7 @@
  * 一天最多几次，全在代码里定死，不交给模型判断。
  */
 import { isVisible, strengthOf, truncate } from './memory.js'
-import { pageScope, scopeKeyOf } from './scope.js'
+import { pageScope, parseTargetScope, scopeKeyOf } from './scope.js'
 
 export const DISTILL = {
   /** 关着的话，只在对话里手动整理 */
@@ -79,9 +79,20 @@ export function pickCandidates(state, nowMs = Date.now(), options = {}) {
     buckets.get(key).push({ page, anchor })
   }
   // 一次整理只动一个范围（全局或某个工作区），不同范围不混在一条摘要里
-  const groups = [...buckets.values()].map((list) => list.sort((a, b) => a.anchor - b.anchor))
-  groups.sort((a, b) => b.length - a.length || a[0].anchor - b[0].anchor)
-  return (groups[0] ?? []).slice(0, cfg.maxPerRun).map((item) => item.page)
+  const groups = [...buckets.entries()].map(([key, list]) => ({
+    key,
+    list: list.sort((a, b) => a.anchor - b.anchor),
+  }))
+  // 手动指定范围时只取那个范围；否则还是挑候选最多的一个范围
+  const only = parseTargetScope(options.scope, options.workspace)
+  let picked
+  if (only) {
+    picked = groups.find((group) => group.key === only.key)?.list ?? []
+  } else {
+    groups.sort((a, b) => b.list.length - a.list.length || a.list[0].anchor - b.list[0].anchor)
+    picked = groups[0]?.list ?? []
+  }
+  return picked.slice(0, cfg.maxPerRun).map((item) => item.page)
 }
 
 /** 这批记忆里出现最多的标签，没标签就返回 null */

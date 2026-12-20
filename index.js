@@ -139,8 +139,9 @@ export function apply(ctx, inlineConfig = {}) {
   // ── 设置页与客户端 API（见 src/wire/settingsApi.js）──────────────────
   registerSettingsApis({
     ctx, cfg, inlineConfig, getCurrent, deviceId, dataDir,
-    sessionGate, findAgent, refresh, record, log,
+    sessionGate, findAgent, refresh, record, log, projectId,
     reviewUserModel: () => userReview.run({ manual: true, trigger: 'manual' }),
+    organizeMemory: (target) => consolidation.organizeScope(target),
     onSaved: () => {
       if (gitAtBoot) scheduleCommit(0, true)
     },

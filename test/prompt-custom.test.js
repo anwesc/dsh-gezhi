@@ -61,16 +61,17 @@ test('prompt.custom: 首次引导（seed）也会附上用户补充', () => {
   assert.match(out, /【用户补充】\n先问清楚再动手。$/)
 })
 
-test('prompt.custom: 默认值是空串，设置白名单接受并裁剪 800 字以内文本', () => {
+test('prompt.custom: 默认值是空串，设置白名单接受并裁剪 500 字以内文本', () => {
   assert.equal(DEFAULT_CONFIG.prompt.custom, '')
-  assert.deepEqual(EDITABLE['prompt.custom'], { type: 'string', maxLength: 800 })
+  assert.deepEqual(EDITABLE['prompt.custom'], { type: 'string', maxLength: 500 })
   const ok = sanitizePatch({ prompt: { custom: '  先给结论  ' } })
   assert.equal(ok.ok, true)
   assert.equal(ok.patch.prompt.custom, '先给结论')
   assert.equal(sanitizePatch({ prompt: { custom: '  ' } }).ok, true)
-  const tooLong = sanitizePatch({ prompt: { custom: 'x'.repeat(801) } })
+  const tooLong = sanitizePatch({ prompt: { custom: 'x'.repeat(501) } })
   assert.equal(tooLong.ok, false)
   assert.match(tooLong.error, /prompt\.custom/)
+  assert.equal(sanitizePatch({ prompt: { custom: 'x'.repeat(500) } }).ok, true)
 })
 
 test('prompt 预览：按当前配置渲染人格块和用户模型块，并包含自定义补充', () => {

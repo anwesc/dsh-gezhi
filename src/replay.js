@@ -12,7 +12,7 @@ import { BOND, BOND_ACTIONS, MEND, MEND_LABELS, bondOffset, clampHeat, defaultBo
 import { isVisible, normalizeLinks, normalizeTags } from './memory.js'
 import { OBSERVATION, normalizeObservationKey } from './observations.js'
 import { mergeWorklog, worklogLimits } from './worklog.js'
-import { pageScope, eventScope } from './scope.js'
+import { pageScope, eventScope, parseTargetScope, scopeKeyOf } from './scope.js'
 
 export const STATE_VERSION = 2
 
@@ -34,6 +34,8 @@ export function emptyState() {
     bond: defaultBond(null),
     shifts: [],
     pages: {},
+    /** 用户自选的索引：scopeKey → { paths, at }；空/不存在 = 该范围照常自动挑 */
+    indexOverrides: {},
     observations: {},
     episodes: {},
     milestones: [],
@@ -360,11 +362,60 @@ export function applyEvent(state, event, opts = {}) {
       }
       break
     }
+    case 'unfold': {
+      // 把一条折叠摘要拆回它的来源：来源不再被它压着，摘要自己软删。
+      // 只解除仍然指向这条摘要的来源；后来又被折进别处的来源不动。
+      const path = typeof event.path === 'string' ? event.path : ''
+      const page = path ? state.pages[path] : null
+      if (!page || page.kind !== 'fold' || page.forgottenAt) return false
+      const restored = []
+      for (const sourcePath of page.sources ?? []) {
+        const source = state.pages[sourcePath]
+        if (!source || source.forgottenAt || source.supersededBy !== path) continue
+        source.supersededBy = null
+        restored.push(sourcePath)
+      }
+      if (!restored.length) return false
+      page.forgottenAt = event.at
+      page.forgottenWhy = typeof event.why === 'string' && event.why ? event.why.slice(0, 200) : '拆回来源'
+      break
+    }
     case 'forget': {
       const page = typeof event.path === 'string' ? state.pages[event.path] : null
       if (!page || page.forgottenAt) return false
       page.forgottenAt = event.at
       page.forgottenWhy = typeof event.why === 'string' ? event.why : null
+      break
+    }
+    case 'forget-scope': {
+      // 删掉某个范围当前的全部记忆（软删，事件可重放）；以后新记的还会出现。
+      const target = parseTargetScope(event.scope, event.workspace)
+      if (!target) return false
+      const why = typeof event.why === 'string' && event.why ? event.why.slice(0, 200) : '删除这个范围'
+      for (const page of Object.values(state.pages ?? {})) {
+        if (page.forgottenAt) continue
+        if (scopeKeyOf(pageScope(page, state.pages)) !== target.key) continue
+        page.forgottenAt = event.at
+        page.forgottenWhy = why
+      }
+      if (state.indexOverrides) delete state.indexOverrides[target.key]
+      break
+    }
+    case 'index-set': {
+      // 用户自选某个范围的索引：路径非空 = 保存自选；
+      // manual:true 时路径为空也保存成自选（清空索引，记忆还在）；否则空数组 = 恢复自动挑选。
+      const target = parseTargetScope(event.scope, event.workspace)
+      if (!target || !Array.isArray(event.paths)) return false
+      const overrides = state.indexOverrides ?? (state.indexOverrides = {})
+      const paths = []
+      for (const raw of event.paths) {
+        if (typeof raw !== 'string' || !raw || paths.includes(raw)) continue
+        paths.push(raw)
+        if (paths.length >= 24) break
+      }
+      if (event.paths.length && !paths.length) return false
+      if (paths.length || event.manual === true) overrides[target.key] = { paths, at: event.at }
+      else delete overrides[target.key]
       break
     }
     case 'pin': {
@@ -384,6 +435,7 @@ export function applyEvent(state, event, opts = {}) {
         state.traits = defaultTraits()
         state.mood = { ...baseline(state.traits), at: atMs, mode: 'focused' }
         state.pages = {}
+        state.indexOverrides = {}
         state.observations = {}
         state.milestones = []
         state.bond = defaultBond(null)

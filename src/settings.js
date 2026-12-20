@@ -15,6 +15,7 @@ import { dirname, join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 
 import { resolveDataDir } from './config.js'
+import { parseTargetScope } from './scope.js'
 
 /** 可配项白名单：类型、范围、（是否）重启生效。没列在这里的键，设置页改不了。 */
 export const EDITABLE = {
@@ -37,14 +38,12 @@ export const EDITABLE = {
   'bond.minDaysPerLevel': { type: 'number', min: 0, max: 365 },
   'prompt.maxChars': { type: 'number', min: 200, max: 8000 },
   'prompt.userMaxChars': { type: 'number', min: 0, max: 4000 },
-  'prompt.custom': { type: 'string', maxLength: 800 },
+  'prompt.custom': { type: 'string', maxLength: 500 },
   'userReview.enabled': { type: 'boolean' },
   'userReview.everyTurns': { type: 'number', min: 0, max: 500 },
   'userReview.idleMinutes': { type: 'number', min: 0, max: 1440 },
   'memory.halfLifeDays': { type: 'number', min: 1, max: 365 },
-  'memory.indexMaxLines': { type: 'number', min: 1, max: 20 },
   'memory.indexMaxChars': { type: 'number', min: 40, max: 4000 },
-  'memory.globalMaxLines': { type: 'number', min: 1, max: 20 },
   'memory.globalMaxChars': { type: 'number', min: 40, max: 4000 },
   'memory.strongThreshold': { type: 'number', min: 0.05, max: 1 },
   'memory.hideBelow': { type: 'number', min: 0, max: 0.99 },
@@ -97,6 +96,7 @@ export const RENAME_PATH = '/dsh-personality/rename'
 const SESSION_PATH = '/dsh-personality/session'
 const GRAPH_PATH = '/dsh-personality/graph'
 const USER_MODEL_PATH = '/dsh-personality/user-model'
+export const MEMORY_INDEX_PATH = '/dsh-personality/memory-index'
 const BODY_LIMIT_BYTES = 64 * 1024
 const isPlain = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 
@@ -587,6 +587,102 @@ export function installUserModelApi(ctx, { getModel, dropObservation, clearObser
       }
     }
     if (typeof host.effect === 'function') host.effect(mount, 'personality: user model api')
+    else mount()
+  })
+  return true
+}
+
+/**
+ * 注册记忆索引接口：`GET /dsh-personality/memory-index` 返回全局 + 各工作区的索引视图；
+ * POST 支持 `organize`（只整理指定范围，经 consolidation 落成 fold 事件）、
+ * `set-index`（用户自选该范围要进索引的页；manual:true 的空数组 = 清空自选索引，
+ * 不带 manual 的空数组 = 恢复自动）和
+ * `forget-scope`（删掉某个工作区的全部记忆）。都是事件，重放能重建。
+ */
+export function installMemoryApi(ctx, { getView, organize, setIndex, forgetScope, log } = {}) {
+  if (typeof ctx?.inject !== 'function' || typeof getView !== 'function') return false
+  const handle = async (request, response) => {
+    if (!isSameOrigin(request)) return sendJson(response, 403, { error: '来源不被信任（只允许本机）' })
+    const method = String(request?.method ?? 'GET').toUpperCase()
+    try {
+      if (method === 'GET') return sendJson(response, 200, { ok: true, ...getView() })
+      if (method === 'POST') {
+        const body = JSON.parse((await readBody(request)) || '{}')
+        const action = String(body?.action ?? '')
+        if (action !== 'organize' && action !== 'set-index' && action !== 'forget-scope') {
+          return sendJson(response, 400, { error: `不认识的操作：${JSON.stringify(action)}` })
+        }
+        const target = parseTargetScope(body?.scope, body?.workspace)
+        if (!target) {
+          if (String(body?.scope ?? '') === 'workspace' && !String(body?.workspace ?? '').trim()) {
+            return sendJson(response, 400, { error: '缺少 workspace：清理某个工作区时要说明是哪一个' })
+          }
+          return sendJson(response, 400, { error: 'scope 必须是 global 或 workspace，且 workspace 要合法' })
+        }
+        if (action === 'set-index') {
+          if (!Array.isArray(body?.paths)) return sendJson(response, 400, { error: 'paths 必须是数组' })
+          if (typeof setIndex !== 'function') {
+            return sendJson(response, 503, { ok: false, code: 'no-index-set', error: '当前没有可用的记忆索引设置功能', ...getView() })
+          }
+          const manual = body?.manual === true
+          setIndex(target, body.paths, manual)
+          const message = body.paths.length
+            ? '已保存自选索引'
+            : manual ? '已清空这个范围的索引，记忆还在' : '已恢复自动挑选'
+          return sendJson(response, 200, { ok: true, message, ...getView() })
+        }
+        if (action === 'forget-scope') {
+          if (target.scope !== 'workspace') {
+            return sendJson(response, 400, { error: '只能删除某个工作区的记忆；全局记忆请逐条删' })
+          }
+          if (typeof forgetScope !== 'function') {
+            return sendJson(response, 503, { ok: false, code: 'no-forget-scope', error: '当前没有可用的按工作区删除功能', ...getView() })
+          }
+          forgetScope(target)
+          return sendJson(response, 200, { ok: true, message: `已删除这个工作区的记忆，之后新记的还会出现`, ...getView() })
+        }
+        const scope = target.scope
+        const workspace = target.workspace
+        if (typeof organize !== 'function') {
+          return sendJson(response, 503, { ok: false, code: 'no-organize', error: '当前没有可用的记忆整理功能', ...getView() })
+        }
+        const result = await organize({ scope, workspace })
+        if (!result?.ok) {
+          const code = result?.code ?? 'failed'
+          const status = code === 'busy' ? 409 : code === 'invalid' ? 400 : code === 'no-model' ? 503 : 200
+          return sendJson(response, status, {
+            ok: false,
+            code,
+            error: result?.message ?? '整理失败',
+            message: result?.message ?? '整理失败',
+            ...getView(),
+          })
+        }
+        return sendJson(response, 200, { ok: true, message: result.message, result, ...getView() })
+      }
+      return sendJson(response, 405, { error: '不支持的方法' })
+    } catch (error) {
+      log?.warn?.(`[personality] 记忆索引请求失败：${error.message}`)
+      return sendJson(response, 400, { error: String(error?.message ?? error) })
+    }
+  }
+  ctx.inject(['webServer'], (host) => {
+    const server = host?.webServer
+    if (!server || typeof server.register !== 'function') {
+      log?.warn?.('[personality] webServer 不可用，记忆索引接口没挂上')
+      return
+    }
+    const mount = () => {
+      const dispose = server.register({ kind: 'exact', path: MEMORY_INDEX_PATH, handler: handle })
+      return () => {
+        try {
+          dispose?.()
+        } catch {
+          /* 宿主卸载时路由可能已经没了 */
+        }
+      }
+    }
+    if (typeof host.effect === 'function') host.effect(mount, 'personality: memory index api')
     else mount()
   })
   return true

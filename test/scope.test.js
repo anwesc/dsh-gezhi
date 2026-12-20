@@ -115,7 +115,8 @@ test('注入分两块：全局预算/工作区预算各自独立，标题不同�
     page('projects/legacy/a', { gist: '旧项目页', salience: 1 }),
   ].map((item) => [item.path, item]))
   const state = { pages }
-  const options = { strongThreshold: 0, hideBelow: 0, globalMaxLines: 2, globalMaxChars: 900, indexMaxLines: 2, indexMaxChars: 900 }
+  // 三条全局摘要共 48 字，80 字的预算只装得下两条
+  const options = { strongThreshold: 0, hideBelow: 0, globalMaxChars: 80, indexMaxChars: 900 }
   const a = memoryIndex(state, AT.getTime(), '', { ...options, workspace: WS_A })
   assert.equal(a.blocks.global.lines.length, 2)
   assert.equal(a.blocks.workspace.lines.length, 1)

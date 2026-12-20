@@ -110,14 +110,39 @@ test('client: 导出 name/inject，设置挂在左侧「插件」正下方的独
   assert.equal(chip.order, 100)
 })
 
-test('client: 五组设置覆盖全部界面字段且不重复，高级默认收起', () => {
+test('client: 设置分组覆盖全部界面字段且不重复，概览只读，高级默认收起', () => {
   const client = loadClient()
   const { groupOrder, advancedKeys, rowKeys } = client.__test
-  assert.deepEqual(groupOrder(), ['basic', 'proactive', 'memory', 'journal', 'advanced'])
+  assert.deepEqual(groupOrder(), ['overview', 'basic', 'userModel', 'memory', 'proactive', 'journal', 'advanced'])
+  const groups = client.__test.matchingGroups('')
+  const byId = Object.fromEntries(groups.map(group => [group.id, group]))
+  assert.deepEqual(byId.overview.rows, [], '概览页只放展示卡片，不放配置项')
+  assert.ok(byId.basic.rows.some(row => row.key === 'prompt.custom'))
+  assert.ok(!byId.basic.rows.some(row => row.key === 'prompt.userMaxChars'))
+  assert.ok(!byId.basic.rows.some(row => row.key === 'userName'), '默认称呼已挪到顶部名片，不再占页签设置项')
+  assert.ok(byId.userModel.rows.some(row => row.key === 'prompt.userMaxChars'))
+  assert.ok(byId.userModel.rows.some(row => row.key === 'userReview.everyTurns'))
+  assert.ok(byId.memory.rows.some(row => row.key === 'memory.nudgeEnabled'))
+  assert.ok(byId.memory.rows.some(row => row.key === 'memory.gateEnabled'))
+  assert.ok(byId.memory.rows.some(row => row.key === 'memory.indexMaxChars'), '索引字数应该放回记忆页签主区')
+  assert.ok(byId.memory.rows.some(row => row.key === 'memory.globalMaxChars'), '全局索引字数应该放回记忆页签主区')
+  assert.ok(byId.memory.rows.some(row => row.key === 'distill.enabled'), '自动巩固属于记忆页签')
+  assert.ok(byId.memory.rows.some(row => row.key === 'basis.enabled'), '依据核对属于记忆页签')
+  assert.ok(!byId.journal.rows.some(row => row.key.startsWith('distill.') || row.key.startsWith('basis.')),
+    '自动巩固和依据核对不该留在日记与同步下')
+  assert.deepEqual(byId.proactive.rows.map(row => row.key).filter(key => !key.startsWith('proactive.')), [])
   const advanced = client.__test.matchingGroups('').at(-1)
   assert.equal(advanced.open, false)
   assert.deepEqual(advanced.rows.map(row => row.key), advancedKeys())
   assert.ok(advancedKeys().includes('memory.strongThreshold'))
+  assert.ok(advancedKeys().includes('prompt.maxChars'), '注入上限应该在高级设置里')
+  assert.ok(!advancedKeys().includes('memory.indexMaxChars'), '索引字数预算是主设置，不该只在高级设置里')
+  assert.ok(!advancedKeys().includes('memory.globalMaxChars'))
+  assert.ok(!advancedKeys().includes('distill.enabled'), '自动巩固的主开关放回记忆页签')
+  assert.ok(!advancedKeys().includes('basis.enabled'), '依据核对的主开关放回记忆页签')
+  assert.ok(advanced.rows.every(row => row.advanced), '高级设置里只该有标了 advanced 的项')
+  assert.deepEqual([...new Set(advanced.rows.map(row => row.section))],
+    ['基本', '心情', '注入', '记忆索引', '写记忆提醒', '对话检索', '整理旧记忆', '主动开口', '日记与同步'])
   const keys = rowKeys()
   assert.deepEqual(keys.sort(), Object.keys(EDITABLE).filter(key => key !== 'deviceId').sort())
   assert.ok(!keys.includes('memory.foldMaxPrompts'), '整理提醒上限应该删掉')
@@ -204,6 +229,30 @@ test('client: 名片默认折叠详情，首次命名前不提供改名', () => 
   assert.deepEqual([0, 1, null].map(moodPercent), [0, 100, null])
   for (const value of ['  ', '鱼\n鱼', '🐟'.repeat(33)]) assert.ok(nameError(value))
   assert.equal(nameError('🐟'.repeat(32)), '')
+})
+
+test('client: 称呼控件低调嵌在顶部名片里，设置页文案不再写死「老大」', () => {
+  const client = loadClient()
+  let input = null
+  const changes = []
+  const card = client.__test.PersonaCard({
+    status: { phase: 'active', name: '小鱼' }, draftName: null, userName: '阿明',
+    setUserName: (value) => changes.push(value),
+  })
+  walkTree(card, (node) => { if (node.props?.id === 'personality-userName') input = node })
+  assert.ok(input, '名片里应该有对用户的称呼输入框')
+  assert.equal(input.props.value, '阿明')
+  assert.equal(input.props.placeholder, '用户')
+  input.props.onChange({ target: { value: '小周' } })
+  assert.deepEqual(changes, ['小周'])
+  assert.match(JSON.stringify(card), /对用户的称呼/)
+  assert.match(JSON.stringify(card), /称呼你/, '名片里用更自然的「称呼你」作标签')
+  assert.doesNotMatch(JSON.stringify(card), /seed|兜底/, '不再把内部说法摊在用户面前')
+  assert.deepEqual(client.__test.changesOf({ userName: '老大' }, { userName: '小周' }),
+    { count: 1, patch: { userName: '小周' } }, '挪出页签后仍能检出未保存的称呼改动')
+
+  const source = readFileSync(join(ROOT, 'client', 'client.js'), 'utf8')
+  assert.doesNotMatch(source, /老大/, '设置页里给用户看的文案应该统一用「用户」')
 })
 
 test('client: 改名只提交名字，按服务端返回值更新，失败保留草稿', async () => {
@@ -307,7 +356,7 @@ test('client: 自定义补充是全宽多行输入，可恢复默认', () => {
   const group = matchingGroups('prompt.custom')[0]
   const row = group.rows.find((item) => item.key === 'prompt.custom')
   assert.equal(row.kind, 'textarea')
-  assert.equal(row.maxLength, 800)
+  assert.equal(row.maxLength, 500)
   assert.equal(row.rows, 4)
 
   const changed = []
@@ -316,7 +365,7 @@ test('client: 自定义补充是全宽多行输入，可恢复默认', () => {
   const [control, unit, reset] = view.children[1].children
   assert.equal(control.type, 'textarea')
   assert.equal(control.props.value, '先给结论')
-  assert.equal(control.props.maxLength, 800)
+  assert.equal(control.props.maxLength, 500)
   assert.equal(control.props.rows, 4)
   assert.ok(control.props.placeholder.length > 0)
   assert.equal(unit, null)
@@ -355,8 +404,454 @@ test('client: 提示词预览默认折叠，展开后显示人格块与用户模
   const body = expanded.children[1]
   const blocks = body.children[0].children
   assert.equal(blocks.length, 2)
-  assert.equal(blocks[0].children[0].children[0], '人格块（每轮注入）')
+  assert.equal(blocks[0].children[0].children[0].children[0], '人格块（每轮注入）')
   assert.equal(blocks[0].children[1].children[0], '人格内容')
-  assert.equal(blocks[1].children[0].children[0], '用户模型块（关于老大）')
+  assert.equal(blocks[1].children[0].children[0].children[0], '用户模型块（关于用户）')
   assert.equal(blocks[1].children[1].children[0], '（当前不会注入）')
+})
+
+test('client: 提示词预览展开后按人格块组成逐块显示字数与裁剪状态', () => {
+  const createElement = (type, props, ...children) => ({ type, props: props ?? {}, children })
+  const react = {
+    createElement,
+    Fragment: 'Fragment',
+    useState: () => [true, () => {}],
+    useMemo: (factory) => factory(),
+    useRef: (value) => ({ current: value }),
+    useEffect() {},
+    useLayoutEffect() {},
+    useCallback: (fn) => fn,
+  }
+  const preview = {
+    persona: '人格内容\n【用户补充】\n补充',
+    user: '用户内容',
+    budget: {
+      persona: {
+        maxChars: 400,
+        used: 8,
+        originalChars: 200,
+        hardTruncated: false,
+        parts: [
+          { key: 'core', label: '底线与人格', chars: 8, kept: true, text: '底线原文', keptText: '底线内容', keptChars: 8 },
+          { key: 'memory', label: '记忆索引', chars: 12, kept: false, text: '记忆原文', keptText: '', keptChars: 0 },
+        ],
+        custom: { maxChars: 500, used: 2, originalChars: 2, truncated: false, text: '补充' },
+      },
+      user: { maxChars: 400, used: 4, originalChars: 4, truncated: false },
+    },
+  }
+  const expanded = loadClient({ react }).__test.PromptPreviewCard({ preview })
+  const body = expanded.children[1]
+  assert.equal(body.children.length, 2, '有预算时正文分预算面板和逐块文本')
+  const panel = body.children[0]
+  const json = JSON.stringify(panel)
+  assert.match(json, /注入预算/)
+  assert.match(json, /人格块 8 \/ 400 字/)
+  assert.match(json, /用户模型 4 \/ 400 字/)
+  assert.match(json, /用户补充 2 \/ 500 字/)
+  assert.match(json, /超过上限：这份预览会整块裁掉 记忆索引 12 字。/)
+  assert.match(json, /先整块丢：提醒 → 旧情节 → 记忆索引/)
+  assert.match(json, /不含每轮动态加入的历史召回、旧情节和提醒/)
+  assert.doesNotMatch(json, /这份预览的组成/)
+
+  const blocks = body.children[1].children
+  assert.equal(blocks.length, 4, '人格块拆成 core / memory 两块，另加用户补充和用户模型块')
+  const [coreBlock, memoryBlock, customBlock, userBlock] = blocks
+  assert.equal(coreBlock.children[0].children[0].children[0], '底线与人格')
+  assert.equal(coreBlock.children[0].children[1].children[0], '8 字')
+  assert.equal(coreBlock.children[1].children[0], '底线内容')
+  assert.equal(memoryBlock.children[0].children[0].children[0], '记忆索引')
+  assert.equal(memoryBlock.children[0].children[1].children[0], '12 字 · 已裁')
+  assert.equal(memoryBlock.children[1].children[0], '记忆原文')
+  assert.equal(memoryBlock.children[1].props.style.opacity, 0.55)
+  assert.equal(customBlock.children[0].children[0].children[0], '用户补充')
+  assert.equal(customBlock.children[0].children[1].children[0], '2 / 500 字')
+  assert.equal(customBlock.children[1].children[0], '补充')
+  assert.equal(userBlock.children[0].children[1].children[0], '4 / 400 字')
+
+  const hard = loadClient({ react }).__test.PromptPreviewCard({
+    preview: {
+      ...preview,
+      budget: {
+        ...preview.budget,
+        persona: {
+          ...preview.budget.persona,
+          hardTruncated: true,
+          used: 8,
+          parts: [{
+            key: 'core', label: '底线与人格', chars: 8, kept: true,
+            text: '原始底线原文', keptText: '底线原文…', keptChars: 5,
+          }],
+        },
+      },
+    },
+  })
+  const hardJson = JSON.stringify(hard)
+  assert.match(hardJson, /已把「底线与人格」硬截到 8 字/)
+  assert.match(hardJson, /末尾加「…」/)
+  assert.match(hardJson, /保留 5 \/ 8 字 · 已硬截/)
+  assert.match(hardJson, /底线原文…/)
+
+  const offAndTruncated = loadClient({ react }).__test.PromptPreviewCard({
+    preview: {
+      ...preview,
+      budget: {
+        ...preview.budget,
+        user: { maxChars: 0, used: 0, originalChars: 0, truncated: false },
+        persona: {
+          ...preview.budget.persona,
+          parts: [{ key: 'core', label: '底线与人格', chars: 8, kept: true }],
+          custom: { maxChars: 500, used: 500, originalChars: 520, truncated: true },
+        },
+      },
+    },
+  })
+  const offJson = JSON.stringify(offAndTruncated)
+  assert.match(offJson, /用户模型 已关/)
+  assert.match(offJson, /用户补充 500 \/ 500 字 · 已截断/)
+  assert.match(offJson, /未触发裁剪，余量 392 字/)
+})
+
+test('client: 信息卡各归其位：概览只读，用户模型卡与记忆健康卡回到各自页签', () => {
+  const { GroupCards, PromptPreviewCard, UserModelCard, GraphCard, HealthCard, groupOrder, cardsGoFirst } = loadClient().__test
+
+  const overview = GroupCards({ groupId: 'overview', snapshot: { preview: { persona: '人格内容' } }, wide: true })
+  assert.equal(overview.type, 'Fragment')
+  assert.deepEqual(overview.children.map((item) => item.type), [PromptPreviewCard, GraphCard])
+  assert.equal(overview.children[0].props.defaultOpen, true, '宽屏概览默认展开提示词预览')
+  const narrowOverview = GroupCards({ groupId: 'overview', snapshot: { preview: { persona: '人格内容' } }, wide: false })
+  assert.equal(narrowOverview.children[0].props.defaultOpen, false, '窄屏预览保持折叠，别挡住下面的设置')
+
+  const userModel = GroupCards({ groupId: 'userModel', snapshot: {} })
+  assert.equal(userModel.type, UserModelCard, '用户模型卡回到用户模型页签')
+  assert.equal(cardsGoFirst('userModel'), true, '用户模型卡在用户模型页签的设置项上方')
+
+  const memory = GroupCards({ groupId: 'memory', snapshot: { status: { health: null } } })
+  assert.equal(memory.type, HealthCard, '记忆健康卡回到记忆页签；图谱留在概览')
+  assert.equal(memory.props.health, null)
+  assert.equal(cardsGoFirst('memory'), true, '记忆健康卡在记忆页签的设置项上方')
+
+  for (const id of groupOrder()) {
+    if (id === 'overview' || id === 'userModel' || id === 'memory') continue
+    assert.equal(GroupCards({ groupId: id, snapshot: {} }), null, `${id} 分组不该挂信息卡`)
+  }
+})
+
+/**
+ * 给需要「展开后」视图的卡片用：按 useState 调用顺序喂状态，setter 是空函数。
+ * 只改写 state 的组件用这个就够，副作用（useEffect）仍不跑。
+ */
+function reactWithStates(states) {
+  let index = 0
+  const createElement = (type, props, ...children) => ({ type, props: props ?? {}, children })
+  return {
+    createElement,
+    Fragment: 'Fragment',
+    useState: (initial) => {
+      const value = states[index]
+      index += 1
+      return [value === undefined ? (typeof initial === 'function' ? initial() : initial) : value, () => {}]
+    },
+    useMemo: (factory) => factory(),
+    useRef: (value) => ({ current: value }),
+    useEffect() {},
+    useLayoutEffect() {},
+    useCallback: (fn) => fn,
+  }
+}
+
+function walkTree(node, visit) {
+  if (Array.isArray(node)) {
+    for (const item of node) walkTree(item, visit)
+    return
+  }
+  if (!node || typeof node !== 'object') return
+  visit(node)
+  for (const child of node.children ?? []) walkTree(child, visit)
+}
+
+test('client: 记忆健康展开后显示各范围索引，点「整理」只提交那个工作区', async () => {
+  const health = { score: 82, grade: 'B', checks: [], freshness: {}, size: { pages: 3, observations: 2, chars: 999 }, stale: [] }
+  const view = {
+    scopes: [
+      { key: 'global', scope: 'global', workspace: null, label: '全局', pages: 1, candidates: 1, omitted: 0,
+        budget: { lines: 6, chars: 600 }, entries: [{ path: 'notes/global', text: '全局要点', via: 'strong' }] },
+      { key: 'workspace:ws1', scope: 'workspace', workspace: 'ws1', label: '项目甲', pages: 2, candidates: 0, omitted: 1, legacy: true,
+        budget: { lines: 8, chars: 900 }, entries: [] },
+    ],
+    total: { scopes: 2, pages: 3, lines: 1, candidates: 1, omitted: 1 },
+  }
+  const calls = []
+  let changed = 0
+  const client = loadClient({
+    react: reactWithStates([true, view, '', false, '', '', '']),
+    fetchImpl: async (url, opts) => {
+      calls.push([url, opts])
+      return { ok: true, status: 200, json: async () => ({ ...view, ok: true, message: '整理好了', scopes: view.scopes }) }
+    },
+  })
+  const tree = client.__test.HealthCard({ health, onChanged: () => { changed += 1 } })
+  const text = JSON.stringify(tree)
+  assert.match(text, /记忆索引/)
+  assert.match(text, /全局 \+ 当前工作区/)
+  assert.match(text, /全局要点/)
+  assert.match(text, /稳固/)
+  assert.match(text, /项目甲/)
+  assert.match(text, /旧目录名/)
+  assert.match(text, /排队 1/)
+  assert.match(text, /共 2 个范围/)
+  assert.match(text, /1 条 · 4\/600 字/)
+
+  const organizeButtons = []
+  walkTree(tree, (node) => {
+    if (node.type === 'button' && node.children?.[0] === '整理') organizeButtons.push(node)
+  })
+  assert.equal(organizeButtons.length, 2, '每个范围一个整理按钮')
+  assert.equal(organizeButtons[1].props.disabled, false)
+  organizeButtons[1].props.onClick()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0][0], '/dsh-personality/memory-index')
+  assert.equal(calls[0][1].method, 'POST')
+  assert.deepEqual(JSON.parse(calls[0][1].body), { action: 'organize', scope: 'workspace', workspace: 'ws1' })
+  assert.equal(changed, 1, '整理成功后刷新体检快照')
+})
+
+test('client: 用户模型展开后是统计块 + 带原话的观察卡 + 关联记忆页', () => {
+  const model = {
+    counts: { observations: 2, confident: 1, pages: 1 },
+    observations: [
+      { key: '作息', value: '早上写代码', confidence: 0.8, evidence: '我早上写代码', count: 3,
+        history: [{ value: '夜里写代码', at: '2026-12-19T10:00:00+08:00' }] },
+      { key: '口味', value: '吃得淡', confidence: 0.2, evidence: '', count: 0 },
+    ],
+    pages: [{ path: 'notes/a', title: '标题A', gist: '要点A' }],
+  }
+  const client = loadClient({ react: reactWithStates([model, '', '', '', true, '', '']) })
+  const tree = client.__test.UserModelCard()
+  const text = JSON.stringify(tree)
+  assert.match(text, /条观察/)
+  assert.match(text, /条较确定/)
+  assert.match(text, /条记忆页/)
+  assert.match(text, /较确定/)
+  assert.match(text, /待确认/)
+  assert.match(text, /原话：“我早上写代码”/)
+  assert.match(text, /没有留下原话/)
+  assert.match(text, /更新过 1 次/)
+  assert.match(text, /旧值：夜里写代码/)
+  assert.match(text, /标题A/)
+  assert.match(text, /要点A/)
+  // 展开态默认没有搜索框（两条观察，不到 5 条）
+  assert.doesNotMatch(text, /"type":"search"/)
+
+  // 单条删除：完整文字 + 红色危险样式（观察两条、关联页一条）。
+  const deleteButtons = []
+  walkTree(tree, (node) => {
+    if (node.type === 'button' && node.children?.[0] === '删除') deleteButtons.push(node)
+  })
+  assert.equal(deleteButtons.length, 3)
+  for (const button of deleteButtons) {
+    assert.notEqual(button.props.style.color, 'inherit')
+    assert.match(button.props.style.color, /error-primary/)
+  }
+})
+
+test('client: 整理返回 200 但 ok:false 时仍把提示显示出来', async () => {
+  const health = { score: 82, grade: 'B', checks: [], freshness: {}, size: { pages: 0, observations: 0, chars: 0 }, stale: [] }
+  const view = {
+    scopes: [
+      { key: 'global', scope: 'global', workspace: null, label: '全局', pages: 1, candidates: 0, omitted: 0,
+        budget: { lines: 6, chars: 600 }, entries: [] },
+    ],
+    total: { scopes: 1, pages: 1, lines: 0, candidates: 0, omitted: 0 },
+  }
+  let notice = ''
+  let index = 0
+  const states = [true, view, '', false, '', '', '']
+  const createElement = (type, props, ...children) => ({ type, props: props ?? {}, children })
+  const react = {
+    createElement,
+    Fragment: 'Fragment',
+    useState: () => {
+      const at = index
+      index += 1
+      return [states[at], (value) => { if (at === 5) notice = value }]
+    },
+    useMemo: (factory) => factory(),
+    useRef: (value) => ({ current: value }),
+    useEffect() {},
+    useLayoutEffect() {},
+    useCallback: (fn) => fn,
+  }
+  const client = loadClient({
+    react,
+    fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({
+      ...view, ok: false, code: 'empty', error: '没得整理', message: '没得整理',
+    }) }),
+  })
+  const tree = client.__test.HealthCard({ health })
+  let button = null
+  walkTree(tree, (node) => {
+    if (node.type === 'button' && node.children?.[0] === '整理') button = node
+  })
+  assert.ok(button)
+  button.props.onClick()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.equal(notice, '没得整理')
+})
+
+function viewWithChoices() {
+  return {
+    scopes: [
+      {
+        key: 'global', scope: 'global', workspace: null, label: '全局', pages: 1, candidates: 1, omitted: 0, manual: false,
+        budget: { chars: 600 }, usedChars: 4, entries: [{ path: 'notes/global', text: '全局要点', via: 'strong' }],
+        choices: [{ path: 'notes/global', title: '全局标题', gist: '全局要点', selected: true }],
+      },
+      {
+        key: 'workspace:ws1', scope: 'workspace', workspace: 'ws1', label: '项目甲', pages: 2, candidates: 2, omitted: 0, manual: true,
+        budget: { chars: 900 }, usedChars: 6,
+        entries: [{ path: 'notes/a2', text: '工作区要点', via: 'manual', linked: false }],
+        choices: [
+          { path: 'notes/a1', title: '标题A1', gist: '要点A1', selected: false },
+          { path: 'notes/a2', title: '标题A2', gist: '要点A2', selected: true },
+        ],
+      },
+    ],
+    total: { scopes: 2, pages: 3, lines: 2, candidates: 3, omitted: 0 },
+  }
+}
+
+test('client: 记忆索引自选编辑与保存：列出可选页、按勾选顺序提交 set-index、可恢复自动', async () => {
+  const health = { score: 82, grade: 'B', checks: [], freshness: {}, size: { pages: 3, observations: 0, chars: 0 }, stale: [] }
+  const view = viewWithChoices()
+  const calls = []
+  const client = loadClient({
+    react: reactWithStates([true, view, '', false, '', '', '', 'workspace:ws1', ['notes/a2'], false, '']),
+    fetchImpl: async (url, opts) => {
+      calls.push([url, opts])
+      return { ok: true, status: 200, json: async () => ({ ...view, ok: true, message: '已保存自选索引' }) }
+    },
+  })
+  const tree = client.__test.HealthCard({ health, onChanged: () => {} })
+  const text = JSON.stringify(tree)
+  assert.match(text, /自选/)
+  assert.match(text, /保存自选/)
+  assert.match(text, /恢复自动/)
+  assert.match(text, /已选 1 \/ 2 页/)
+  assert.match(text, /标题A1/)
+  assert.match(text, /要点A1/)
+  const boxes = []
+  const buttons = new Map()
+  walkTree(tree, (node) => {
+    if (node.type === 'input' && node.props.type === 'checkbox') boxes.push(node)
+    if (node.type === 'button') {
+      const label = node.children?.[0]
+      if (!buttons.has(label)) buttons.set(label, [])
+      buttons.get(label).push(node)
+    }
+  })
+  assert.equal(boxes.length, 2, '只编辑这个工作区，可选页只来自该范围的 choices')
+  assert.equal(boxes[0].props.checked, false)
+  assert.equal(boxes[1].props.checked, true)
+
+  buttons.get('保存自选')[0].props.onClick()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.deepEqual(JSON.parse(calls[0][1].body), {
+    action: 'set-index', scope: 'workspace', workspace: 'ws1', paths: ['notes/a2'], manual: true,
+  })
+
+  buttons.get('恢复自动')[0].props.onClick()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.deepEqual(JSON.parse(calls[1][1].body), {
+    action: 'set-index', scope: 'workspace', workspace: 'ws1', paths: [],
+  })
+})
+
+test('client: 打开自选时先勾上当前索引的页，取消勾选保存即可移出索引', async () => {
+  const health = { score: 82, grade: 'B', checks: [], freshness: {}, size: { pages: 3, observations: 0, chars: 0 }, stale: [] }
+  const view = viewWithChoices()
+  view.scopes[0].pickedPaths = ['notes/global']
+  const states = [true, view, '', false, '', '', '', '', [], false, '']
+  let index = 0
+  const setters = {}
+  const createElement = (type, props, ...children) => ({ type, props: props ?? {}, children })
+  const react = {
+    createElement,
+    Fragment: 'Fragment',
+    useState: (initial) => {
+      const at = index
+      index += 1
+      const value = states[at] === undefined ? (typeof initial === 'function' ? initial() : initial) : states[at]
+      return [value, (next) => { setters[at] = next }]
+    },
+    useMemo: (factory) => factory(),
+    useRef: (value) => ({ current: value }),
+    useEffect() {},
+    useLayoutEffect() {},
+    useCallback: (fn) => fn,
+  }
+  const client = loadClient({ react })
+  const tree = client.__test.HealthCard({ health })
+  let edit = null
+  walkTree(tree, (node) => {
+    if (node.type === 'button' && node.children?.[0] === '自选') edit = edit ?? node
+  })
+  assert.ok(edit)
+  edit.props.onClick()
+  assert.equal(setters[7], 'global', '点自选会打开该范围的编辑器')
+  assert.deepEqual(setters[8], ['notes/global'], '草稿默认带入当前进索引的页，而不是空选')
+})
+
+test('client: 自选全部取消后可点「清空索引」，提交 manual 空数组（不是恢复自动）', async () => {
+  const health = { score: 82, grade: 'B', checks: [], freshness: {}, size: { pages: 3, observations: 0, chars: 0 }, stale: [] }
+  const view = viewWithChoices()
+  const calls = []
+  const client = loadClient({
+    react: reactWithStates([true, view, '', false, '', '', '', 'global', [], false, '']),
+    fetchImpl: async (url, opts) => {
+      calls.push([url, opts])
+      return { ok: true, status: 200, json: async () => ({ ...view, ok: true, message: '已清空这个范围的索引，记忆还在' }) }
+    },
+  })
+  const tree = client.__test.HealthCard({ health, onChanged: () => {} })
+  assert.match(JSON.stringify(tree), /清空索引/)
+  let button = null
+  walkTree(tree, (node) => {
+    if (node.type === 'button' && node.children?.[0] === '清空索引') button = node
+  })
+  assert.ok(button)
+  button.props.onClick()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.equal(calls.length, 1)
+  assert.deepEqual(JSON.parse(calls[0][1].body), {
+    action: 'set-index', scope: 'global', paths: [], manual: true,
+  })
+})
+
+test('client: 只有工作区行有「删除」，二次确认后才提交 forget-scope', async () => {
+  const health = { score: 82, grade: 'B', checks: [], freshness: {}, size: { pages: 3, observations: 0, chars: 0 }, stale: [] }
+  const view = viewWithChoices()
+  const calls = []
+  const client = loadClient({
+    react: reactWithStates([true, view, '', false, '', '', '', '', [], false, 'workspace:ws1']),
+    fetchImpl: async (url, opts) => {
+      calls.push([url, opts])
+      return { ok: true, status: 200, json: async () => ({ ...view, ok: true, message: '已删除这个工作区的记忆' }) }
+    },
+  })
+  const tree = client.__test.HealthCard({ health, onChanged: () => {} })
+  const text = JSON.stringify(tree)
+  assert.match(text, /删除「项目甲」的 2 页记忆/)
+  let deleteButtons = 0
+  let confirmButton = null
+  walkTree(tree, (node) => {
+    if (node.type === 'button' && node.children?.[0] === '删除') deleteButtons += 1
+    if (node.type === 'button' && node.children?.[0] === '确认删除') confirmButton = node
+  })
+  assert.equal(deleteButtons, 1, '全局行没有整范围删除按钮')
+  assert.ok(confirmButton)
+  confirmButton.props.onClick()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.deepEqual(JSON.parse(calls[0][1].body), { action: 'forget-scope', scope: 'workspace', workspace: 'ws1' })
 })

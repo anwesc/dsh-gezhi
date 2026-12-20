@@ -4,7 +4,8 @@
  * 只看重放后的状态，不读盘、不发请求——所以设置页每刷新一次就是最新的，
  * 和 dsh-memory lint 那些事后脚本不同，这里没有「跑没跑过」的问题。
  */
-import { MEMORY, isVisible, memoryIndex, memoryStats, strengthOf } from './memory.js'
+import { MEMORY, isVisible, memoryStats, strengthOf } from './memory.js'
+import { buildMemoryView } from './memoryView.js'
 import { observationList } from './observations.js'
 
 export const HEALTH = {
@@ -54,17 +55,21 @@ export function buildHealth(state, nowMs = Date.now(), options = {}) {
   }
 
   // 1) 索引是不是被塞满了 —— 塞满说明该折叠了，不然每轮都在挤预算。
-  // 健康检查看全库：全局 + 所有工作区一起算，不因当前在哪个目录而变化
-  const index = memoryIndex(state, nowMs, '', { ...memory, scope: 'all' })
-  // 行数刚好用满不算问题；有「同样够格」的页被挤掉才值得提醒。
-  const indexHidden = Math.max(0, (index.candidates ?? index.lines.length) - index.lines.length)
+  // 健康检查看全库，但每个范围各算各的预算（和「记忆索引」视图一致）。
+  const view = buildMemoryView(state, nowMs, { memory })
+  // 预算刚好用满不算问题；有「同样够格」的页被挤掉才值得提醒。
+  const indexHidden = view.total.omitted
   const queueWarn = Math.max(1, Number(memory.indexQueueWarn ?? HEALTH.indexQueueWarn))
   checks.push({
     id: 'index',
     label: '索引预算',
     ok: indexHidden <= queueWarn,
     detail: (() => {
-      const total = `全局 ${index.blocks.global.lines.length}/${memory.globalMaxLines} 行 + 工作区 ${index.blocks.workspace.lines.length}/${memory.indexMaxLines} 行`
+      const globalScope = view.scopes.find((item) => item.scope === 'global')
+      const workspaces = view.scopes.filter((item) => item.scope === 'workspace')
+      const globalChars = globalScope?.usedChars ?? 0
+      const workspaceChars = workspaces.reduce((sum, item) => sum + item.usedChars, 0)
+      const total = `全局 ${globalChars}/${memory.globalMaxChars} 字 + ${workspaces.length} 个工作区 ${workspaceChars}/${workspaces.length * memory.indexMaxChars} 字`
       return indexHidden === 0
         ? `索引够格的都在里面（${total}）。`
         : indexHidden <= queueWarn

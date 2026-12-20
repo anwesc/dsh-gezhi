@@ -25,6 +25,7 @@ window.__ModuleLoader__.load({
     const NS = 'dsh-personality'
     const API = '/dsh-personality/config'
     const SESSION_API = '/dsh-personality/session'
+    const MEMORY_INDEX_API = '/dsh-personality/memory-index'
 
     // 配色全部吃宿主主题变量（--dsw-alias-*），深浅主题自动切换；fallback 只兜底老版本。
     // 玻璃底用当前文字色低透明度叠加，不依赖在透明/壁纸外观下会发虚的 bg-base。
@@ -66,7 +67,6 @@ window.__ModuleLoader__.load({
         open: true,
         rows: [
           { key: 'enabled', kind: 'switch', label: '启用人格', hint: '关掉后不再注入人格，也不记事件', restart: true },
-          { key: 'userName', kind: 'text', label: '默认称呼', hint: '怎么称呼用户；seed 时问到的称呼优先，这里只是兜底', placeholder: '老大' },
           { key: 'debug', kind: 'switch', label: '调试日志', hint: '把每条事件写进宿主日志，排查用', advanced: true },
         ],
       },
@@ -93,12 +93,6 @@ window.__ModuleLoader__.load({
           { key: 'worklog.minActions', kind: 'number', label: '至少几步才记', hint: '少于这个数的当作查询或闲聊，不占记忆', unit: '步', min: 1, max: 12, step: 1 },
           { key: 'episode.enabled', kind: 'switch', label: '情节', hint: '把连续的一段对话归纳成一条摘要（切段看间隔和话题），只存摘要不存全文', restart: true },
           { key: 'episode.gapMinutes', kind: 'number', label: '隔多久算另一段', hint: '相邻两条消息超过这个间隔就封上一段', unit: '分钟', min: 1, max: 240, step: 1 },
-          { key: 'distill.enabled', kind: 'switch', label: '自动巩固', hint: '安静下来后，把放冷了的旧记忆压成一条摘要（用的是宿主当前默认模型，会花一点额度）', restart: true, advanced: true },
-          { key: 'distill.idleMinutes', kind: 'number', label: '安静多久才动手', hint: '回合结束后超过这个时间没新动静才跑一次', unit: '分钟', min: 1, max: 240, step: 1, advanced: true },
-          { key: 'distill.maxPerDay', kind: 'number', label: '一天最多几次', hint: '0 表示不在后台跑，只在对话里手动整理', min: 0, max: 10, step: 1, advanced: true },
-          { key: 'basis.enabled', kind: 'switch', label: '依据核对', hint: '挂了代码位置的记忆，定时看看还成不成立', restart: true, advanced: true },
-          { key: 'basis.checkMinutes', kind: 'number', label: '多久查一次', hint: '0 表示不在后台查', unit: '分钟', min: 0, max: 1440, step: 30, advanced: true },
-          { key: 'basis.maxReviews', kind: 'number', label: '每次复核几条', hint: '查出来变了的，交给模型判留还是丢；0 表示只标记不复核', min: 0, max: 5, step: 1, advanced: true },
           { key: 'journal.pullTimeoutMs', kind: 'number', label: '同步超时', hint: 'git 拉取最多等多久', unit: '毫秒', min: 1000, max: 300000, step: 1000, advanced: true },
         ],
       },
@@ -126,9 +120,8 @@ window.__ModuleLoader__.load({
         title: '注入',
         hint: '每轮塞进 system prompt 的那段人格文本。',
         rows: [
-          { key: 'prompt.maxChars', kind: 'number', label: '注入上限', hint: '超过就截断，宁短勿长', unit: '字符', min: 200, max: 8000, step: 100 },
-          { key: 'prompt.userMaxChars', kind: 'number', label: '用户模型上限', hint: '用户模型的观察单独一块，0 表示关掉', unit: '字符', min: 0, max: 4000, step: 50 },
-          { key: 'prompt.custom', kind: 'textarea', rows: 4, maxLength: 800, label: '自定义补充', hint: '每轮附在人格块最后，最多 800 字；单独预算，不占「注入上限」。写现有设置没覆盖的长期要求：语气、称呼、表达习惯等。', placeholder: '例：回答先给结论；别用语气词堆情绪；不确定就直说。' },
+          { key: 'prompt.maxChars', kind: 'number', label: '注入上限', hint: '人格块每轮的总字数预算；超了先丢提醒和旧情节，再丢索引、召回和说话方式，最后才硬截底线与人格。裁剪明细见「概览 → 当前提示词预览」。', unit: '字符', min: 200, max: 8000, step: 100, advanced: true },
+          { key: 'prompt.custom', kind: 'textarea', rows: 4, maxLength: 500, label: '自定义补充', hint: '每轮附在人格块最后，最多 500 字；超出 500 字末尾截断。单独预算，不占「注入上限」。写现有设置没覆盖的长期要求：语气、称呼、表达习惯等。', placeholder: '例：回答先给结论；别用语气词堆情绪；不确定就直说。' },
         ],
       },
       {
@@ -136,21 +129,27 @@ window.__ModuleLoader__.load({
         title: '用户模型整理',
         hint: '每 N 轮或空闲 M 分钟后，从最近对话里挑 0–3 条有用户原话的观察；第一次是低置信度，同一标签被不同原话再次支持才升级。每次最多 3 条、每天最多 2 次自动整理。',
         rows: [
-          { key: 'userReview.enabled', kind: 'switch', label: '自动整理观察', hint: '开着才会按轮次/空闲自动跑；关掉后仍可在「用户模型」卡片里手动点「整理一次」' },
+          { key: 'userReview.enabled', kind: 'switch', label: '自动整理观察', hint: '开着才会按轮次/空闲自动跑；关掉后仍可在「用户模型」页签的用户模型卡片里手动点「整理一次」' },
           { key: 'userReview.everyTurns', kind: 'number', label: '每多少轮', hint: '距上次整理又聊了这么多轮就整理一次；0 表示不按轮次', unit: '轮', min: 0, max: 500, step: 1 },
           { key: 'userReview.idleMinutes', kind: 'number', label: '空闲多久后', hint: '对话安静这么久后整理一次；0 表示不按空闲', unit: '分钟', min: 0, max: 1440, step: 1 },
         ],
       },
       {
+        id: 'userModel',
+        title: '用户模型',
+        hint: '「对用户的观察」单独成块注入，有自己的一份字数预算，和人格块分开算。',
+        rows: [
+          { key: 'prompt.userMaxChars', kind: 'number', label: '用户模型上限', hint: '观察与用户记忆的注入总长度；超出末尾硬截并加「…」；0 表示关掉', unit: '字符', min: 0, max: 4000, step: 50 },
+        ],
+      },
+      {
         id: 'index',
         title: '记忆索引',
-        hint: '每轮只带一小段目录：重要的常驻，不重要的自己淡出。',
+        hint: '每轮只带一小段目录：按字数预算装，重要的常驻，不重要的自己淡出。',
         open: true,
         rows: [
-          { key: 'memory.globalMaxLines', kind: 'number', label: '全局索引行数', hint: '每轮最多带几条全局记忆（跨工作区的偏好、约定、长期判断）', unit: '行', min: 1, max: 20, step: 1 },
-          { key: 'memory.globalMaxChars', kind: 'number', label: '全局索引字数', hint: '全局目录总长度上限', unit: '字', min: 40, max: 4000, step: 20, advanced: true },
-          { key: 'memory.indexMaxLines', kind: 'number', label: '工作区索引行数', hint: '每轮最多带几条当前工作区的记忆', unit: '行', min: 1, max: 20, step: 1 },
-          { key: 'memory.indexMaxChars', kind: 'number', label: '工作区索引字数', hint: '当前工作区目录总长度上限', unit: '字', min: 40, max: 4000, step: 20, advanced: true },
+          { key: 'memory.globalMaxChars', kind: 'number', label: '全局索引字数', hint: '全局目录总长度上限', unit: '字', min: 40, max: 4000, step: 20 },
+          { key: 'memory.indexMaxChars', kind: 'number', label: '工作区索引字数', hint: '当前工作区目录总长度上限', unit: '字', min: 40, max: 4000, step: 20 },
           { key: 'memory.halfLifeDays', kind: 'number', label: '记忆半衰期', hint: '强度多久减半', unit: '天', min: 1, max: 365, step: 1, advanced: true },
           { key: 'memory.strongThreshold', kind: 'number', label: '常驻阈值', hint: '强度高于此值每轮都在索引里', unit: '0–1', min: 0.05, max: 1, step: 0.05, advanced: true },
           { key: 'memory.hideBelow', kind: 'number', label: '淡出阈值', hint: '低于此值退出索引，只能显式召回', unit: '0–1', min: 0, max: 0.99, step: 0.05, advanced: true },
@@ -186,6 +185,26 @@ window.__ModuleLoader__.load({
         ],
       },
       {
+        id: 'distill',
+        title: '自动巩固',
+        hint: '安静下来后，把放冷了的旧记忆压成一条摘要（用的是宿主当前默认模型，会花一点额度）。',
+        rows: [
+          { key: 'distill.enabled', kind: 'switch', label: '自动巩固', hint: '安静下来后，把放冷了的旧记忆压成一条摘要（用的是宿主当前默认模型，会花一点额度）', restart: true },
+          { key: 'distill.idleMinutes', kind: 'number', label: '安静多久才动手', hint: '回合结束后超过这个时间没新动静才跑一次', unit: '分钟', min: 1, max: 240, step: 1 },
+          { key: 'distill.maxPerDay', kind: 'number', label: '一天最多几次', hint: '0 表示不在后台跑，只在对话里手动整理', min: 0, max: 10, step: 1 },
+        ],
+      },
+      {
+        id: 'basis',
+        title: '依据核对',
+        hint: '挂了代码位置的记忆，定时看看还成不成立。',
+        rows: [
+          { key: 'basis.enabled', kind: 'switch', label: '依据核对', hint: '挂了代码位置的记忆，定时看看还成不成立', restart: true },
+          { key: 'basis.checkMinutes', kind: 'number', label: '多久查一次', hint: '0 表示不在后台查', unit: '分钟', min: 0, max: 1440, step: 30 },
+          { key: 'basis.maxReviews', kind: 'number', label: '每次复核几条', hint: '查出来变了的，交给模型判留还是丢；0 表示只标记不复核', min: 0, max: 5, step: 1 },
+        ],
+      },
+      {
         id: 'recall',
         title: '对话检索',
         hint: '把原话也存下来：每轮按你刚说的话，从以前的对话里捞 1–2 条相关片段。',
@@ -216,6 +235,22 @@ window.__ModuleLoader__.load({
       },
     ]
 
+    /** 对用户的称呼挂在最上面的人格名片里，不占用页签里的配置项。 */
+    const PERSONA_ROW = {
+      key: 'userName', kind: 'text', label: '对用户的称呼',
+      hint: '对话里怎么称呼你；出生时定下的称呼优先',
+      placeholder: '用户',
+    }
+
+    // 页签内的小标题顺序。高级设置照着这个顺序排，找参数时和所在页签对得上。
+    const TAB_SECTIONS = [
+      ['basic', 'mood', 'relationship', 'prompt'],
+      ['userModel', 'review'],
+      ['index', 'nudge', 'recall', 'fold', 'distill', 'basis'],
+      ['proactive'],
+      ['storage', 'journal'],
+    ]
+
     // 字段只声明一次；高级项保留来源小标题，方便定位同类参数。
     function groupOf(id, title, hint, sections, open = false) {
       const rows = sections.flatMap((key) => {
@@ -226,14 +261,16 @@ window.__ModuleLoader__.load({
       return { id, title, hint, rows, open }
     }
     const GROUPS = [
-      groupOf('basic', '人格与心情', '启用、称呼、心情与关系成长速度和提示词长度。', ['basic', 'mood', 'relationship', 'prompt'], true),
-      groupOf('proactive', '主动开口', '设置主动消息的频率和写入记忆的提醒。', ['proactive', 'nudge']),
-      groupOf('memory', '记忆', '管理记忆目录、历史对话检索和旧记忆整理。', ['index', 'review', 'recall', 'fold']),
-      groupOf('journal', '日记与同步', '人格仓库放哪、记录哪些内容，以及是否用 Git 同步。', ['storage', 'journal']),
-      groupOf('advanced', '高级设置', '调试、阈值、冷却和同步参数。', SECTIONS.map((section) => section.id)),
+      { id: 'overview', title: '概览', hint: '只读的当前提示词预览与记忆图谱；看完了再按页签改对应设置。', rows: [], open: false },
+      groupOf('basic', '人格与心情', '启用、心情与关系成长速度和提示词补充。', TAB_SECTIONS[0], true),
+      groupOf('userModel', '用户模型', '用户模型卡片、注入上限与自动整理节奏。', TAB_SECTIONS[1]),
+      groupOf('memory', '记忆', '记忆健康、记忆目录、写记忆提醒、历史对话检索、旧记忆整理和自动巩固。', TAB_SECTIONS[2]),
+      groupOf('proactive', '主动开口', '对话安静下来后，自己想起一件事说一句。', TAB_SECTIONS[3]),
+      groupOf('journal', '日记与同步', '人格仓库放哪、记录哪些内容，以及是否用 Git 同步。', TAB_SECTIONS[4]),
+      groupOf('advanced', '高级设置', '调试、阈值、冷却和同步参数。', TAB_SECTIONS.flat()),
     ]
 
-    const ROW_INDEX = new Map(GROUPS.flatMap((group) => group.rows.map((row) => [row.key, row])))
+    const ROW_INDEX = new Map([...GROUPS.flatMap((group) => group.rows), PERSONA_ROW].map((row) => [row.key, row]))
 
     const PHASE_LABEL = { seed: '等待出生', active: '相处中' }
 
@@ -394,6 +431,12 @@ window.__ModuleLoader__.load({
         width: 96, padding: '5px 8px', borderRadius: 8, border: `1px solid ${BORDER}`,
         background: GLASS, color: 'inherit', font: 'inherit', fontSize: 12.5, textAlign: 'right',
       },
+      callField: { display: 'inline-flex', alignItems: 'center', gap: 5, width: 'fit-content', marginTop: 1, fontSize: 11.5 },
+      callInput: {
+        width: 88, padding: '1px 5px', borderRadius: 6, border: `1px solid transparent`, background: 'transparent',
+        color: 'inherit', font: 'inherit', fontSize: 11.5, textAlign: 'left', outline: 'none',
+        borderBottomColor: BORDER,
+      },
       inputWide: { width: '100%', textAlign: 'left' },
       textarea: {
         width: '100%', padding: '8px 10px', borderRadius: 10, border: `1px solid ${BORDER}`,
@@ -510,6 +553,9 @@ window.__ModuleLoader__.load({
       const haystack = `${row.label ?? ''} ${row.key ?? ''} ${row.hint ?? ''}`.toLowerCase()
       return haystack.includes(needle)
     }
+
+    // 这两张卡片会修改数据，属于各自页签的设置；渲染在设置项上方。
+    const CARDS_FIRST = new Set(['userModel', 'memory'])
 
     /**
      * 标签聚类布局（纯函数，供 GraphCard 与单测共用）：
@@ -680,7 +726,7 @@ window.__ModuleLoader__.load({
 
     /**
      * 记忆图谱：一张零依赖的 3D 球（canvas，不引任何库）。
-     * 节点按 subject 排成两条带（自己 / 老大），连线就是页之间的 links；
+     * 节点按 subject 排成两条带（自己 / 用户），连线就是页之间的 links；
      * 拖动旋转、滚轮缩放、点节点看详情。数据每次点「刷新」现算，不吃缓存。
      */
     function GraphCard() {
@@ -1020,18 +1066,333 @@ window.__ModuleLoader__.load({
       ['never', '没日期'],
     ]
 
+    const INDEX_VIA_LABEL = { fixed: '常驻', strong: '稳固', hit: '召回', manual: '自选' }
+
     /**
-     * 记忆健康：体检结果直接吃配置接口里的 `status.health`，不额外发请求。
-     * 分数只是提示，不拦任何操作——该记还是记，只是告诉你哪里在漏。
+     * 记忆健康：分数和体检项吃配置接口里的 `status.health`；
+     * 展开后再拉一次 `/dsh-personality/memory-index`，把全局和各工作区
+     * 真正进入索引的行摊开看，并允许按范围手动整理（写事件流，不直接改文件）。
      */
-    function HealthCard({ health }) {
+    function HealthCard({ health, onChanged }) {
       const [open, setOpen] = React.useState(false)
+      const [view, setView] = React.useState(null)
+      const [viewError, setViewError] = React.useState('')
+      const [loading, setLoading] = React.useState(false)
+      const [organizing, setOrganizing] = React.useState('')
+      const [notice, setNotice] = React.useState('')
+      const [actionError, setActionError] = React.useState('')
+      const [editing, setEditing] = React.useState('')
+      const [draftPaths, setDraftPaths] = React.useState([])
+      const [saving, setSaving] = React.useState(false)
+      const [confirming, setConfirming] = React.useState('')
+
+      const loadView = React.useCallback(async () => {
+        setLoading(true)
+        try {
+          const response = await fetch(MEMORY_INDEX_API, { headers: { accept: 'application/json' } })
+          const body = await response.json().catch(() => null)
+          if (!response.ok) throw new Error(body?.error ?? `HTTP ${response.status}`)
+          setView(body)
+          setViewError('')
+        } catch (err) {
+          setViewError(String(err?.message ?? err))
+        } finally {
+          setLoading(false)
+        }
+      }, [])
+
+      React.useEffect(() => {
+        if (open) void loadView()
+      }, [open, loadView])
+
+      const postAction = async (payload) => {
+        const response = await fetch(MEMORY_INDEX_API, {
+          method: 'POST',
+          headers: { accept: 'application/json', 'content-type': 'application/json' },
+          body: JSON.stringify(payload),
+        })
+        const body = await response.json().catch(() => null)
+        if (body?.scopes) setView(body)
+        if (!response.ok) throw new Error(body?.error ?? body?.message ?? `HTTP ${response.status}`)
+        if (body?.message) setNotice(body.message)
+        if (typeof onChanged === 'function') void onChanged()
+      }
+
+      const organize = async (item) => {
+        if (organizing || saving) return
+        setOrganizing(item.key)
+        setNotice('')
+        setActionError('')
+        try {
+          const payload = item.scope === 'global'
+            ? { action: 'organize', scope: 'global' }
+            : { action: 'organize', scope: 'workspace', workspace: item.workspace }
+          await postAction(payload)
+        } catch (err) {
+          setActionError(String(err?.message ?? err))
+        } finally {
+          setOrganizing('')
+        }
+      }
+
+      const saveIndex = async (item, paths, manual = true) => {
+        if (organizing || saving) return
+        setSaving(true)
+        setNotice('')
+        setActionError('')
+        try {
+          const payload = {
+            action: 'set-index',
+            scope: item.scope,
+            ...(item.scope === 'workspace' ? { workspace: item.workspace } : null),
+            paths,
+            ...(manual ? { manual: true } : null),
+          }
+          await postAction(payload)
+          setEditing('')
+          setDraftPaths([])
+          setConfirming('')
+        } catch (err) {
+          setActionError(String(err?.message ?? err))
+        } finally {
+          setSaving(false)
+        }
+      }
+
+      const forgetScope = async (item) => {
+        if (organizing || saving) return
+        setSaving(true)
+        setNotice('')
+        setActionError('')
+        try {
+          await postAction({ action: 'forget-scope', scope: 'workspace', workspace: item.workspace })
+          setConfirming('')
+          setEditing('')
+          setDraftPaths([])
+        } catch (err) {
+          setActionError(String(err?.message ?? err))
+        } finally {
+          setSaving(false)
+        }
+      }
+
+      const startEdit = (item) => {
+        setEditing(item.key)
+        setConfirming('')
+        setNotice('')
+        setActionError('')
+        setDraftPaths((item.pickedPaths ?? (item.entries ?? []).map((entry) => entry.path)).filter(Boolean))
+      }
+
+      const toggleDraft = (path) => {
+        setDraftPaths((current) => (current.includes(path)
+          ? current.filter((value) => value !== path)
+          : [...current, path]))
+      }
+
       if (!health) return null
       const score = health.score ?? 0
       const tone = score >= 85 ? SUCCESS : score >= 70 ? WARN : DANGER
       const toneText = `color-mix(in srgb, ${tone} 68%, ${INK})`
       const buckets = HEALTH_BUCKETS.filter(([key]) => (health.freshness?.[key] ?? 0) > 0)
       const bad = (health.checks ?? []).filter((check) => !check.ok).length
+      const scopes = view?.scopes ?? []
+      const total = view?.total ?? {}
+
+      const scopeRow = (item) => {
+        const entries = item.entries ?? []
+        const budget = item.budget ?? {}
+        const usedChars = item.usedChars ?? entries.reduce((sum, entry) => sum + String(entry.text ?? '').length, 0)
+        const active = organizing === item.key
+        const noPages = (item.pages ?? 0) === 0
+        const busy = Boolean(organizing) || saving
+        const editingThis = editing === item.key
+        const confirmingThis = confirming === item.key
+        const choices = item.choices ?? []
+        return h(
+          'div',
+          {
+            key: item.key,
+            style: {
+              display: 'flex', flexDirection: 'column', gap: 5, padding: '9px 11px',
+              border: `1px solid ${HAIRLINE}`, borderRadius: 12, background: alpha(3),
+            },
+          },
+          h(
+            'div',
+            { style: { display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' } },
+            h('span', { style: { fontSize: 12.5, fontWeight: 650, minWidth: 0, overflowWrap: 'anywhere' } }, item.label),
+            h('span', { style: { ...S.rowHint, color: INK_3 } }, `${item.pages ?? 0} 页`),
+            item.legacy
+              ? h('span', {
+                  title: '老记忆按目录名推断的工作区，新记忆按工作区 id 归属',
+                  style: { ...S.chip, fontSize: 10, padding: '0 6px', color: INK_3, background: 'transparent' },
+                }, '旧目录名')
+              : null,
+            item.manual
+              ? h('span', {
+                  title: '这个范围用的是你勾选的自选索引，不再自动挑',
+                  style: { ...S.chip, fontSize: 10, padding: '0 6px', color: INK_2, background: 'transparent' },
+                }, '自选')
+              : null,
+            h('span', { style: { flex: '1 1 auto' } }),
+            h(
+              'span',
+              {
+                style: {
+                  fontSize: 11, color: (item.omitted ?? 0) > 0 ? WARN_TEXT : INK_3,
+                  fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap',
+                },
+              },
+              `${entries.length} 条 · ${usedChars}/${budget.chars ?? 0} 字${item.omitted ? ` · 排队 ${item.omitted}` : ''}`,
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                onClick: () => void organize(item),
+                disabled: busy || noPages,
+                style: { ...S.miniButton, ...(busy || noPages ? S.buttonDisabled : null) },
+              },
+              active ? '整理中…' : '整理',
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                onClick: () => (editingThis ? (setEditing(''), setDraftPaths([])) : startEdit(item)),
+                disabled: busy || noPages,
+                style: { ...S.miniButton, ...(busy || noPages ? S.buttonDisabled : null) },
+              },
+              editingThis ? '收起' : '自选',
+            ),
+            item.scope === 'workspace'
+              ? h(
+                  'button',
+                  {
+                    type: 'button',
+                    onClick: () => { setConfirming(item.key); setEditing(''); setNotice(''); setActionError('') },
+                    disabled: busy || noPages,
+                    style: { ...S.miniButton, color: DANGER_TEXT, ...(busy || noPages ? S.buttonDisabled : null) },
+                  },
+                  '删除',
+                )
+              : null,
+          ),
+          confirmingThis
+            ? h(
+                'div',
+                {
+                  style: {
+                    display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, padding: '7px 9px',
+                    border: `1px solid color-mix(in srgb, ${DANGER} 26%, transparent)`, borderRadius: 10,
+                  },
+                },
+                h('span', { style: { ...S.rowHint, color: INK_2, flex: '1 1 200px' } },
+                  `删除「${item.label}」的 ${item.pages ?? 0} 页记忆？之后这个工作区不再有这些记忆。`),
+                h('button', {
+                  type: 'button',
+                  onClick: () => void forgetScope(item),
+                  disabled: busy,
+                  style: { ...S.miniButton, color: DANGER_TEXT, ...(busy ? S.buttonDisabled : null) },
+                }, saving ? '删除中…' : '确认删除'),
+                h('button', {
+                  type: 'button',
+                  onClick: () => setConfirming(''),
+                  disabled: busy,
+                  style: { ...S.miniButton, ...(busy ? S.buttonDisabled : null) },
+                }, '取消'),
+              )
+            : null,
+          editingThis
+            ? h(
+                'div',
+                {
+                  style: {
+                    display: 'flex', flexDirection: 'column', gap: 6, padding: '8px 9px',
+                    border: `1px solid ${HAIRLINE}`, borderRadius: 10,
+                  },
+                },
+                h('span', { style: S.rowHint },
+                  item.manual
+                    ? '正在编辑自选索引：取消勾选再保存，就把那条移出索引（不会删原记忆）；全不勾保存等于清空索引。'
+                    : '已勾上当前索引里的页：取消勾选再保存，就把那条移出索引；全不勾保存等于清空索引（记忆还在），随时可恢复自动。'),
+                choices.length
+                  ? h(
+                      'div',
+                      { style: { display: 'flex', flexDirection: 'column', maxHeight: 280, overflowY: 'auto' } },
+                      ...choices.map((choice) => h(
+                        'label',
+                        {
+                          key: choice.path,
+                          title: choice.path,
+                          style: { display: 'flex', alignItems: 'flex-start', gap: 7, padding: '4px 0', cursor: 'pointer' },
+                        },
+                        h('input', {
+                          type: 'checkbox',
+                          checked: draftPaths.includes(choice.path),
+                          onChange: () => toggleDraft(choice.path),
+                          style: { margin: '3px 0 0', flex: '0 0 auto' },
+                        }),
+                        h(
+                          'span',
+                          { style: { display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 } },
+                          h('span', { style: { fontSize: 11.5, lineHeight: 1.5, color: INK } }, choice.title || choice.path),
+                          choice.gist
+                            ? h('span', { style: { fontSize: 10.5, lineHeight: 1.5, color: INK_3, overflowWrap: 'anywhere' } }, choice.gist)
+                            : null,
+                        ),
+                      )),
+                    )
+                  : h('span', { style: { ...S.rowHint, color: INK_3 } }, '这个范围没有可选的页。'),
+                h(
+                  'div',
+                  { style: { display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' } },
+                  h('button', {
+                    type: 'button',
+                    onClick: () => void saveIndex(item, draftPaths),
+                    disabled: busy,
+                    style: { ...S.miniButton, ...(busy ? S.buttonDisabled : null) },
+                  }, saving ? '保存中…' : draftPaths.length ? '保存自选' : '清空索引'),
+                  item.manual
+                    ? h('button', {
+                        type: 'button',
+                        onClick: () => void saveIndex(item, [], false),
+                        disabled: busy,
+                        style: { ...S.miniButton, ...(busy ? S.buttonDisabled : null) },
+                      }, '恢复自动')
+                    : null,
+                  h('span', { style: { ...S.rowHint, color: INK_3 } }, `已选 ${draftPaths.length} / ${choices.length} 页`),
+                ),
+              )
+            : null,
+          entries.length
+            ? h(
+                'div',
+                { style: { display: 'flex', flexDirection: 'column' } },
+                ...entries.map((entry, index) => h(
+                  'div',
+                  {
+                    key: entry.path ?? index,
+                    title: entry.path ?? '',
+                    style: {
+                      display: 'flex', alignItems: 'baseline', gap: 7, padding: '3px 0',
+                      borderTop: index === 0 ? 'none' : `1px solid ${HAIRLINE}`,
+                    },
+                  },
+                  h('span', { style: { flex: '0 0 auto', minWidth: 24, fontSize: 10, color: INK_3 } }, INDEX_VIA_LABEL[entry.via] ?? ''),
+                  h('span', { style: { minWidth: 0, fontSize: 11.5, lineHeight: 1.55, color: INK_2, wordBreak: 'break-word' } }, entry.text),
+                )),
+              )
+            : h('span', { style: { ...S.rowHint, color: INK_3 } },
+                item.manual && (item.pickedPaths ?? []).length === 0
+                  ? '索引已清空，记忆页还在。点「自选」重新勾选，或「恢复自动」。'
+                  : (item.candidates ?? 0) > 0
+                  ? `有 ${item.candidates} 条够格，但预算连一条都放不下。`
+                  : '这个范围还没有够格的页进索引：太弱或被折叠的页不占位。'),
+        )
+      }
+
       return h(
         'div',
         { style: S.card },
@@ -1051,35 +1412,74 @@ window.__ModuleLoader__.load({
           ? h(
               'div',
               { style: S.body },
-          h(
-            'div',
-            { style: { display: 'flex', flexDirection: 'column', gap: 8, padding: '10px 14px' } },
-            h(
-              'div',
-              { style: { height: 6, borderRadius: 999, background: alpha(14), overflow: 'hidden' } },
-              h('div', { style: { width: `${score}%`, height: '100%', background: tone, borderRadius: 999 } }),
-            ),
-            h(
-              'div',
-              { style: S.chips },
-              ...buckets.map(([key, label]) => h('span', { key, style: S.chip }, `${label} ${health.freshness[key]}`)),
               h(
-                'span',
-                { style: S.chip },
-                `${health.size?.pages ?? 0} 页 · ${health.size?.observations ?? 0} 条观察 · ${health.size?.chars ?? 0} 字`,
+                'div',
+                { style: { display: 'flex', flexDirection: 'column', gap: 8, padding: '10px 14px' } },
+                h(
+                  'div',
+                  { style: { height: 6, borderRadius: 999, background: alpha(14), overflow: 'hidden' } },
+                  h('div', { style: { width: `${score}%`, height: '100%', background: tone, borderRadius: 999 } }),
+                ),
+                h(
+                  'div',
+                  { style: S.chips },
+                  ...buckets.map(([key, label]) => h('span', { key, style: S.chip }, `${label} ${health.freshness[key]}`)),
+                  h(
+                    'span',
+                    { style: S.chip },
+                    `${health.size?.pages ?? 0} 页 · ${health.size?.observations ?? 0} 条观察 · ${health.size?.chars ?? 0} 字`,
+                  ),
+                ),
+
+                h(
+                  'div',
+                  {
+                    style: {
+                      display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4, paddingTop: 12,
+                      borderTop: `1px solid ${HAIRLINE}`,
+                    },
+                  },
+                  h(
+                    'div',
+                    { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+                    h('span', { style: { fontSize: 12.5, fontWeight: 600 } }, '记忆索引'),
+                    h('span', { style: S.rowHint }, '每轮只注入「全局 + 当前工作区」，各自一份字数预算；可「自选」替换自动索引，也可只「整理」一个范围。'),
+                    h('span', { style: { flex: '1 1 auto' } }),
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        onClick: () => void loadView(),
+                        disabled: loading || Boolean(organizing) || saving,
+                        style: { ...S.miniButton, ...(loading || organizing || saving ? S.buttonDisabled : null) },
+                      },
+                      loading ? '读取中…' : '刷新索引',
+                    ),
+                  ),
+                  viewError ? h('p', { style: S.error }, `读不到记忆索引：${viewError}`) : null,
+                  view
+                    ? h(
+                        'span',
+                        { style: { ...S.rowHint, color: INK_3 } },
+                        `共 ${total.scopes ?? scopes.length} 个范围 · ${total.pages ?? 0} 页 · 已进索引 ${total.lines ?? 0} 行 · ${total.candidates ?? 0} 条够格${total.omitted ? ` · ${total.omitted} 条排队` : ''}`,
+                      )
+                    : null,
+                  notice ? h('p', { style: S.notice, role: 'status' }, notice) : null,
+                  actionError ? h('p', { style: S.error }, `操作失败：${actionError}`) : null,
+                  ...scopes.map(scopeRow),
+                ),
+
+                ...(health.checks ?? []).map((check) => h(
+                  'div',
+                  { key: check.id, style: { display: 'flex', gap: 8, alignItems: 'baseline' } },
+                  h('span', { style: { fontSize: 11, width: 12, color: check.ok ? SUCCESS_TEXT : DANGER } }, check.ok ? '✓' : '!'),
+                  h('span', { style: S.rowHint }, `${check.label}：${check.detail}`),
+                )),
+                health.stale?.length
+                  ? h('span', { style: S.rowHint }, `可以重读或整理：${health.stale.map((item) => item.title).join('、')}`)
+                  : null,
               ),
-            ),
-            ...(health.checks ?? []).map((check) => h(
-              'div',
-              { key: check.id, style: { display: 'flex', gap: 8, alignItems: 'baseline' } },
-              h('span', { style: { fontSize: 11, width: 12, color: check.ok ? SUCCESS_TEXT : DANGER } }, check.ok ? '✓' : '!'),
-              h('span', { style: S.rowHint }, `${check.label}：${check.detail}`),
-            )),
-            health.stale?.length
-              ? h('span', { style: S.rowHint }, `可以重读或整理：${health.stale.map((item) => item.title).join('、')}`)
-              : null,
-          ),
-        )
+            )
           : null,
       )
     }
@@ -1088,16 +1488,95 @@ window.__ModuleLoader__.load({
      * 只读提示词预览：后端按当前已保存的配置和状态拼一份同样的块，
      * 方便用户改完提示词直接看效果（不含每轮按会话动态召回的内容）。
      */
-    function PromptPreviewCard({ preview }) {
-      const [open, setOpen] = React.useState(false)
+    function PromptPreviewCard({ preview, defaultOpen = false }) {
+      const [open, setOpen] = React.useState(Boolean(defaultOpen))
       const persona = String(preview?.persona ?? '')
       const user = String(preview?.user ?? '')
-      const block = (label, text) => h(
+      const budget = preview?.budget
+      const personaBudget = budget?.persona
+      const userBudget = budget?.user
+      const parts = Array.isArray(personaBudget?.parts) ? personaBudget.parts : []
+      const dropped = parts.filter((part) => !part.kept)
+      const custom = personaBudget?.custom
+      const hasPartText = parts.some((part) => typeof part.text === 'string')
+      const block = (label, text, note, dim = false) => h(
         'div',
         { style: { display: 'flex', flexDirection: 'column', gap: 5 } },
-        h('span', { style: S.label }, label),
-        h('pre', { style: S.preview }, text || '（当前不会注入）'),
+        h(
+          'div',
+          { style: { display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' } },
+          h('span', { style: S.label }, label),
+          note ? h('span', { style: S.rowHint }, note) : null,
+        ),
+        h('pre', { style: dim ? { ...S.preview, opacity: 0.55 } : S.preview }, text || '（当前不会注入）'),
       )
+      const partBlock = (part) => {
+        const kept = part.kept !== false
+        const shown = kept ? (part.keptText ?? part.text ?? '') : (part.text ?? '')
+        const stat = !kept
+          ? `${part.chars} 字 · 已裁`
+          : personaBudget.hardTruncated && part.key === 'core'
+            ? `保留 ${part.keptChars ?? shown.length} / ${part.chars} 字 · 已硬截`
+            : `${part.chars} 字`
+        return block(part.label, shown, stat, !kept)
+      }
+      const budgetPanel = personaBudget && userBudget ? h(
+        'div',
+        {
+          style: {
+            display: 'flex', flexDirection: 'column', gap: 7, padding: '10px 14px',
+            borderBottom: `1px solid ${HAIRLINE}`,
+          },
+        },
+        h(
+          'span',
+          { style: { fontSize: 12.5, fontWeight: 600 } },
+          '注入预算',
+        ),
+        h(
+          'div',
+          { style: S.chips },
+          h('span', { style: S.chip }, `人格块 ${personaBudget.used} / ${personaBudget.maxChars > 0 ? personaBudget.maxChars : '不设上限'} 字`),
+          h('span', { style: S.chip }, userBudget.maxChars > 0
+            ? `用户模型 ${userBudget.used} / ${userBudget.maxChars} 字${userBudget.truncated ? ' · 已截断' : ''}`
+            : '用户模型 已关'),
+          h('span', { style: S.chip }, `用户补充 ${custom?.used ?? 0} / ${custom?.maxChars ?? 500} 字${custom?.truncated ? ' · 已截断' : ''}`),
+        ),
+        personaBudget.hardTruncated
+          ? h('span', { style: { ...S.rowHint, color: DANGER_TEXT } },
+              `超过上限：已把「底线与人格」硬截到 ${personaBudget.used} 字（末尾加「…」）。`)
+          : dropped.length
+            ? h('span', { style: { ...S.rowHint, color: WARN_TEXT } },
+                `超过上限：这份预览会整块裁掉 ${dropped.map((part) => `${part.label} ${part.chars} 字`).join('、')}。`)
+            : h('span', { style: S.rowHint }, personaBudget.maxChars > 0
+                ? `未触发裁剪，余量 ${Math.max(0, personaBudget.maxChars - personaBudget.used)} 字。`
+                : '没有设置上限，不会裁剪。'),
+        h('span', { style: S.rowHint },
+          '超限时先整块丢：提醒 → 旧情节 → 记忆索引 / 历史召回 / 写记忆准则 → 说话方式；还不够时，才把「底线与人格」硬截到上限以内并在末尾加「…」。'),
+        h('span', { style: S.rowHint },
+          '预览拼的是「全局 + 全部工作区」的索引，不含每轮动态加入的历史召回、旧情节和提醒；这些也会和人格块抢同一份上限，所以这里的字数不等于本轮实际用量。'),
+      ) : null
+      const content = []
+      if (budgetPanel) content.push(budgetPanel)
+      const blocks = []
+      if (hasPartText) {
+        for (const part of parts) blocks.push(partBlock(part))
+        if (custom) blocks.push(block('用户补充', custom.text ?? '', `${custom.used} / ${custom.maxChars} 字${custom.truncated ? ' · 已截断' : ''}`))
+      } else {
+        blocks.push(block('人格块（每轮注入）', persona))
+      }
+      blocks.push(block(
+        '用户模型块（关于用户）',
+        user,
+        userBudget && (userBudget.maxChars > 0
+          ? `${userBudget.used} / ${userBudget.maxChars} 字${userBudget.truncated ? ' · 已截断' : ''}`
+          : '已关'),
+      ))
+      content.push(h(
+        'div',
+        { style: { display: 'flex', flexDirection: 'column', gap: 10, padding: '10px 14px' } },
+        ...blocks,
+      ))
       return h(
         'section',
         { style: S.card },
@@ -1109,26 +1588,39 @@ window.__ModuleLoader__.load({
             'span',
             { style: S.cardText },
             h('span', { style: S.cardTitle }, '当前提示词预览'),
-            h('span', { style: S.cardHint }, '保存后刷新：人格块与用户模型块实际拼出来的文本；不含每轮按会话动态加入的回忆、情节和提醒。'),
+            h('span', { style: S.cardHint }, '保存后刷新：人格块与用户模型块实际拼出来的文本、各自预算与裁剪明细；不含每轮按会话动态加入的回忆、情节和提醒。'),
           ),
         ),
         open ? h(
           'div',
           { style: S.body },
-          h(
-            'div',
-            { style: { display: 'flex', flexDirection: 'column', gap: 10, padding: '10px 14px' } },
-            block('人格块（每轮注入）', persona),
-            block('用户模型块（关于老大）', user),
-          ),
+          ...content,
         ) : null,
       )
+    }
+
+    /**
+     * 卡片跟着页签走：概览只留只读的提示词预览与记忆图谱；
+     * 用户模型卡回到「用户模型」页签，记忆健康卡回到「记忆」页签，
+     * 这两张放在各自页签的设置项上方（见下方 Section 的渲染顺序）。
+     */
+    function GroupCards({ groupId, snapshot, onChanged, wide = false }) {
+      if (groupId === 'overview') {
+        return h(React.Fragment, null,
+          h(PromptPreviewCard, { preview: snapshot?.preview, defaultOpen: wide }),
+          h(GraphCard))
+      }
+      if (groupId === 'userModel') return h(UserModelCard)
+      if (groupId === 'memory') {
+        return h(HealthCard, { health: snapshot?.status?.health, onChanged })
+      }
+      return null
     }
 
     const USER_MODEL_API = '/dsh-personality/user-model'
 
     /**
-     * 用户模型：把「关于老大」的东西摊开看、能删。
+     * 用户模型：把「关于用户」的东西摊开看、能删。
      * 删除走宿主的事件接口（不是直接改文件），所以 journal 里留痕、重放能重建。
      */
     function UserModelCard() {
@@ -1186,29 +1678,48 @@ window.__ModuleLoader__.load({
         ? observations.filter((item) => `${item.key} ${item.value} ${item.evidence ?? ''}`.toLowerCase().includes(needle))
         : observations
 
-      const smallButton = (label, onClick, disabled) => h(
+      const actionButton = (label, onClick, options = {}) => h(
         'button',
         {
           type: 'button',
           onClick,
-          disabled,
-          style: { ...S.chip, cursor: disabled ? 'default' : 'pointer', fontSize: 11, background: 'transparent', color: 'inherit', font: 'inherit' },
+          disabled: Boolean(options.disabled),
+          style: {
+            padding: '5px 11px', borderRadius: 9, lineHeight: 1.5, whiteSpace: 'nowrap',
+            border: `1px solid ${options.danger ? `color-mix(in srgb, ${DANGER} 34%, transparent)` : BORDER}`,
+            background: 'transparent', color: options.danger ? DANGER_TEXT : 'inherit',
+            font: 'inherit', fontSize: 12, cursor: options.disabled ? 'not-allowed' : 'pointer',
+            ...(options.disabled ? { opacity: 0.42 } : null),
+          },
         },
         label,
       )
 
-      const sectionLabel = (text, total) => h(
+      const statTile = (label, value, note) => h(
         'div',
-        { style: { display: 'flex', alignItems: 'baseline', gap: 6, marginTop: 10, fontSize: 11.5, color: INK_3 } },
-        h('span', null, text),
-        h('span', { style: { ...S.cardCount, fontSize: 10 } }, String(total)),
+        {
+          style: {
+            display: 'flex', alignItems: 'baseline', gap: 5, minWidth: 0, padding: '8px 10px',
+            border: `1px solid ${HAIRLINE}`, borderRadius: 12, background: 'transparent',
+          },
+        },
+        h('span', { style: { fontSize: 18, fontWeight: 650, lineHeight: 1.2, fontVariantNumeric: 'tabular-nums' } }, String(value)),
+        h('span', { style: { fontSize: 11.5, color: INK_2 } }, label),
+        note ? h('span', { style: { fontSize: 11, color: INK_3, marginLeft: 'auto' } }, note) : null,
       )
 
-      // 单条删除改成两段：先「删」、再「确认删」，避免误点直接丢。
+      const groupLabel = (text, note) => h(
+        'div',
+        { style: { display: 'flex', alignItems: 'baseline', gap: 6, margin: '3px 2px 0' } },
+        h('span', { style: { fontSize: 12, fontWeight: 600, color: INK_2 } }, text),
+        note ? h('span', { style: { ...S.rowHint, color: INK_3 } }, note) : null,
+      )
+
+      // 单条删除改成两段：先「删除」、再「确认删除」，避免误点直接丢。
       const actions = (id, run) => (
         pending === id
-          ? [smallButton('确认删', run, Boolean(busy)), smallButton('取消', () => setPending(''))]
-          : [smallButton('删', () => setPending(id), Boolean(busy))]
+          ? [actionButton('确认删除', run, { disabled: Boolean(busy), danger: true }), actionButton('取消', () => setPending(''))]
+          : [actionButton('删除', () => setPending(id), { disabled: Boolean(busy), danger: true })]
       )
 
       return h(
@@ -1216,14 +1727,14 @@ window.__ModuleLoader__.load({
         { style: S.card },
         h(
           'button',
-          { type: 'button', style: S.cardHeader, onClick: () => setOpen((value) => !value) },
+          { type: 'button', style: S.cardHeader, onClick: () => setOpen((value) => !value), 'aria-expanded': open },
           h(
             'span',
             { style: S.cardText },
             h('span', { style: S.cardTitle }, '用户模型'),
             h('span', { style: S.cardHint }, '它眼里的你：观察必须带原话，删掉的留一条事件，重放能重建。'),
           ),
-          h('span', { style: S.cardCount }, `${counts.observations ?? 0} 条观察 · ${counts.pages ?? 0} 条页`),
+          h('span', { style: S.cardCount }, `${counts.observations ?? 0} 条观察 · ${counts.confident ?? 0} 条较确定 · ${counts.pages ?? 0} 条页`),
           h('span', { style: { ...S.caret, ...(open ? S.caretOpen : null) } }, '▶'),
         ),
         open ? h(
@@ -1231,69 +1742,118 @@ window.__ModuleLoader__.load({
           { style: { ...S.body } },
           h(
             'div',
-            { style: { display: 'flex', flexDirection: 'column', gap: 6, padding: '10px 14px' } },
+            { style: { display: 'flex', flexDirection: 'column', gap: 9, padding: '10px 14px 14px' } },
+            h(
+              'div',
+              { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(112px, 1fr))', gap: 8 } },
+              statTile('条观察', observations.length, null),
+              statTile('条较确定', counts.confident ?? 0, observations.length ? `${Math.round((counts.confident ?? 0) / observations.length * 100)}%` : null),
+              statTile('条记忆页', pages.length, null),
+            ),
             h(
               'div',
               { style: { display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' } },
-              smallButton(busy === 'review' ? '整理中…' : '整理一次', () => void post({ action: 'review' }, 'review'), Boolean(busy)),
-              smallButton('刷新', () => void load(), Boolean(busy)),
-              pending === 'clear'
-                ? smallButton('再点一次清空', () => void post({ action: 'clear-observations' }, 'clear'), Boolean(busy))
-                : smallButton('清空观察', () => setPending('clear'), observations.length === 0 || Boolean(busy)),
-              pending === 'clear' ? smallButton('取消', () => setPending(''), false) : null,
-              observations.length > 6 ? h('input', {
+              actionButton(busy === 'review' ? '整理中…' : '整理一次', () => void post({ action: 'review' }, 'review'), { disabled: Boolean(busy) }),
+              actionButton('刷新', () => void load(), { disabled: Boolean(busy) }),
+              observations.length > 5 ? h('input', {
                 type: 'search',
                 value: query,
-                placeholder: '搜观察',
+                placeholder: '搜观察：标签 / 内容 / 原话',
                 onChange: (event) => setQuery(event.target.value),
-                style: { ...S.input, flex: '1 1 120px', minWidth: 0, textAlign: 'left', padding: '4px 8px', fontSize: 12 },
+                style: { ...S.input, flex: '1 1 150px', minWidth: 0, textAlign: 'left', padding: '4px 8px', fontSize: 12 },
               }) : null,
+              h('span', { style: { flex: '1 1 auto' } }),
+              pending === 'clear'
+                ? actionButton('确认清空', () => void post({ action: 'clear-observations' }, 'clear'), { disabled: Boolean(busy), danger: true })
+                : actionButton('清空观察', () => setPending('clear'), { disabled: observations.length === 0 || Boolean(busy) }),
+              pending === 'clear' ? actionButton('取消', () => setPending(''), {}) : null,
             ),
 
-            sectionLabel('观察', observations.length),
+            groupLabel('观察', '它从对话里记下的关于你的事，必须带原话。'),
             shown.length
-              ? shown.map((item) => h(
+              ? h(
                   'div',
-                  { key: item.key, style: { display: 'flex', gap: 8, alignItems: 'baseline', justifyContent: 'space-between' } },
-                  h(
-                    'span',
-                    { style: S.rowHint, flex: '1 1 auto', minWidth: 0 },
-                    h('strong', null, item.key),
-                    `：${item.value}`,
-                    Number(item.confidence ?? 0) < 0.5
-                      ? h('span', { style: { ...S.chip, fontSize: 10, padding: '1px 6px', marginLeft: 6, opacity: 0.8 } }, '不太确定')
-                      : null,
-                    h('span', { style: { color: INK_3 } }, ` · 置信度 ${Number(item.confidence ?? 0).toFixed(2)}`),
-                    item.history?.length
-                      ? h('span', {
-                          style: { color: INK_3 },
-                          title: `旧值：${item.history.map((entry) => entry.value).join(' / ')}`,
-                        }, ` · 更新过 ${item.history.length} 次`)
-                      : null,
-                    h('span', { style: { display: 'block', color: INK_3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, title: item.evidence ?? '' }, item.evidence ? `原话「${item.evidence}」` : '（没有原话）'),
-                  ),
-                  ...actions(`obs:${item.key}`, () => void post({ action: 'drop-observation', key: item.key }, `drop-${item.key}`)),
-                ))
+                  { style: { display: 'flex', flexDirection: 'column', gap: 7 } },
+                  ...shown.map((item) => {
+                    const firm = Number(item.confidence ?? 0) >= 0.5
+                    return h(
+                      'article',
+                      {
+                        key: item.key,
+                        style: {
+                          display: 'flex', flexDirection: 'column', gap: 6, padding: '9px 11px',
+                          border: `1px solid ${HAIRLINE}`, borderRadius: 12, background: alpha(3),
+                        },
+                      },
+                      h(
+                        'div',
+                        { style: { display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' } },
+                        h('span', { style: { fontSize: 12.5, fontWeight: 650, overflowWrap: 'anywhere' } }, item.key),
+                        h(
+                          'span',
+                          {
+                            style: {
+                              fontSize: 10.5, lineHeight: '18px', padding: '0 7px', borderRadius: 999,
+                              border: `1px solid ${firm ? `color-mix(in srgb, ${SUCCESS} 28%, transparent)` : `color-mix(in srgb, ${WARN} 38%, transparent)`}`,
+                              color: firm ? SUCCESS_TEXT : WARN_TEXT, background: 'transparent',
+                            },
+                          },
+                          firm ? '较确定' : '待确认',
+                        ),
+                        h('span', { style: { flex: '1 1 auto' } }),
+                        ...actions(`obs:${item.key}`, () => void post({ action: 'drop-observation', key: item.key }, `drop-${item.key}`)),
+                      ),
+                      h('p', { style: { margin: 0, fontSize: 13, lineHeight: 1.65, wordBreak: 'break-word' } }, item.value),
+                      item.evidence
+                        ? h('p', {
+                            style: {
+                              margin: 0, padding: '1px 0 1px 9px', borderLeft: `2px solid ${alpha(22)}`,
+                              fontSize: 11.5, lineHeight: 1.6, color: INK_2, wordBreak: 'break-word',
+                            },
+                          }, `原话：“${item.evidence}”`)
+                        : h('p', { style: { margin: 0, fontSize: 11.5, color: INK_3 } }, '没有留下原话'),
+                      h(
+                        'div',
+                        { style: { display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap', fontSize: 11, color: INK_3 } },
+                        h('span', { style: { fontVariantNumeric: 'tabular-nums' } }, `置信度 ${Number(item.confidence ?? 0).toFixed(2)}`),
+                        item.count ? h('span', null, `记过 ${item.count} 次`) : null,
+                        item.history?.length
+                          ? h('span', { title: `旧值：${item.history.map((entry) => entry.value).join(' / ')}` }, `更新过 ${item.history.length} 次`)
+                          : null,
+                      ),
+                    )
+                  }),
+                )
               : h('span', { style: S.rowHint }, observations.length ? '没有匹配的观察。' : '还没有观察。聊天里说过的话，可以让它用 persona_observe 记下来（必须带原话）。'),
 
-            pages.length ? sectionLabel('记忆页', pages.length) : null,
+            pages.length ? groupLabel('关联记忆页', `${pages.length} 条`) : null,
             pages.length
-              ? pages.map((page) => h(
+              ? h(
                   'div',
-                  { key: page.path, style: { display: 'flex', gap: 8, alignItems: 'baseline', justifyContent: 'space-between' } },
-                  h(
-                    'span',
-                    { style: S.rowHint, flex: '1 1 auto', minWidth: 0 },
-                    h('strong', null, page.title),
-                    h('span', { style: S.path }, ` ${page.path}`),
-                    page.gist ? ` —— ${page.gist}` : null,
-                  ),
-                  ...actions(`page:${page.path}`, () => void post({ action: 'forget-page', path: page.path }, `page-${page.path}`)),
-                ))
+                  { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+                  ...pages.map((page) => h(
+                    'div',
+                    {
+                      key: page.path,
+                      style: {
+                        display: 'flex', alignItems: 'flex-start', gap: 8, padding: '8px 11px',
+                        border: `1px solid ${HAIRLINE}`, borderRadius: 12,
+                      },
+                    },
+                    h(
+                      'div',
+                      { style: { display: 'flex', flexDirection: 'column', gap: 2, flex: '1 1 auto', minWidth: 0 } },
+                      h('span', { style: { fontSize: 12.5, fontWeight: 600 } }, page.title),
+                      page.gist ? h('span', { style: S.rowHint }, page.gist) : null,
+                      h('span', { style: S.path }, page.path),
+                    ),
+                    ...actions(`page:${page.path}`, () => void post({ action: 'forget-page', path: page.path }, `page-${page.path}`)),
+                  )),
+                )
               : null,
 
             error ? h('p', { style: S.error }, `用户模型请求失败：${error}`) : null,
-            notice ? h('p', { style: S.rowHint }, notice) : null,
+            notice ? h('p', { style: S.notice, role: 'status' }, notice) : null,
           ),
         ) : null,
       )
@@ -1336,7 +1896,7 @@ window.__ModuleLoader__.load({
         <circle cx="29" cy="7.2" r="1.8" fill="#bb8af7"/>
       </svg>`.trim())
 
-    function PersonaCard({ status, file, saving, renaming, setRenaming, draftName, setDraftName, onRenamed }) {
+    function PersonaCard({ status, file, saving, renaming, setRenaming, draftName, setDraftName, onRenamed, userName = '', setUserName = () => {} }) {
       const [details, setDetails] = React.useState(false)
       const [error, setError] = React.useState('')
       const [notice, setNotice] = React.useState('')
@@ -1372,6 +1932,14 @@ window.__ModuleLoader__.load({
                 onClick: () => { setNotice(''); setDraftName(status.name || '') },
               }, '✎ 改名') : null),
             h('p', { style: S.notice }, status.phase === 'seed' ? '请先在对话中给人格取名' : [PHASE_LABEL[status.phase], mood?.label].filter(Boolean).join(' · '))),
+            h('label', { htmlFor: 'personality-userName', style: S.callField, title: '对话里怎么称呼你；出生时定下的称呼优先' },
+              h('span', { style: { color: INK_3 } }, '称呼你'),
+              h('input', {
+                id: 'personality-userName', type: 'text', maxLength: 40, value: userName ?? '', placeholder: '用户',
+                'aria-label': '对用户的称呼', title: '对话里怎么称呼你；出生时定下的称呼优先',
+                style: S.callInput,
+                onChange: (event) => setUserName(event.target.value),
+              })),
           h('button', { type: 'button', style: action, 'aria-expanded': details, onClick: () => setDetails(!details) }, details ? '收起详情 ▴' : '运行详情 ▾')),
         details ? h('div', { style: { display: 'grid', gap: 4 } },
           ...[['事件总数', status.events], ['设备 ID', status.deviceId], ['数据目录', status.dataDir], ['配置文件', file]].map(([key, value]) =>
@@ -1461,6 +2029,18 @@ window.__ModuleLoader__.load({
         void load()
       }, [load])
 
+      // 记忆索引整理完只刷新体检/状态，不动 base/draft，免得冲掉正在改的配置。
+      const refreshStatus = React.useCallback(async () => {
+        try {
+          const response = await fetch(API, { headers: { accept: 'application/json' } })
+          const payload = await response.json().catch(() => null)
+          if (!response.ok) return
+          setSnapshot((prev) => (prev ? { ...prev, status: payload?.status ?? prev.status } : prev))
+        } catch {
+          /* 状态刷新失败不打扰，下次保存/刷新会带上 */
+        }
+      }, [])
+
       const { patch, count, error: inputError } = React.useMemo(() => changesOf(base, draft), [base, draft])
       const canSave = count > 0 && !saving && !renaming && !inputError
 
@@ -1520,6 +2100,7 @@ window.__ModuleLoader__.load({
         loadError ? h('p', { style: S.error }, `读不到配置：${loadError}`)
           : loading ? h('p', { style: S.notice }, '正在读取配置…')
           : h(PersonaCard, { status, file: snapshot?.file, saving, renaming, setRenaming, draftName, setDraftName,
+              userName: draft.userName ?? '', setUserName: (value) => change('userName', value),
               onRenamed: ({ name, events }) => setSnapshot(prev => ({ ...prev, status: { ...prev.status, name, events: events ?? prev.status.events } })),
             }),
 
@@ -1613,50 +2194,61 @@ window.__ModuleLoader__.load({
                 ),
                 h(
                   'div',
-                  { style: { flex: '1 1 auto', minWidth: 0 } },
+                  { style: { flex: '1 1 auto', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 12 } },
                   visibleGroups
                     .filter((group) => group.id === activeGroupId)
-                    .map((group) => h(Card, {
-                      key: group.id,
-                      group,
-                      draft,
-                      defaults: flatDefaults,
-                      filter,
-                      wide,
-                      alwaysOpen: true,
-                      registerRef: (node) => {
-                        if (node) cardsRef.current[group.id] = node
-                        else delete cardsRef.current[group.id]
-                      },
-                      changed: changedCount(group),
-                      onToggle: change,
-                    })),
+                    .map((group) => {
+                      const cards = h(GroupCards, { groupId: group.id, snapshot, onChanged: refreshStatus, wide })
+                      const cardsFirst = CARDS_FIRST.has(group.id)
+                      return h(React.Fragment, { key: group.id },
+                        cardsFirst ? cards : null,
+                        group.rows.length
+                          ? h(Card, {
+                              group,
+                              draft,
+                              defaults: flatDefaults,
+                              filter,
+                              wide,
+                              alwaysOpen: true,
+                              registerRef: (node) => {
+                                if (node) cardsRef.current[group.id] = node
+                                else delete cardsRef.current[group.id]
+                              },
+                              changed: changedCount(group),
+                              onToggle: change,
+                            })
+                          : null,
+                        cardsFirst ? null : cards,
+                      )
+                    }),
                 ),
               )
-            : visibleGroups.map((group) => h(Card, {
-                key: group.id,
-                group,
-                draft,
-                defaults: flatDefaults,
-                filter,
-                wide,
-                openSignal: jump.id === group.id ? jump.n : 0,
-                registerRef: (node) => {
-                  if (node) cardsRef.current[group.id] = node
-                  else delete cardsRef.current[group.id]
-                },
-                changed: changedCount(group),
-                onToggle: change,
-              }))
+            : visibleGroups.map((group) => {
+                const cards = needle ? null : h(GroupCards, { groupId: group.id, snapshot, onChanged: refreshStatus, wide })
+                const cardsFirst = CARDS_FIRST.has(group.id)
+                return h(React.Fragment, { key: group.id },
+                  cardsFirst ? cards : null,
+                  group.rows.length
+                    ? h(Card, {
+                        group,
+                        draft,
+                        defaults: flatDefaults,
+                        filter,
+                        wide,
+                        openSignal: jump.id === group.id ? jump.n : 0,
+                        registerRef: (node) => {
+                          if (node) cardsRef.current[group.id] = node
+                          else delete cardsRef.current[group.id]
+                        },
+                        changed: changedCount(group),
+                        onToggle: change,
+                      })
+                    : null,
+                  // 窄屏没有页签：用户模型、记忆的卡片在设置上方，其余卡片跟随所属分组；搜索时只留匹配的设置项。
+                  cardsFirst ? null : cards,
+                )
+              })
           : null,
-
-        !loading && !loadError && !needle ? h(PromptPreviewCard, { preview: snapshot?.preview }) : null,
-
-        !loading && !loadError ? h(UserModelCard) : null,
-
-        !loading && !loadError ? h(GraphCard) : null,
-
-        !loading && !loadError ? h(HealthCard, { health: snapshot?.status?.health }) : null,
 
         !loading && !loadError && needle && visibleGroups.length === 0
           ? h('p', { style: S.notice }, `没有匹配「${filter.trim()}」的配置项。`)
@@ -1904,10 +2496,11 @@ window.__ModuleLoader__.load({
 
     // 纯逻辑给单测用；运行时形态不变（客户端拿不到本地模块，只能这样暴露）
     const __test = {
-      PersonaCard, PersonalityNavIcon, SettingsPage, moodPercent, nameError, renamePersona, Row, rowMatches, PromptPreviewCard, layoutNodes, projectPoint, flyAngles, matchingGroups, changesOf, saveStatus, mergeSavedDraft, restartNotice,
+      PersonaCard, PersonalityNavIcon, SettingsPage, moodPercent, nameError, renamePersona, Row, rowMatches, PromptPreviewCard, UserModelCard, GraphCard, HealthCard, GroupCards, layoutNodes, projectPoint, flyAngles, matchingGroups, changesOf, saveStatus, mergeSavedDraft, restartNotice,
       groupOrder: () => GROUPS.map((group) => group.id),
+      cardsGoFirst: (groupId) => CARDS_FIRST.has(groupId),
       advancedKeys: () => GROUPS.flatMap((group) => group.rows.filter((row) => row.advanced).map((row) => row.key)),
-      rowKeys: () => GROUPS.flatMap((group) => group.rows.map((row) => row.key)),
+      rowKeys: () => [...ROW_INDEX.keys()],
     }
 
     return { name, inject, apply, __test }

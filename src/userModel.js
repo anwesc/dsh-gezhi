@@ -18,6 +18,9 @@ export function buildUserModel(state) {
     evidence: item.evidence ?? null,
     at: item.at ?? null,
     updatedAt: item.updatedAt ?? null,
+    count: Number(item.count ?? 0),
+    why: item.why ?? null,
+    history: Array.isArray(item.history) ? item.history.map((entry) => ({ value: entry.value, at: entry.at ?? null })) : [],
   }))
   const pages = Object.values(state?.pages ?? {})
     .filter((page) => isVisible(page) && subjectOf(page) === 'user')

@@ -43,7 +43,7 @@ test('health: 新鲜、互链、索引没满时是健康', () => {
 
 test('health: 索引塞满、全是孤点、都是旧页时分数掉下来', () => {
   const events = []
-  // 比索引行数上限（12）多一页，才谈得上「塞满」
+  // 全局索引 120 字只装得下前几条，其余 19 条全在排队才谈得上「塞满」
   for (const path of ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's']) {
     events.push(makeEvent('page', 'dev', page(path, { salience: 1 }), at('2025-01-01T10:00:00+08:00')))
   }
@@ -55,7 +55,7 @@ test('health: 索引塞满、全是孤点、都是旧页时分数掉下来', () 
       confidence: 0.3,
     }, at('2025-01-01T10:00:00+08:00')))
   }
-  const health = buildHealth(stateOf(events), NOW)
+  const health = buildHealth(stateOf(events), NOW, { memory: { globalMaxChars: 120 } })
   const failed = health.checks.filter((check) => !check.ok).map((check) => check.id)
   assert.deepEqual(failed.sort(), ['fresh', 'index', 'links', 'observations'])
   assert.ok(health.score < 60)
@@ -72,4 +72,20 @@ test('health: 旧但很弱的页才进「可以重读」，强页不进', () => 
   assert.deepEqual(health.stale.map((item) => item.path), ['old/weak'])
   assert.equal(health.size.pages, 2)
   assert.ok(health.size.chars > 0)
+})
+
+test('health: 索引预算按每个工作区各算各的，不把所有工作区并进一个预算', () => {
+  const events = []
+  for (let index = 0; index < 3; index += 1) {
+    for (const workspace of ['w1', 'w2']) {
+      events.push(makeEvent('page', 'dev', page(`${workspace}-${index}`, {
+        scope: 'workspace', workspace, salience: 1,
+      }), at('2026-10-30T10:00:00+08:00')))
+    }
+  }
+  const health = buildHealth(stateOf(events), NOW, { memory: { indexMaxChars: 100, globalMaxChars: 100 } })
+  const index = health.checks.find((check) => check.id === 'index')
+  assert.equal(index.ok, true)
+  assert.match(index.detail, /2 条在排队/)
+  assert.match(index.detail, /2 个工作区/)
 })

@@ -1,4 +1,4 @@
-import { buildInjection, buildUserInjection } from '../prompt.js'
+import { buildInjection, buildInjectionWithBudget, buildUserInjection } from '../prompt.js'
 import { observationLines } from '../observations.js'
 import { userCall } from '../call.js'
 import { memoryIndex } from '../memory.js'
@@ -12,8 +12,11 @@ const aboutUserHeader = (call) => `【关于${call}】你观察到的事（不�
 const aboutUserEmptyHint = (call) => `【关于${call}】还没有形成关于${call}的稳定观察。聊天中如果${call}明确说出长期成立的偏好、习惯、沟通方式或边界，并且有可引用的原话，就调用 persona_observe 记一条（evidence 填原话，至少 4 个字）；一次性的事、猜测和敏感信息不要记。`
 
 /** 关于用户的块：实时注入和设置页预览共用同一套拼装/截断逻辑。 */
-function aboutUserText({ state, cfg, now, cue = '', cwd, workspace, scope }) {
-  if (!state || state.phase === 'seed') return ''
+function aboutUserBudget({ state, cfg, now, cue = '', cwd, workspace, scope }) {
+  if (!state || state.phase === 'seed') return { text: '', maxChars: 0, used: 0, originalChars: 0, truncated: false }
+  const cap = Number(cfg.prompt.userMaxChars) || 0
+  // 设置页和 README 都说 0 表示关掉；之前这里只判断 cap > 0 再截，0 反而变成不限制。
+  if (!(cap > 0)) return { text: '', maxChars: 0, used: 0, originalChars: 0, truncated: false, off: true }
   const call = userCall(state, cfg.userName)
   const index = memoryIndex(state, now, cue, {
     ...cfg.memory,
@@ -25,8 +28,19 @@ function aboutUserText({ state, cfg, now, cue = '', cwd, workspace, scope }) {
   })
   const memory = [observationLines(state).join('\n'), index.text].filter(Boolean).join('\n')
   const text = buildUserInjection(state, { memory, emptyHint: aboutUserEmptyHint(call) })
-  const cap = Number(cfg.prompt.userMaxChars) || 0
-  return cap > 0 && text.length > cap ? `${text.slice(0, Math.max(1, cap - 1))}…` : text
+  const truncated = cap > 0 && text.length > cap
+  const clipped = truncated ? `${text.slice(0, Math.max(1, cap - 1))}…` : text
+  return {
+    text: clipped,
+    maxChars: cap,
+    used: clipped.length,
+    originalChars: text.length,
+    truncated,
+  }
+}
+
+function aboutUserText(args) {
+  return aboutUserBudget(args).text
 }
 
 /**
@@ -36,7 +50,7 @@ function aboutUserText({ state, cfg, now, cue = '', cwd, workspace, scope }) {
 export function buildPromptPreview({ cfg, state, now = Date.now() } = {}) {
   const generatedAt = new Date(now).toISOString()
   if (!state) return { persona: '', user: '', generatedAt }
-  const persona = buildInjection(state, now, {
+  const detailed = buildInjectionWithBudget(state, now, {
     mood: cfg.mood,
     userName: cfg.userName,
     maxChars: Number(cfg.prompt.maxChars) || 0,
@@ -45,8 +59,19 @@ export function buildPromptPreview({ cfg, state, now = Date.now() } = {}) {
       state.phase === 'seed'
         ? ''
         : memoryIndex(state, now, '', { ...cfg.memory, subject: 'self', scope: 'all' }).text,
-  }) ?? ''
-  return { persona, user: aboutUserText({ state, cfg, now, scope: 'all' }), generatedAt }
+  })
+  const user = aboutUserBudget({ state, cfg, now, scope: 'all' })
+  return {
+    persona: detailed.text ?? '',
+    user: user.text,
+    generatedAt,
+    budget: detailed.budget
+      ? {
+          persona: detailed.budget,
+          user: { maxChars: user.maxChars, used: user.used, originalChars: user.originalChars, truncated: user.truncated },
+        }
+      : null,
+  }
 }
 
 /**
