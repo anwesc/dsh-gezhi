@@ -6,6 +6,10 @@
   "bugs": { "url": "https://github.com/anwesc/dsh-personality/issues" },
   "description": "人格（Personality）：事件溯源的人格插件——性格随长期交互缓慢变化，关系有台阶也有疙瘩，心情每轮浮动并影响表达。",
   "license": "MIT",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
   "type": "module",
   "main": "./index.js",
   "exports": {

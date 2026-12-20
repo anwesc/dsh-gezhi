@@ -1,0 +1,95 @@
+name: Release
+
+# 发布走 npm 的 Trusted Publishing（OIDC）。npm 上的包必须先存在，才能配置
+# Trusted Publisher；首次发布临时用 NPM_TOKEN 引导，步骤见 docs/release.md。
+# 发版：更新 package.json 版本与 README 更新记录，提交后打 annotated tag 并 push：
+#   git tag -a v0.4.1 -m "release v0.4.1" && git push origin v0.4.1
+
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Only validate (tests); do not publish
+        type: boolean
+        default: true
+
+permissions:
+  id-token: write   # OIDC 换 npm 短期 publish 凭据
+  contents: write   # 用 tag 说明创建 GitHub Release
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: publish to npm
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+          package-manager-cache: false
+
+      # Trusted publishing 需要 npm >= 11.5.1；显式升级，别赌 runner 自带的版本。
+      - name: npm >= 11.5.1
+        run: npm install -g npm@^11.6.2 && npm --version
+
+      - run: npm ci
+      - run: npm test
+
+      # tag 与 package.json 版本不一致时直接失败，避免把 v0.4.2 发成 0.4.1。
+      - name: Version matches tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME#v}"
+          pkg="$(node -p "require('./package.json').version")"
+          if [ "$tag" != "$pkg" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match package.json version $pkg" >&2
+            exit 1
+          fi
+
+      # 重打 tag / 重跑流水线时幂等：该版本已经发过就跳过，不把构建标红。
+      - name: Already published?
+        id: published
+        shell: bash
+        run: |
+          set -uo pipefail
+          version="$(node -p "require('./package.json').version")"
+          if npm view "dsh-personality@$version" version >/dev/null 2>&1; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "dsh-personality@$version 已存在，跳过发布"
+          fi
+
+      - name: Publish
+        if: (github.event_name == 'push' || inputs.dry_run == false) && steps.published.outputs.skip != 'true'
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish --access public
+
+      # 用 annotated tag 的说明当 Release 正文；轻量 tag 退回 commit message。
+      - name: Create GitHub Release from tag notes
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG_SHA=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${GITHUB_REF_NAME}" --jq '.object.sha')
+          if ! gh api "repos/${GITHUB_REPOSITORY}/git/tags/${TAG_SHA}" --jq '.message' > release-notes.md 2>/dev/null; then
+            git log -1 --pretty=%B > release-notes.md
+          fi
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" --notes-file release-notes.md
+          else
+            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file release-notes.md
+          fi
