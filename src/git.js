@@ -112,6 +112,7 @@ export function git(dataDir, args, opts = {}) {
       code: typeof error.status === 'number' ? error.status : -1,
       stdout: String(error.stdout ?? '').trim(),
       stderr: String(error.stderr ?? error.message ?? '').trim(),
+      missing: error.code === 'ENOENT',
     }
   }
 }
@@ -123,9 +124,13 @@ export function isRepo(dataDir) {
 /** 幂等初始化：没有 .git 就建，写 .gitattributes，关掉 autocrlf */
 export function ensureRepo(dataDir, { remote } = {}) {
   const created = !isRepo(dataDir)
+  // 先探一下 git 本身在不在：没有 .git 时 init 会失败，但已有 .git 却卸载了 git 时
+  // 后面的 config/commit 都会逐个失败——启动时就认出来，调用方好一次性跳过。
+  const probe = git(dataDir, ['--version'])
+  if (probe.missing) return { ok: false, created, code: 'no-git', error: probe.stderr }
   if (created) {
     const init = git(dataDir, ['init', '-b', 'main'])
-    if (!init.ok) return { ok: false, created, error: init.stderr || 'git init 失败' }
+    if (!init.ok) return { ok: false, created, code: 'init-failed', error: init.stderr || 'git init 失败' }
   }
   const attrs = join(dataDir, '.gitattributes')
   if (!existsSync(attrs)) writeFileSync(attrs, GITATTRIBUTES, 'utf8')

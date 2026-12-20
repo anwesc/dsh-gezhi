@@ -14,8 +14,8 @@ import { migrateLayout } from '../migrateLayout.js'
 
 /**
  * @param {object} cfg loadConfig 的结果
- * @param {{ warn?: Function }} log
- * @returns {{ dataDir: string, paths: ReturnType<typeof personaPaths>, deviceId: string }}
+ * @param {{ warn?: Function, info?: Function }} log
+ * @returns {{ dataDir: string, paths: ReturnType<typeof personaPaths>, deviceId: string, gitReady: boolean }}
  */
 export function bootstrapData(cfg, log) {
   const dataDir = cfg.dataDir
@@ -51,10 +51,13 @@ export function bootstrapData(cfg, log) {
     deviceId = `tmp-${process.pid.toString(16)}`
   }
 
+  let gitReady = false
   if (cfg.journal.git) {
     const repo = ensureRepo(dataDir, { remote: cfg.journal.remote || undefined })
-    if (!repo.ok) log.warn?.(`[personality] git 初始化失败（不影响记录）：${repo.error}`)
+    if (repo.ok) gitReady = true
+    else if (repo.code === 'no-git') log.info?.('[personality] 未找到 git，已跳过提交与同步（记录照常；装好 git 后重启即可启用）')
+    else log.warn?.(`[personality] git 初始化失败（不影响记录，本次运行跳过提交与同步）：${repo.error}`)
   }
 
-  return { dataDir, paths, deviceId }
+  return { dataDir, paths, deviceId, gitReady }
 }

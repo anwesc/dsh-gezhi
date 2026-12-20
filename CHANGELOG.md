@@ -2,6 +2,11 @@
 
 按时间倒序排列，最新在上。项目说明见 [README.md](README.md)。
 
+### 未发布 — 没有 git 时只提示一次并跳过提交
+
+- **无 git 降级**：启动时找不到 git 只记一条 info 并跳过本次运行的 commit/push，不再每次落盘都 warn `git commit 失败`；git 仓库初始化失败也同样本次跳过提交。journal、state、PROFILE 照常写入，装好 git 后重启自动恢复。
+- **测试**：新增 `test/git-missing.test.js`，覆盖无 git 启动不刷告警、git 不可用时落盘照常、git 可用时 `gitReady` 为真。
+
 ### v0.5.2 — 2026-12-20 — 声明 DSH 版本下限、USER.md 说明跟随名字
 
 - **版本要求**：`package.json` 增加 `engines.dsh: ">=0.3.0-rc.4"`，最低支持 DeepSeek Harness 0.3.0-rc.4。

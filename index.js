@@ -76,7 +76,7 @@ export function apply(ctx, inlineConfig = {}) {
   else if (startup.error) log.warn?.(`[personality] 旧默认存储仓库迁移失败（继续使用旧目录）：${startup.error.message}`)
 
   /** 数据目录 / 设备 id / journal 仓库（见 src/wire/bootstrap.js） */
-  const { dataDir, paths, deviceId } = bootstrapData(cfg, log)
+  const { dataDir, paths, deviceId, gitReady } = bootstrapData(cfg, log)
   /** 工作区 id：优先 git remote（跨机器同一个仓库算一个），没有远端退回本机路径+设备 */
   const projectId = createProjectId(deviceId)
   /** 个人技能：<dataDir>/skills 交给 DSH 原生 skills 服务；没有该服务时自动跳过 */
@@ -155,7 +155,7 @@ export function apply(ctx, inlineConfig = {}) {
   const episodeBuffer = createEpisodeBuffer({ ...EPISODE, ...(cfg.episode ?? {}) })
 
   /** 落盘 / commit / push 的防抖与清理都在 persistence 里 */
-  const persistence = createPersistence({ cfg, dataDir, getCurrent, log })
+  const persistence = createPersistence({ cfg, dataDir, getCurrent, log, gitReady })
   const { persistNow, persistSoon, scheduleCommit } = persistence
   /** 设置保存后要不要顺手 commit，看启动时有没有开 git（保存里把 git 关掉也得先提交这一笔） */
   const gitAtBoot = Boolean(cfg.journal.git)

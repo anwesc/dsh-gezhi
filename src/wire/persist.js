@@ -9,9 +9,10 @@ import { loadVectors, syncVectors } from '../vectors.js'
 import { resolveHalfLifeHours } from '../mood.js'
 
 /**
- * @param {{ cfg: object, dataDir: string, getCurrent: () => any, log: any }} deps
+ * @param {{ cfg: object, dataDir: string, getCurrent: () => any, log: any, gitReady?: boolean }} deps
+ *   gitReady：启动时 git 是否可用（见 bootstrapData）。false 时照常落盘，但本次运行不再尝试提交/推送。
  */
-export function createPersistence({ cfg, dataDir, getCurrent, log }) {
+export function createPersistence({ cfg, dataDir, getCurrent, log, gitReady = true }) {
   const backoff = createBackoff()
   let persistTimer = null
   let commitTimer = null
@@ -29,7 +30,7 @@ export function createPersistence({ cfg, dataDir, getCurrent, log }) {
   }
 
   function doPush() {
-    if (!cfg.journal.push || !hasRemote(dataDir)) return
+    if (!gitReady || !cfg.journal.push || !hasRemote(dataDir)) return
     if (!backoff.ready()) return
     const pushed = sync(dataDir, { timeout: cfg.journal.pullTimeoutMs })
     if (!pushed.ok) {
@@ -42,7 +43,7 @@ export function createPersistence({ cfg, dataDir, getCurrent, log }) {
 
   /** push 单独防抖：连着几轮对话只推一次，别每次都去碰网络 */
   function schedulePush() {
-    if (!cfg.journal.push || !hasRemote(dataDir)) return
+    if (!gitReady || !cfg.journal.push || !hasRemote(dataDir)) return
     if (pushTimer) return
     pushTimer = setTimeout(() => {
       pushTimer = null
@@ -52,6 +53,7 @@ export function createPersistence({ cfg, dataDir, getCurrent, log }) {
   }
 
   function flushCommit(force = false) {
+    if (!gitReady) return
     if (!force && !cfg.journal.git) return
     persistNow()
     const res = commitAll(dataDir, `personality: ${new Date().toISOString().slice(0, 19)}Z`)
@@ -65,6 +67,7 @@ export function createPersistence({ cfg, dataDir, getCurrent, log }) {
 
   /** force：设置页刚把可移植配置写进仓库时用，哪怕这次顺手把 git 关了也先把改动提交掉 */
   function scheduleCommit(delayMs = cfg.journal.commitDebounceMs, force = false) {
+    if (!gitReady) return
     if (!force && !cfg.journal.git) return
     if (force) commitForce = true
     if (commitTimer) return
@@ -94,7 +97,7 @@ export function createPersistence({ cfg, dataDir, getCurrent, log }) {
     if (pushTimer) clearTimeout(pushTimer)
     persistTimer = commitTimer = pushTimer = null
     persistNow()
-    if (cfg.journal.git) {
+    if (gitReady && cfg.journal.git) {
       commitAll(dataDir, 'personality: shutdown flush')
       doPush()
     }

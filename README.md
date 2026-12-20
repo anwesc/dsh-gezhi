@@ -606,6 +606,7 @@ basis: "src/memory.js#strengthOf"
 
 - **不交互**：`GIT_TERMINAL_PROMPT=0`、`GIT_ASKPASS=echo`、ssh `BatchMode=yes` —— 缺凭据就失败，不会卡住。
 - **离线可写**：commit 先落本地，push 失败只 warn + 退避，不影响对话。
+- **没有 git 也能跑**：启动时找不到 git（或仓库初始化失败）只提示一次，并跳过本次运行的提交与同步，不再每轮刷告警；记录照常写入，装好 git 后重启即可启用。
 - **绝不强推**：`pull --rebase` 失败就 `rebase --abort`，保留本地，只记日志。
 - **强制 LF**：`.gitattributes` 写 `* text=auto eol=lf`，`core.autocrlf=false` —— 跨 Windows/macOS 不会整文件冲突。
 
