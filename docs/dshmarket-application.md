@@ -2,15 +2,17 @@
 
 [awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin) 是插件市场条目的数据源；规则以仓库里的 [contributing.md](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/blob/main/contributing.md) 为准。**一个 PR 只新增一个数据文件**，README 由 `data/plugins/*.yml` 生成，不用手工改。
 
-## 提交前核对（2026-12-20，改名后待最后核对）
+## 提交前核对（2026-12-20，已核对）
 
 | 项 | 状态 |
 | --- | --- |
 | 仓库公开、创建满 1 天 | ✅ 创建于 2026-11-10 |
 | `package.json` 有 `dsh.bundle`（`cordis.patch.yml`）和真实可用代码 | ✅ 有完整测试套件 |
 | `package.json` 的 `repository.url` 指向本仓库 | ✅ |
-| 仓库有 `dsh-plugin` topic | ❌ 目前 topics 是空的——去仓库主页右侧 About 加上 `dsh-plugin` |
-| npm 上已有 `dsh-gezhi` | ✅ `dsh-gezhi` 已通过 CI 发布（0.5.x）；市场 PR 前用 `npm view dsh-gezhi version` 复核（npm 发布是推荐项，不是收录硬门槛，但条目有 npm 才完整） |
+| 仓库有 `dsh-plugin` topic | ✅ 已打 `dsh-plugin`（另有 `dsh`、`deepseek-harness`、`memory`、`persona`） |
+| npm 上已有 `dsh-gezhi` | ✅ `npm view dsh-gezhi version` 为 `0.5.2`，与 `latest` 一致且 tarball 可下载；市场 PR 前再复核一次（npm 发布是推荐项，不是收录硬门槛，但条目有 npm 才完整） |
+| 工具数量 | ✅ `src/tools.js` 注册 14 个 `persona_*` 工具，`test/plugin.test.js` 按 14 个断言（PR 正文不要写旧的 11 个） |
+| 本地过一遍条目校验 | ✅ 用 `generate-readme.mjs` 在本地校验 `anwesc__dsh-gezhi.yml` 通过；列表里无重复条目 |
 | `icon` 字段 | 不写。仓库只有 `icon.svg`，列表的 `icon` 只收 GitHub 托管的位图；缺省用 GitHub 头像 |
 
 ## 新增文件
@@ -28,7 +30,7 @@ description:
 
 - `category` 选 `identity`（人格/身份；`memory` 也相关，但主角是「格·记忆」）。
 - 不写 `npm` 字段：列表按 `package.json` 的 `repository` 自动关联 npm 包。也不写 `tarball`、`icon`、截图。
-- 发布 npm 后可以顺手在 PR 正文里贴 npm 链接。
+- npm 已发布，PR 正文里已贴包链接。
 
 ## PR 标题和正文
 
@@ -41,14 +43,14 @@ Adds Ge · Memory (`dsh-gezhi`), an event-sourced persona and memory plugin for 
 
 - Six personality axes evolve only from evidenced, rate-limited events; mood, relationship stages and mends affect tone and prompt context.
 - Persona memory (page / recall / fold / forget / user model) is an append-only journal that can be replayed, rendered into PROFILE.md / USER.md, and synced through git.
-- Settings UI under the plugin slot, 11 `persona_*` tools, npm package [dsh-gezhi](https://www.npmjs.com/package/dsh-gezhi).
+- Settings UI under the plugin slot, 14 `persona_*` tools, npm package [dsh-gezhi](https://www.npmjs.com/package/dsh-gezhi).
 
-- [x] I added **one file** at `data/plugins/anwesc__dsh-gezhi.yml`
-- [x] My repo's `package.json` declares `dsh.bundle`
-- [x] My repo is at least 1 day old
-- [x] `category` is `identity`
-- [x] Description states what the plugin does
-- [ ] My repo has the `dsh-plugin` topic
+- [x] I added **one file** at `data/plugins/anwesc__dsh-gezhi.yml` — that single file is the whole submission. The READMEs are regenerated on `main` after merge: don't edit them by hand, and you don't need to commit them either
+- [x] My repo's `package.json` declares **`dsh.bundle`** (not just `dsh.client`)
+- [x] My repo is at least **1 day old**
+- [x] `category` is one of `agi ui usage theme model identity session memory tools wsl browser vision voice docs skill workflow git notify dev security remote market fun`, and themes/skins go under `theme` — I used `identity`
+- [x] Description states what the plugin does, no superlatives
+- [x] My repo has the `dsh-plugin` topic
 ```
 
 ## 提交步骤
