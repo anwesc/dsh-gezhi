@@ -32,16 +32,10 @@
 
 ## 安装
 
-发布到 npm 后：
+从 npm 安装：
 
 ```bash
 npm install dsh-personality
-```
-
-v0.1.0 还没发到 npm，先从 GitHub 装：
-
-```bash
-npm install "github:anwesc/dsh-personality"
 ```
 
 本地开发时也可以直接指向目录：
