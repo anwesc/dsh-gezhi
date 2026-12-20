@@ -9,6 +9,7 @@ import { applyEvent, emptyState, fold, intimacyOf } from '../src/replay.js'
 import { loadState, personaPaths, saveState, writeJsonAtomic } from '../src/store.js'
 import { renderProfile, writeProfile } from '../src/render.js'
 import { buildInjection, seedInjection } from '../src/prompt.js'
+import { personaName, userCall } from '../src/call.js'
 import { band } from '../src/mood.js'
 
 function tmp() {
@@ -206,7 +207,7 @@ test('fold 的 applyEvent 不认识的事件返回 false', () => {
   assert.equal(applyEvent(state, null), false)
 })
 
-test('称呼可配置：seed 注入与 PROFILE 用 userName，而不是写死的「老大」', () => {
+test('称呼以配置为准：seed 注入与 PROFILE 用 userName，空时回退到 seed 里的称呼', () => {
   const born = seedInjection()
   assert.match(born, /这是第一次和老大相处/)
   assert.match(seedInjection({ userName: '阿明' }), /这是第一次和阿明相处/)
@@ -223,9 +224,21 @@ test('称呼可配置：seed 注入与 PROFILE 用 userName，而不是写死的
   ])
   assert.match(
     renderProfile(seed.state, at('2026-11-01T11:00:00+08:00').getTime(), { userName: '阿明' }),
-    /## 关于老板/,
-    'seed 里记下的称呼优先于配置',
+    /## 关于阿明/,
+    '配置文件里的称呼优先于 seed 记下的',
   )
+  assert.match(
+    renderProfile(seed.state, at('2026-11-01T11:00:00+08:00').getTime(), { userName: '' }),
+    /## 关于老板/,
+    '没有配置时回退到 seed 记下的称呼',
+  )
+
+  assert.equal(userCall(seed.state, '阿明'), '阿明', '配置里的称呼优先于 seed 时记下的')
+  assert.equal(userCall(seed.state, ''), '老板')
+  assert.equal(personaName(seed.state, '阿鱼'), '阿鱼')
+  assert.equal(personaName(seed.state, ''), '大肥鱼')
+  const injected = buildInjection(seed.state, at('2026-11-01T11:00:00+08:00').getTime(), { userName: '阿明', name: '阿鱼' })
+  assert.match(injected, /【人格】你叫阿鱼。你称呼对方为「阿明」。/)
 })
 
 test('reset all 把观察一起清掉，回到出生前', () => {

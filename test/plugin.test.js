@@ -97,6 +97,33 @@ test('plugin: 注册了 prompt 上下文和 session/event 监听', async (t) => 
   ])
 })
 
+test('plugin: 旧 profile 首次启动迁入 config/config.json，配置里的名字和称呼优先', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'persona-plugin-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  appendEvent(dir, 'dev-test', makeEvent('seed', 'dev-test', { name: '阿鱼', userCall: '老板' }, new Date('2026-11-01T10:00:00+08:00')))
+  const ctx = fakeCtx()
+  apply(ctx, { dataDir: dir, dshHome: join(dir, '.dsh'), deviceId: 'dev-test', journal: { git: false } })
+  const file = join(dir, 'config', 'config.json')
+  const migrated = JSON.parse(readFileSync(file, 'utf8'))
+  assert.equal(migrated.name, '阿鱼')
+  assert.equal(migrated.userName, '老板')
+  assert.match(ctx.prompt.text(), /你叫阿鱼。你称呼对方为「老板」。/)
+
+  writeFileSync(file, JSON.stringify({ ...migrated, name: '配置名', userName: '配置称呼' }), 'utf8')
+  const ctx2 = fakeCtx()
+  apply(ctx2, { dataDir: dir, dshHome: join(dir, '.dsh2'), deviceId: 'dev-test', journal: { git: false } })
+  assert.match(ctx2.prompt.text(), /你叫配置名。你称呼对方为「配置称呼」。/, '已有配置键时不被旧 profile 盖掉')
+})
+
+test('plugin: 出生 seed 会把名字和称呼写进可移植配置文件', async (t) => {
+  const { ctx, dir } = setup(t)
+  const seed = ctx.registered.find((tool) => tool.name === 'persona_seed')
+  await seed.execute({ name: '小鱼', user_call: '老板' })
+  const saved = JSON.parse(readFileSync(join(dir, 'config', 'config.json'), 'utf8'))
+  assert.equal(saved.name, '小鱼')
+  assert.equal(saved.userName, '老板')
+})
+
 test('plugin: 启动时达到门槛自动走近一级，随后重新计时', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'persona-plugin-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))

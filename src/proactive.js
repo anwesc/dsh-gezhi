@@ -182,6 +182,7 @@ export class ProactiveNudge {
     this.getState = options.getState ?? (() => undefined)
     this.getMemory = options.getMemory ?? (() => ({}))
     this.userName = options.userName ?? (() => '')
+    this.agentName = options.agentName ?? (() => '')
     this.record = options.record
     this.isEnabled = options.isEnabled
     this.agents = options.agents
@@ -267,7 +268,11 @@ export class ProactiveNudge {
     }
 
     const profile = state?.profile ?? {}
-    this.agent.followup(buildRecallMessage(page, { ...profile, userCall: profile.userCall || this.userName?.() }))
+    this.agent.followup(buildRecallMessage(page, {
+      ...profile,
+      name: this.agentName?.() || profile.name,
+      userCall: this.userName?.() || profile.userCall,
+    }))
     this.sent += 1
     this.nextAt = now + randomIntervalMs(config.minMinutes, config.maxMinutes)
     try {

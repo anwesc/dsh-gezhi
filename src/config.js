@@ -28,8 +28,12 @@ export const DEFAULT_CONFIG = {
   dshHome: '',
   /** 设备 id；留空自动生成并写入 $DSH_HOME/personality/device.json */
   deviceId: '',
-  /** 默认怎么称呼用户；seed 时问到的 user_call 优先，这里只是兜底 */
+  /** 人格自己的名字。配置文件是唯一来源；seed / 改名时同步写进 config/config.json */
+  name: '',
+  /** 对用户的称呼。配置文件是唯一来源；seed / 改名时同步写进 config/config.json */
   userName: '老大',
+  /** 设置页的配色模板（只影响设置页 UI，不影响注入文本） */
+  ui: { theme: 'default' },
   journal: {
     git: true,
     push: false,

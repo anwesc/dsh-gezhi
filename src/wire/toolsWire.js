@@ -13,7 +13,7 @@ import { registerPersonaTools } from '../tools.js'
  *   refresh: Function, record: Function, recallContext: any, findAgent: Function, sessionCwd: Function, projectId?: Function, log: any }} deps
  */
 export function registerToolsWire({ ctx, toolFactory, cfg, dataDir, deviceId, paths, refresh, record, recallContext, findAgent, sessionCwd, projectId, log }) {
-  const view = () => ({ mood: cfg.mood, userName: cfg.userName })
+  const view = () => ({ mood: cfg.mood, name: cfg.name, userName: cfg.userName })
   const repoOf = id => id ? recallContext.peek(id)?.cwd ?? sessionCwd(findAgent(id)) : undefined
   try {
     registerPersonaTools(ctx, toolFactory, {

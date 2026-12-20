@@ -58,6 +58,33 @@ window.__ModuleLoader__.load({
     }
     const MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
 
+    /** 设置页的配色模板：只覆盖当前页的强调色变量，不动宿主主题。 */
+    const THEMES = [
+      { id: 'default', label: '跟随宿主' },
+      { id: 'ocean', label: '海盐蓝', accent: '#2f7dbd', accent2: '#2a9d8f' },
+      { id: 'violet', label: '暮山紫', accent: '#7460d8', accent2: '#b05ccf' },
+      { id: 'forest', label: '松林绿', accent: '#2e8b62', accent2: '#7a9a3a' },
+      { id: 'sunset', label: '暖霞橙', accent: '#c2703d', accent2: '#c94f6d' },
+    ]
+    const themeVars = (id) => {
+      const theme = THEMES.find((item) => item.id === id)
+      if (!theme?.accent) return {}
+      return {
+        '--dsw-alias-brand-primary-new-colorprimary-new-color': theme.accent,
+        '--dsw-alias-state-done-primary': theme.accent2,
+        '--dsw-static-deepseek-600': theme.accent,
+        '--dsw-static-violet-600': theme.accent2,
+      }
+    }
+
+    /** 自定义补充的入门模板：只填进输入框，点保存后随 prompt.custom 进 config/config.json。 */
+    const CUSTOM_TEMPLATES = [
+      { label: '简洁直接', text: '回答先给结论，少铺垫；能用一句话说清就不写一段。需要展开时用短列表，最多三条。' },
+      { label: '稳重严谨', text: '不确定就直说不确定，不编事实。给方案时先讲前提和取舍，再给结论。' },
+      { label: '耐心讲解', text: '第一次出现的术语先用半句话解释；讲解步骤化，一次一个重点，必要时举例子。' },
+      { label: '轻松一点', text: '语气自然一点，可以带一点幽默和温度；但正事要准确，不堆语气词。' },
+    ]
+
     /** 字段表：一行一个可配项。`key` 与服务端 EDITABLE 白名单一一对应。 */
     const SECTIONS = [
       {
@@ -75,7 +102,7 @@ window.__ModuleLoader__.load({
         title: '存储',
         hint: '存储仓库（人格数据的根目录）可以自定义；换目录前请先备份或拷贝旧目录。',
         rows: [
-          { key: 'dataDir', kind: 'text', label: '存储仓库', hint: '人格仓库根目录：最外层是给人看的 PROFILE.md、USER.md，journal 真源、state 缓存、可移植设置 config/config.json 各自在文件夹里。支持 ~ 和环境变量（$VAR、${VAR}、%VAR%）；保存后重启 DSH 生效。新目录会自动创建；换目录不会搬旧数据，要保留记忆请先把旧目录整个拷过去。', placeholder: '~/.personality', restart: true },
+          { key: 'dataDir', kind: 'text', label: '存储仓库', hint: '人格仓库根目录：最外层是给人看的 PROFILE.md、USER.md，journal 真源、state 缓存、可移植设置 config/config.json 各自在文件夹里。支持 ~ 和环境变量（$VAR、${VAR}、%VAR%）；保存后重启 DSH 生效。新目录会自动创建；换目录不会搬旧数据，要保留记忆请先把旧目录整个拷过去。本机专用；不进仓库。', placeholder: '~/.personality', restart: true, local: true },
         ],
       },
       {
@@ -85,7 +112,7 @@ window.__ModuleLoader__.load({
         rows: [
           { key: 'journal.git', kind: 'switch', label: '用 git 记录', hint: '关闭后只写文件，不做提交', restart: true },
           { key: 'journal.push', kind: 'switch', label: '自动推送', hint: '提交后按下面的间隔推送远程' },
-          { key: 'journal.remote', kind: 'text', label: '远程仓库', hint: '留空沿用数据目录里已有的 origin', placeholder: 'https://github.com/you/persona.git' },
+          { key: 'journal.remote', kind: 'text', label: '远程仓库', hint: '留空沿用数据目录里已有的 origin。本机专用；可能含凭据，不进仓库。', placeholder: 'https://github.com/you/persona.git', local: true },
           { key: 'journal.commitDebounceMs', kind: 'number', label: '提交防抖', hint: '安静这么久再提交一次', unit: '毫秒', min: 0, max: 120000, step: 500, advanced: true },
           { key: 'journal.pushDebounceMs', kind: 'number', label: '推送防抖', hint: '连着聊几轮只推一次', unit: '毫秒', min: 0, max: 3600000, step: 5000, advanced: true },
           { key: 'journal.recordMessages', kind: 'switch', label: '记录对话内容', hint: '每条消息进 journal，供检索召回；敏感信息会过滤。关掉只留情绪和记忆事件', restart: true },
@@ -121,7 +148,7 @@ window.__ModuleLoader__.load({
         hint: '每轮塞进 system prompt 的那段人格文本。',
         rows: [
           { key: 'prompt.maxChars', kind: 'number', label: '注入上限', hint: '人格块每轮的总字数预算；超了先丢提醒和旧情节，再丢索引、召回和说话方式，最后才硬截底线与人格。裁剪明细见「概览 → 当前提示词预览」。', unit: '字符', min: 200, max: 8000, step: 100, advanced: true },
-          { key: 'prompt.custom', kind: 'textarea', rows: 4, maxLength: 500, label: '自定义补充', hint: '每轮附在人格块最后，最多 500 字；超出 500 字末尾截断。单独预算，不占「注入上限」。写现有设置没覆盖的长期要求：语气、称呼、表达习惯等。', placeholder: '例：回答先给结论；别用语气词堆情绪；不确定就直说。' },
+          { key: 'prompt.custom', kind: 'textarea', rows: 4, maxLength: 500, label: '自定义补充', hint: '每轮附在人格块最后，最多 500 字；超出 500 字末尾截断。单独预算，不占「注入上限」。写现有设置没覆盖的长期要求：语气、称呼、表达习惯等。', placeholder: '例：回答先给结论；别用语气词堆情绪；不确定就直说。', templates: CUSTOM_TEMPLATES },
         ],
       },
       {
@@ -235,12 +262,22 @@ window.__ModuleLoader__.load({
       },
     ]
 
-    /** 对用户的称呼挂在最上面的人格名片里，不占用页签里的配置项。 */
-    const PERSONA_ROW = {
-      key: 'userName', kind: 'text', label: '对用户的称呼',
-      hint: '对话里怎么称呼你；出生时定下的称呼优先',
-      placeholder: '用户',
+    /** 界面配色只在页头色板里改；仍留一份元数据给保存补丁与白名单检查用。 */
+    const THEME_ROW = {
+      key: 'ui.theme', kind: 'select', label: '界面配色',
+      hint: '设置页的强调色模板；只影响这个页面的配色，保存在可移植的 config/config.json 里。',
+      options: THEMES.map(({ id, label }) => ({ value: id, label })),
     }
+
+    /** 人格名与对用户的称呼挂在最上面的人格名片里，不占用页签里的配置项。 */
+    const PERSONA_ROWS = [
+      { key: 'name', kind: 'text', label: '人格名字', hint: '配置文件里的名字；改名在名片上操作', placeholder: '名字' },
+      {
+        key: 'userName', kind: 'text', label: '对用户的称呼',
+        hint: '对话里怎么称呼你；保存在配置文件里，跟仓库迁移',
+        placeholder: '用户',
+      },
+    ]
 
     // 页签内的小标题顺序。高级设置照着这个顺序排，找参数时和所在页签对得上。
     const TAB_SECTIONS = [
@@ -270,7 +307,7 @@ window.__ModuleLoader__.load({
       groupOf('advanced', '高级设置', '调试、阈值、冷却和同步参数。', TAB_SECTIONS.flat()),
     ]
 
-    const ROW_INDEX = new Map([...GROUPS.flatMap((group) => group.rows), PERSONA_ROW].map((row) => [row.key, row]))
+    const ROW_INDEX = new Map([...GROUPS.flatMap((group) => group.rows), ...PERSONA_ROWS, THEME_ROW].map((row) => [row.key, row]))
 
     const PHASE_LABEL = { seed: '等待出生', active: '相处中' }
 
@@ -363,9 +400,32 @@ window.__ModuleLoader__.load({
         maxWidth: 'calc(960px + 2 * clamp(24px, 4vw, 48px))', margin: '0 auto',
         padding: '0 clamp(24px, 4vw, 48px) 40px',
       },
-      pageHeading: { display: 'flex', flexDirection: 'column', gap: 6, paddingTop: 28, marginBottom: 18 },
+      pageHeading: {
+        display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between',
+        gap: 10, flexWrap: 'wrap', paddingTop: 28, marginBottom: 18,
+      },
+      pageHeadingText: { display: 'flex', flexDirection: 'column', gap: 6, flex: '1 1 220px', minWidth: 0 },
       pageTitle: { margin: 0, fontSize: 21, lineHeight: '30px', fontWeight: 600, letterSpacing: '-.01em' },
       pageHint: { margin: 0, fontSize: 12, lineHeight: 1.6, color: INK_2 },
+      themeWrap: { position: 'relative', flex: '0 0 auto', marginTop: 2 },
+      themeButton: {
+        display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 8px', borderRadius: 999,
+        border: `1px solid ${BORDER}`, background: GLASS, color: INK_2, font: 'inherit', fontSize: 11.5,
+        lineHeight: '18px', cursor: 'pointer',
+      },
+      themeButtonOpen: { color: INK, borderColor: `color-mix(in srgb, ${ACCENT} 34%, transparent)` },
+      themeMenu: {
+        position: 'absolute', right: 0, top: 'calc(100% + 6px)', zIndex: 20, minWidth: 124,
+        display: 'flex', flexDirection: 'column', gap: 2, padding: 5, borderRadius: 12,
+        border: `1px solid ${BORDER}`, background: 'var(--dsw-alias-bg-layer-2, #fff)',
+        boxShadow: '0 8px 24px rgba(0,0,0,.18)',
+      },
+      themeMenuItem: {
+        display: 'flex', alignItems: 'center', gap: 8, padding: '5px 8px', borderRadius: 8,
+        border: 0, background: 'transparent', color: 'inherit', font: 'inherit', fontSize: 12,
+        textAlign: 'left', cursor: 'pointer', whiteSpace: 'nowrap',
+      },
+      themeMenuItemActive: { background: `color-mix(in srgb, ${ACCENT} 14%, transparent)` },
       root: { display: 'flex', flexDirection: 'column', gap: 12, padding: '2px 2px 6px' },
       status: {
         display: 'flex', flexDirection: 'column', gap: 12, padding: '14px 16px',
@@ -412,6 +472,10 @@ window.__ModuleLoader__.load({
         fontSize: 10, padding: '0 6px', borderRadius: 999, lineHeight: '16px',
         border: `1px solid color-mix(in srgb, ${WARN} 45%, transparent)`, color: WARN_TEXT,
         background: `color-mix(in srgb, ${WARN} 10%, transparent)`,
+      },
+      localBadge: {
+        fontSize: 10, padding: '0 6px', borderRadius: 999, lineHeight: '16px',
+        border: `1px solid ${BORDER}`, color: INK_3,
       },
 
       control: { flex: '0 0 auto', display: 'flex', alignItems: 'center', gap: 8, marginLeft: 'auto' },
@@ -477,6 +541,84 @@ window.__ModuleLoader__.load({
       buttonDisabled: { opacity: 0.45, cursor: 'not-allowed' },
     }
 
+    const themeSwatchStyle = (theme) => ({
+      width: 14, height: 14, borderRadius: '50%', flex: '0 0 auto',
+      background: theme.accent
+        ? `linear-gradient(135deg, ${theme.accent}, ${theme.accent2})`
+        : `linear-gradient(135deg, ${INK_3}, ${INK_2})`,
+      boxShadow: 'inset 0 0 0 1px rgba(0,0,0,.12)',
+    })
+
+    function PaletteGlyph() {
+      return h('svg', {
+        width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+        strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round',
+        'aria-hidden': 'true', focusable: 'false', style: { display: 'block', flex: '0 0 auto' },
+      },
+        h('path', { d: 'M12 3a9 9 0 1 0 0 18h1.5a1.8 1.8 0 0 0 0-3.6H12a1.6 1.6 0 0 1 0-3.2h4.1A4.9 4.9 0 0 0 21 9.3 6.3 6.3 0 0 0 14.7 3Z' }),
+        h('circle', { cx: 7.6, cy: 11.6, r: 1 }),
+        h('circle', { cx: 10.2, cy: 7.6, r: 1 }),
+        h('circle', { cx: 15, cy: 7.3, r: 1 }),
+      )
+    }
+
+    /** 标题右侧的紧凑色板入口：画板图标 + 当前色点，点开后才出现五个模板。 */
+    function ThemePicker({ value, onChange }) {
+      const [open, setOpen] = React.useState(false)
+      React.useEffect(() => {
+        if (!open || typeof document === 'undefined') return undefined
+        const close = () => setOpen(false)
+        const onKeyDown = (event) => {
+          if (event.key === 'Escape') setOpen(false)
+        }
+        document.addEventListener('mousedown', close)
+        document.addEventListener('keydown', onKeyDown)
+        return () => {
+          document.removeEventListener('mousedown', close)
+          document.removeEventListener('keydown', onKeyDown)
+        }
+      }, [open])
+      const current = THEMES.find((theme) => theme.id === value) ?? THEMES[0]
+      return h('div', { style: S.themeWrap, onMouseDown: (event) => event.stopPropagation() },
+        h('button', {
+          type: 'button',
+          'aria-haspopup': 'menu',
+          'aria-expanded': open,
+          'aria-controls': 'personality-theme-menu',
+          'aria-label': `界面配色：${current.label}`,
+          title: `界面配色：${current.label}`,
+          onClick: () => setOpen((wasOpen) => !wasOpen),
+          style: { ...S.themeButton, ...(open ? S.themeButtonOpen : null) },
+        },
+          h(PaletteGlyph),
+          h('span', { 'aria-hidden': 'true', style: themeSwatchStyle(current) }),
+          h('span', { 'aria-hidden': 'true', style: { fontSize: 9, color: INK_3 } }, '▾'),
+        ),
+        open
+          ? h('div', { id: 'personality-theme-menu', role: 'menu', 'aria-label': '界面配色', style: S.themeMenu },
+              ...THEMES.map((theme) => {
+                const active = theme.id === current.id
+                return h('button', {
+                  key: theme.id,
+                  type: 'button',
+                  role: 'menuitemradio',
+                  'aria-checked': active,
+                  onClick: () => {
+                    onChange(theme.id)
+                    setOpen(false)
+                  },
+                  style: { ...S.themeMenuItem, ...(active ? S.themeMenuItemActive : null) },
+                },
+                  h('span', { 'aria-hidden': 'true', style: themeSwatchStyle(theme) }),
+                  h('span', { style: { flex: '1 1 auto' } }, theme.label),
+                  h('span', { 'aria-hidden': 'true', style: { width: 12, textAlign: 'center', color: ACCENT } }, active ? '✓' : ''),
+                )
+              }),
+            )
+          : null,
+      )
+    }
+
     function Switch({ id, checked, onChange }) {
       return h(
         'button',
@@ -495,6 +637,13 @@ window.__ModuleLoader__.load({
       const unit = row.kind === 'number' && row.unit ? h('span', { style: S.unit }, row.unit) : null
       const control = row.kind === 'switch'
         ? h(Switch, { id, checked: Boolean(value), onChange })
+        : row.kind === 'select'
+          ? h('select', {
+              id,
+              value: value ?? '',
+              style: { ...S.input, width: 116, textAlign: 'left' },
+              onChange: (event) => onChange(event.target.value),
+            }, (row.options ?? []).map((option) => h('option', { key: option.value, value: option.value }, option.label)))
         : row.kind === 'textarea'
           ? h('textarea', {
               id,
@@ -522,14 +671,27 @@ window.__ModuleLoader__.load({
       const reset = row.kind === 'textarea' && defaultValue !== undefined && String(value ?? '') !== String(defaultValue)
         ? h('button', { type: 'button', style: S.miniButton, onClick: () => onChange(defaultValue) }, '恢复默认')
         : null
+      const templates = Array.isArray(row.templates) && row.templates.length
+        ? h(
+            'div',
+            { style: { ...S.chips, marginTop: 2 } },
+            h('span', { style: S.rowHint }, '快速填入'),
+            ...row.templates.map((template) => h(
+              'button',
+              { key: template.label, type: 'button', title: '用这个模板替换当前内容', style: S.miniButton, onClick: () => onChange(template.text) },
+              template.label,
+            )),
+          )
+        : null
 
       const error = invalid ? h('span', { id: `${id}-error`, style: S.error }, '请填写有效数字') : null
       if (row.kind === 'text' || row.kind === 'textarea' || compact) {
         return h(
           'div',
           { style: { ...S.row, flexDirection: 'column', alignItems: 'stretch', gap: 6 } },
-          h('div', { style: { ...S.rowMain, flex: '0 0 auto' } }, h('label', { htmlFor: id, style: S.label }, row.label, row.restart ? h('span', { style: S.restartBadge }, '重启') : null), row.hint ? h('span', { id: `${id}-hint`, style: S.rowHint }, row.hint) : null),
+          h('div', { style: { ...S.rowMain, flex: '0 0 auto' } }, h('label', { htmlFor: id, style: S.label }, row.label, row.restart ? h('span', { style: S.restartBadge }, '重启') : null, row.local ? h('span', { style: S.localBadge }, '仅本机') : null), row.hint ? h('span', { id: `${id}-hint`, style: S.rowHint }, row.hint) : null),
           h('div', { style: { ...S.control, marginLeft: 0, justifyContent: 'flex-end', ...(row.kind === 'textarea' ? { flexWrap: 'wrap' } : null) } }, control, unit, reset),
+          ...(templates ? [templates] : []),
           error,
         )
       }
@@ -540,7 +702,7 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { style: S.rowMain },
-          h('label', { htmlFor: id, style: S.label }, row.label, row.restart ? h('span', { style: S.restartBadge }, '重启') : null),
+        h('label', { htmlFor: id, style: S.label }, row.label, row.restart ? h('span', { style: S.restartBadge }, '重启') : null, row.local ? h('span', { style: S.localBadge }, '仅本机') : null),
           row.hint ? h('span', { style: S.rowHint }, row.hint) : null,
           error,
         ),
@@ -1932,11 +2094,11 @@ window.__ModuleLoader__.load({
                 onClick: () => { setNotice(''); setDraftName(status.name || '') },
               }, '✎ 改名') : null),
             h('p', { style: S.notice }, status.phase === 'seed' ? '请先在对话中给人格取名' : [PHASE_LABEL[status.phase], mood?.label].filter(Boolean).join(' · '))),
-            h('label', { htmlFor: 'personality-userName', style: S.callField, title: '对话里怎么称呼你；出生时定下的称呼优先' },
+            h('label', { htmlFor: 'personality-userName', style: S.callField, title: '对话里怎么称呼你；以配置文件为准' },
               h('span', { style: { color: INK_3 } }, '称呼你'),
               h('input', {
                 id: 'personality-userName', type: 'text', maxLength: 40, value: userName ?? '', placeholder: '用户',
-                'aria-label': '对用户的称呼', title: '对话里怎么称呼你；出生时定下的称呼优先',
+                'aria-label': '对用户的称呼', title: '对话里怎么称呼你；以配置文件为准',
                 style: S.callInput,
                 onChange: (event) => setUserName(event.target.value),
               })),
@@ -2096,12 +2258,28 @@ window.__ModuleLoader__.load({
 
       return h(
         'div',
-        { style: S.root },
+        { style: { ...S.root, ...themeVars(draft['ui.theme']) } },
+        h('header', { style: S.pageHeading },
+          h('div', { style: S.pageHeadingText },
+            h('h1', { style: S.pageTitle }, '人格记忆'),
+            h('p', { style: S.pageHint }, '称呼、性格、记忆与日记同步都在这里改；保存后立即热重载，标了「重启」的项下次启动 DSH 生效。'),
+          ),
+          h(ThemePicker, { value: draft['ui.theme'], onChange: (value) => change('ui.theme', value) }),
+        ),
         loadError ? h('p', { style: S.error }, `读不到配置：${loadError}`)
           : loading ? h('p', { style: S.notice }, '正在读取配置…')
           : h(PersonaCard, { status, file: snapshot?.file, saving, renaming, setRenaming, draftName, setDraftName,
               userName: draft.userName ?? '', setUserName: (value) => change('userName', value),
-              onRenamed: ({ name, events }) => setSnapshot(prev => ({ ...prev, status: { ...prev.status, name, events: events ?? prev.status.events } })),
+              onRenamed: ({ name: nextName, events }) => {
+                // 名字现在是可移植配置的一部分：改名成功后同步快照，避免下一次保存把旧名字写回去。
+                setSnapshot(prev => ({
+                  ...prev,
+                  config: { ...(prev?.config ?? {}), name: nextName },
+                  status: { ...prev.status, name: nextName, events: events ?? prev.status.events },
+                }))
+                setBase(prev => ({ ...prev, name: nextName }))
+                setDraft(prev => ({ ...prev, name: nextName }))
+              },
             }),
 
         h(
@@ -2303,10 +2481,6 @@ window.__ModuleLoader__.load({
       return h('section', { 'aria-label': '人格记忆', 'data-testid': 'personality-settings-page', style: S.page },
         h('div', { style: S.pageScroll },
           h('div', { style: S.pageContent },
-            h('header', { style: S.pageHeading },
-              h('h1', { style: S.pageTitle }, '人格记忆'),
-              h('p', { style: S.pageHint }, '称呼、性格、记忆与日记同步都在这里改；保存后立即热重载，标了「重启」的项下次启动 DSH 生效。'),
-            ),
             h(Section),
           ),
         ),
@@ -2497,6 +2671,7 @@ window.__ModuleLoader__.load({
     // 纯逻辑给单测用；运行时形态不变（客户端拿不到本地模块，只能这样暴露）
     const __test = {
       PersonaCard, PersonalityNavIcon, SettingsPage, moodPercent, nameError, renamePersona, Row, rowMatches, PromptPreviewCard, UserModelCard, GraphCard, HealthCard, GroupCards, layoutNodes, projectPoint, flyAngles, matchingGroups, changesOf, saveStatus, mergeSavedDraft, restartNotice,
+      THEMES, themeVars, CUSTOM_TEMPLATES, ThemePicker,
       groupOrder: () => GROUPS.map((group) => group.id),
       cardsGoFirst: (groupId) => CARDS_FIRST.has(groupId),
       advancedKeys: () => GROUPS.flatMap((group) => group.rows.filter((row) => row.advanced).map((row) => row.key)),

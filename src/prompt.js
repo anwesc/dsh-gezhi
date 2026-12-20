@@ -10,7 +10,7 @@
 import { AXES, AXIS_LABELS } from './traits.js'
 import { BAND_INSTRUCTIONS, band, baseline, decay } from './mood.js'
 import { bondLabel, riftLevelLabel } from './bond.js'
-import { userCall } from './call.js'
+import { personaName, userCall } from './call.js'
 import { gateGuide } from './gate.js'
 
 const ORDER = 130
@@ -114,8 +114,8 @@ export function buildInjectionWithBudget(state, nowMs = Date.now(), options = {}
 
   const mood = decay(state.mood, baseline(state.traits), nowMs, options.mood?.halfLifeHours)
   const b = band(mood)
-  const name = state.profile?.name ?? '我'
-  const call = state.profile?.userCall ? `你称呼对方为「${state.profile.userCall}」。` : ''
+  const name = personaName(state, options.name) || '我'
+  const call = options.userName || state.profile?.userCall ? `你称呼对方为「${userCall(state, options.userName)}」。` : ''
   const blocks = []
   const push = (text, priority, key) => blocks.push({ text, priority, key })
 
@@ -204,7 +204,7 @@ export function buildUserInjection(state, options = {}) {
   return `${memory}\n注意：这是观察，只用来判断情境（深夜就短一点、赶工时别铺垫），不要拿它编"我懂你"，也别当成他的自我描述复述。`
 }
 
-export function injectionMeta(state, nowMs = Date.now()) {
+export function injectionMeta(state, nowMs = Date.now(), options = {}) {
   const mood = decay(state.mood, baseline(state.traits), nowMs)
   return {
     order: ORDER,
@@ -212,7 +212,7 @@ export function injectionMeta(state, nowMs = Date.now()) {
     band: band(mood).id,
     bandLabel: band(mood).label,
     mood: { v: mood.v, e: mood.e, t: mood.t },
-    name: state.profile?.name ?? null,
+    name: personaName(state, options.name) || null,
   }
 }
 

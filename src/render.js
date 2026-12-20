@@ -6,7 +6,7 @@ import { AXES, AXIS_LABELS } from './traits.js'
 import { band, baseline, decay } from './mood.js'
 import { bondLabel, riftLevelLabel } from './bond.js'
 import { isVisible, memoryStats, subjectOf } from './memory.js'
-import { userCall } from './call.js'
+import { personaName, userCall } from './call.js'
 import { observationList, observationStats } from './observations.js'
 import { writeFileAtomic } from './store.js'
 import { personaPaths } from './store.js'
@@ -46,8 +46,8 @@ export function renderProfile(state, nowMs = Date.now(), options = {}) {
   const mood = decay(state.mood, baseline(state.traits), nowMs, options.mood?.halfLifeHours)
   const b = band(mood)
   const lines = []
-  const name = state.profile?.name ?? '（还没起名字）'
-  const call = state.profile?.userCall ? `，我称他「${state.profile.userCall}」` : ''
+  const name = personaName(state, options.name) || '（还没起名字）'
+  const call = options.userName || state.profile?.userCall ? `，我称他「${userCall(state, options.userName)}」` : ''
 
   lines.push(`# ${name}`, '')
   lines.push(`> 我是${name}${call}。`)

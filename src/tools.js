@@ -15,7 +15,7 @@ import { pageScope } from './scope.js'
 import { OBSERVATION, normalizeObservationKey, observationStats } from './observations.js'
 import { checkWrite, gateConfig } from './gate.js'
 import { basisLabel, parseBasis } from './basis.js'
-import { userCall } from './call.js'
+import { personaName, userCall } from './call.js'
 
 const SHIFT_MAX = SHIFT.maxDelta
 
@@ -127,7 +127,7 @@ export function registerPersonaTools(ctx, defineTool, rt) {
       const userMemory = memoryStats(state, 'user')
       const observed = observationStats(state)
       const lines = [
-        `名字：${state.profile.name}${state.profile.userCall ? `；称呼对方「${state.profile.userCall}」` : ''}`,
+        `名字：${personaName(state, rt.getConfig?.()?.name) || state.profile?.name || '（还没起名字）'}${rt.getConfig?.()?.userName || state.profile?.userCall ? `；称呼对方「${userCall(state, rt.getConfig?.()?.userName ?? rt.userName?.())}」` : ''}`,
         `性格：${describeTraits(state.traits)}`,
         `关系：${bondLabel(bond.level)}${bond.rift ? `（有未解的疙瘩：${bond.rift.gist ?? bond.rift.why ?? '没说清'}，程度${riftLevelLabel(bond.rift.heat)}）` : ''}`,
         `心情：${moodLine(state, Date.now(), rt.getConfig?.()?.mood?.halfLifeHours)}`,
@@ -152,7 +152,7 @@ export function registerPersonaTools(ctx, defineTool, rt) {
     execute(args) {
       const { state } = rt.refresh()
       if (state.phase !== 'seed') {
-        return Promise.resolve(`已经出生过了，名字是「${state.profile.name}」。如需改名，请用户在 DSH 主界面左侧「插件」正下方的「人格记忆」里修改，无需重置。`)
+        return Promise.resolve(`已经出生过了，名字是「${personaName(state, rt.getConfig?.()?.name) || state.profile?.name}」。如需改名，请用户在 DSH 主界面左侧「插件」正下方的「人格记忆」里修改，无需重置。`)
       }
       const name = String(args?.name ?? '').trim()
       if (!name) return Promise.resolve('name 不能为空。')

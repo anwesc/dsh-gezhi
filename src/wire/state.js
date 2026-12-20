@@ -8,7 +8,7 @@ import { journalFingerprint, loadState } from '../store.js'
 import { resolveHalfLifeHours } from '../mood.js'
 
 /**
- * @param {{ cfg: object, dataDir: string, deviceId: string, log: any, onRecord?: () => void }} deps
+ * @param {{ cfg: object, dataDir: string, deviceId: string, log: any, onRecord?: (event: object) => void }} deps
  */
 export function createStateCore({ cfg, dataDir, deviceId, log, onRecord }) {
   /** 重放用的半衰期跟配置走；设置页 reloadConfig 原地改了 cfg 后，refresh 会发现并重建。 */
@@ -51,7 +51,7 @@ export function createStateCore({ cfg, dataDir, deviceId, log, onRecord }) {
       current = loadState(dataDir, { forceRebuild: true, ...opts })
     }
     currentFp = journalFingerprint(dataDir)
-    onRecord?.()
+    onRecord?.(event)
     if (cfg.debug) log.debug?.(`[personality] ${kind} ${JSON.stringify(payload).slice(0, 200)}`)
     return event
   }

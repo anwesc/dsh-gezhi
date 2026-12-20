@@ -17,6 +17,7 @@
 import { join } from 'node:path'
 
 import { loadConfig } from './src/config.js'
+import { mergeIntoFile, readConfigFile } from './src/settings.js'
 import { defineTool as localDefineTool } from './src/define-tool.js'
 import { createRecallContexts } from './src/recallContext.js'
 import { createEmbedder } from './src/embed.js'
@@ -78,9 +79,59 @@ export function apply(ctx, inlineConfig = {}) {
   /** 个人技能：<dataDir>/skills 交给 DSH 原生 skills 服务；没有该服务时自动跳过 */
   registerRepoSkills(ctx, { skillsDir: paths.skills, log })
 
+  /**
+   * 身份以可移植配置 cfg.name / cfg.userName 为准。旧 state.profile 第一次启动时迁进配置；
+   * 之后只有 seed / rename（重新出生或改名）才回写配置，普通事件绝不覆盖用户手改的称呼。
+   */
+  const writeIdentityConfig = (patch, why) => {
+    if (!Object.keys(patch).length) return
+    try {
+      mergeIntoFile(cfg.configFile, patch)
+      Object.assign(cfg, patch)
+    } catch (error) {
+      log.warn?.(`[personality] 身份配置写入失败（${why}）：${error.message}`)
+    }
+  }
+  const syncIdentityAfterEvent = (event) => {
+    if (!event || (event.kind !== 'seed' && event.kind !== 'rename' && event.kind !== 'reset')) return
+    const profile = getCurrent()?.state?.profile ?? {}
+    const patch = {}
+    if (event.kind === 'reset') {
+      if (event.scope !== 'all') return
+      if (cfg.name !== '') patch.name = ''
+      if (cfg.userName !== '') patch.userName = ''
+    } else {
+      const name = String(profile.name ?? '').trim()
+      if (name && cfg.name !== name) patch.name = name
+      if (event.kind === 'seed') {
+        const call = String(profile.userCall ?? '').trim()
+        if (call && cfg.userName !== call) patch.userName = call
+      }
+    }
+    writeIdentityConfig(patch, event.kind)
+  }
+
   /** 状态核心：current / refresh / record（见 src/wire/state.js）；落盘防抖在 record 之后触发 */
-  const stateCore = createStateCore({ cfg, dataDir, deviceId, log, onRecord: () => persistSoon() })
+  const stateCore = createStateCore({
+    cfg, dataDir, deviceId, log,
+    onRecord: (event) => {
+      syncIdentityAfterEvent(event)
+      persistSoon()
+    },
+  })
   const { getCurrent, refresh, record } = stateCore
+
+  // 旧版把名字/称呼只存在 state.profile 里。只在仓库配置缺键时补一次，之后配置优先。
+  try {
+    const profile = getCurrent()?.state?.profile ?? {}
+    const raw = readConfigFile(cfg.configFile)
+    const patch = {}
+    if (!Object.prototype.hasOwnProperty.call(raw, 'name') && String(profile.name ?? '').trim()) patch.name = String(profile.name).trim()
+    if (!Object.prototype.hasOwnProperty.call(raw, 'userName') && String(profile.userCall ?? '').trim()) patch.userName = String(profile.userCall).trim()
+    writeIdentityConfig(patch, 'migrate')
+  } catch (error) {
+    log.warn?.(`[personality] 读取身份配置失败：${error.message}`)
+  }
   /** 可选向量检索：默认关；配了地址和模型才建，出错只 warn，永远退回字面检索 */
   const embedder = createEmbedder(cfg.memory?.embedding)
   const vectors = createVectorSync({ embedder, dataDir, refresh: () => refresh(), log })

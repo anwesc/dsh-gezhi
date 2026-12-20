@@ -9,6 +9,7 @@ import { basename, join } from 'node:path'
 import { DEFAULT_CONFIG, loadConfig, resolveDataDir, splitConfig } from '../config.js'
 import { repoConfigPath } from '../layout.js'
 import { observationStats } from '../observations.js'
+import { personaName } from '../call.js'
 import { buildUserModel } from '../userModel.js'
 import { memoryStats } from '../memory.js'
 import { band, baseline, decay, moodSummary } from '../mood.js'
@@ -95,7 +96,7 @@ export function registerSettingsApis({
       )
       return {
         phase: state.phase,
-        name: state.profile.name,
+        name: personaName(state, cfg.name) || null,
         turns: state.stats?.userTurns ?? 0,
         events: state.stats?.events ?? 0,
         deviceId,

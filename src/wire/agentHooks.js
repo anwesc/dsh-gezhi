@@ -116,6 +116,7 @@ export function registerAgentHooks(ctx, deps) {
             readConfig: () => cfg.proactive,
             getState: () => refresh().state,
             getMemory: () => cfg.memory,
+            agentName: () => cfg.name,
             userName: () => cfg.userName,
             record,
             agents,

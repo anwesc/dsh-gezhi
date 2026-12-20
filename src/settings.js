@@ -19,10 +19,12 @@ import { parseTargetScope } from './scope.js'
 
 /** 可配项白名单：类型、范围、（是否）重启生效。没列在这里的键，设置页改不了。 */
 export const EDITABLE = {
+  name: { type: 'string', maxLength: 32 },
   enabled: { type: 'boolean', restart: true },
   dataDir: { type: 'string', maxLength: 400, restart: true },
   deviceId: { type: 'string', maxLength: 80, restart: true },
   userName: { type: 'string', maxLength: 40 },
+  'ui.theme': { type: 'string', maxLength: 20 },
   debug: { type: 'boolean' },
   'journal.git': { type: 'boolean', restart: true },
   'journal.push': { type: 'boolean' },

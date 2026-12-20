@@ -156,7 +156,13 @@ test('client: 存储仓库在「日记与同步」组里可改，且标为重启
   assert.ok(row, '存储仓库应该出现在日记与同步组')
   assert.equal(row.kind, 'text')
   assert.equal(row.restart, true)
+  assert.equal(row.local, true)
   assert.match(row.hint, /重启/)
+  assert.match(row.hint, /本机专用/)
+  const remote = journal.rows.find(item => item.key === 'journal.remote')
+  assert.equal(remote.local, true, '远程仓库可能含凭据，需要显式标成本机专用')
+  const localKeys = matchingGroups('').flatMap(group => group.rows).filter(item => item.local).map(item => item.key)
+  assert.deepEqual(localKeys.sort(), ['dataDir', 'journal.remote'])
 })
 
 test('client: 搜索只返回匹配的导航和字段，包括折叠的高级参数', () => {
@@ -378,6 +384,74 @@ test('client: 自定义补充是全宽多行输入，可恢复默认', () => {
   assert.equal(same.children[1].children[2], null)
   const empty = Row({ row, value: '', onChange() {}, defaultValue: '' })
   assert.equal(empty.children[1].children[2], null)
+})
+
+test('client: 自定义补充的入门模板可一键填入，文本随 prompt.custom 保存', () => {
+  const { Row, matchingGroups, CUSTOM_TEMPLATES } = loadClient().__test
+  const row = matchingGroups('prompt.custom')[0].rows.find((item) => item.key === 'prompt.custom')
+  assert.ok(CUSTOM_TEMPLATES.length >= 3)
+  assert.deepEqual(row.templates, CUSTOM_TEMPLATES)
+
+  const changed = []
+  const view = Row({ row, value: '', onChange: (value) => changed.push(value) })
+  const strip = view.children[2]
+  assert.equal(strip.type, 'div')
+  assert.equal(strip.children[0].type, 'span')
+  const buttons = strip.children.slice(1)
+  assert.equal(buttons.length, CUSTOM_TEMPLATES.length)
+  assert.equal(buttons[1].children[0], CUSTOM_TEMPLATES[1].label)
+  buttons[1].props.onClick()
+  assert.deepEqual(changed, [CUSTOM_TEMPLATES[1].text])
+})
+
+test('client: 界面配色从页签行移到页头色板，仍写入 ui.theme 并映射颜色变量', () => {
+  const client = loadClient()
+  const { ThemePicker, THEMES, themeVars, matchingGroups, changesOf, rowKeys, advancedKeys } = client.__test
+  assert.ok(!matchingGroups('').flatMap((group) => group.rows).some((row) => row.key === 'ui.theme'),
+    '界面配色不再作为基本页签里的设置行')
+  assert.ok(rowKeys().includes('ui.theme'), '保存补丁仍要认识 ui.theme')
+  assert.ok(!advancedKeys().includes('ui.theme'))
+  assert.deepEqual(changesOf({ 'ui.theme': 'default' }, { 'ui.theme': 'violet' }).patch, { ui: { theme: 'violet' } })
+
+  const closed = ThemePicker({ value: 'violet', onChange: () => {} })
+  const trigger = closed.children[0]
+  assert.equal(trigger.type, 'button')
+  assert.equal(trigger.props['aria-haspopup'], 'menu')
+  assert.equal(trigger.props['aria-expanded'], false)
+  assert.match(trigger.props['aria-label'], /界面配色：暮山紫/)
+  assert.equal(closed.children[1], null, '点开之前不占版面')
+
+  const createElement = (type, props, ...children) => ({ type, props: props ?? {}, children })
+  const react = {
+    createElement,
+    Fragment: 'Fragment',
+    useState: () => [true, () => {}],
+    useMemo: (factory) => factory(),
+    useRef: (value) => ({ current: value }),
+    useEffect() {},
+    useLayoutEffect() {},
+    useCallback: (fn) => fn,
+  }
+  const openClient = loadClient({ react }).__test
+  const changed = []
+  const opened = openClient.ThemePicker({ value: 'default', onChange: (value) => changed.push(value) })
+  assert.equal(opened.children[0].props['aria-expanded'], true)
+  const menu = opened.children[1]
+  assert.equal(menu.props.role, 'menu')
+  assert.equal(menu.children.length, THEMES.length)
+  assert.deepEqual(menu.children.map((item) => item.props['aria-checked']), [true, false, false, false, false])
+  assert.equal(menu.children[2].children[1].children[0], '暮山紫')
+  menu.children[2].props.onClick()
+  assert.deepEqual(changed, ['violet'])
+
+  assert.deepEqual(themeVars('default'), {})
+  assert.deepEqual(themeVars('missing'), {})
+  assert.equal(themeVars('violet')['--dsw-alias-brand-primary-new-colorprimary-new-color'], '#7460d8')
+  assert.equal(themeVars('ocean')['--dsw-static-deepseek-600'], '#2f7dbd')
+  const source = readFileSync(join(ROOT, 'client', 'client.js'), 'utf8')
+  assert.match(source, /\.\.\.themeVars\(draft\['ui\.theme'\]\)/)
+  assert.match(source, /ThemePicker, \{ value: draft\['ui\.theme'\]/)
+  assert.match(source, /<header>|h\('header', \{ style: S\.pageHeading \}/)
 })
 
 test('client: 提示词预览默认折叠，展开后显示人格块与用户模型块', () => {

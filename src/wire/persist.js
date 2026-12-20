@@ -22,7 +22,7 @@ export function createPersistence({ cfg, dataDir, getCurrent, log }) {
     try {
       const current = getCurrent()
       saveState(dataDir, current.state, current.scan, { halfLifeHours: resolveHalfLifeHours(cfg.mood?.halfLifeHours) })
-      writeProfile(dataDir, current.state, Date.now(), { mood: cfg.mood, userName: cfg.userName })
+      writeProfile(dataDir, current.state, Date.now(), { mood: cfg.mood, name: cfg.name, userName: cfg.userName })
     } catch (error) {
       log.warn?.(`[personality] 写入 state/PROFILE 失败：${error.message}`)
     }

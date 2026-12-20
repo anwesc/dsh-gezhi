@@ -52,6 +52,7 @@ export function buildPromptPreview({ cfg, state, now = Date.now() } = {}) {
   if (!state) return { persona: '', user: '', generatedAt }
   const detailed = buildInjectionWithBudget(state, now, {
     mood: cfg.mood,
+    name: cfg.name,
     userName: cfg.userName,
     maxChars: Number(cfg.prompt.maxChars) || 0,
     custom: cfg.prompt.custom,
@@ -97,7 +98,7 @@ export function registerPromptContexts({ ctx, cfg, refresh, recallContext, recal
         const reminder = foldReminder(state, now, { cwd, workspace })
         const filter = createRecallFilter(entry)
         const { text: recall, ...counts } = recallFor(session, entry, filter.acceptHistory)
-        const options = { reminder, nudge, mood: cfg.mood, userName: cfg.userName }
+        const options = { reminder, nudge, mood: cfg.mood, name: cfg.name, userName: cfg.userName }
         // 这句话聊到过的旧情节：给一行「上次聊到」，比只给记忆目录更有上下文
         const project = projectId?.(cwd)
         const scope = {
