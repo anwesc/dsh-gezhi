@@ -2,6 +2,11 @@
 
 按时间倒序排列，最新在上。项目说明见 [README.md](README.md)。
 
+### v0.5.2 — 2026-12-20 — 声明 DSH 版本下限、USER.md 说明跟随名字
+
+- **版本要求**：`package.json` 增加 `engines.dsh: ">=0.3.0-rc.4"`，最低支持 DeepSeek Harness 0.3.0-rc.4。
+- **USER.md 说明跟随名字**：`renderUserModel` 的顶部说明改为读取配置中的名字，不再写死「格」；未配置名字时仍回退为「格」。补充默认回退与显式名字的测试。
+
 ### v0.5.1 — 2026-12-20 — 默认存储仓库迁到 ~/.gezhi
 
 - **新默认目录**：`dataDir` 默认值 `~/.personality` → `~/.gezhi`；设置页提示、README、存储文档与生成的仓库说明同步更新。

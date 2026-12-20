@@ -19,10 +19,10 @@ CI 和发版都跑在 GitHub Actions 里，配置在 `.github/workflows/`。
 2. 打 annotated tag，**tag 的说明就是 GitHub Release 的正文**，然后 push：
 
    ```bash
-   git tag -a v0.5.1 -m "release v0.5.1
+   git tag -a v0.5.2 -m "release v0.5.2
 
    - 一两句这一版改了什么"
-   git push origin v0.5.1
+   git push origin v0.5.2
    ```
 
 3. workflow 依次：`npm ci` → `npm test` → 校验 tag 与 `package.json` 版本一致 → 这个版本已经发过就跳过 → `npm publish --access public`（自动带 provenance）→ 用 tag 说明建 GitHub Release。同一个 tag 重跑是幂等的。
@@ -57,7 +57,7 @@ npm 上必须已经有这个包，才能配置 Trusted Publisher；而这个配�
 
 ```bash
 npm view dsh-gezhi dist-tags.latest dist.tarball
-npm pack dsh-gezhi@0.5.1 --dry-run
+npm pack dsh-gezhi@0.5.2 --dry-run
 npm install dsh-gezhi
 ```
 

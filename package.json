@@ -1,6 +1,6 @@
 {
   "name": "dsh-gezhi",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "repository": { "type": "git", "url": "git+https://github.com/anwesc/dsh-gezhi.git" },
   "homepage": "https://github.com/anwesc/dsh-gezhi#readme",
   "bugs": { "url": "https://github.com/anwesc/dsh-gezhi/issues" },
@@ -9,6 +9,9 @@
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"
+  },
+  "engines": {
+    "dsh": ">=0.3.0-rc.4"
   },
   "type": "module",
   "main": "./index.js",

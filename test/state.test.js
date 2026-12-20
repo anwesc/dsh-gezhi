@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { appendEvent, makeEvent, scanEvents } from '../src/journal.js'
 import { applyEvent, emptyState, fold, intimacyOf } from '../src/replay.js'
 import { loadState, personaPaths, saveState, writeJsonAtomic } from '../src/store.js'
-import { renderProfile, writeProfile } from '../src/render.js'
+import { renderProfile, renderUserModel, writeProfile } from '../src/render.js'
 import { buildInjection, seedInjection } from '../src/prompt.js'
 import { personaName, userCall } from '../src/call.js'
 import { band } from '../src/mood.js'
@@ -190,6 +190,7 @@ test('render: PROFILE 分「我」和「关于老大」，USER.md 可单独拿�
     assert.equal(personaPaths(dir).userModel, join(dir, 'USER.md'))
     const user = readFileSync(personaPaths(dir).userModel, 'utf8')
     assert.match(user, /# 关于老大/)
+    assert.match(user, /> 阿鱼从对话里攒下的观察，可以单独拿走。/)
     assert.match(user, /## 观察/)
     assert.match(user, /常熬夜写代码/)
     assert.match(user, /原话「又是两点」/)
@@ -237,6 +238,11 @@ test('称呼以配置为准：seed 注入与 PROFILE 用 userName，空时回退
   assert.equal(userCall(seed.state, ''), '老板')
   assert.equal(personaName(seed.state, '阿鱼'), '阿鱼')
   assert.equal(personaName(seed.state, ''), '大肥鱼')
+  assert.match(
+    renderUserModel(seed.state, at('2026-11-01T11:00:00+08:00').getTime(), { userName: '阿明', name: '大肥鱼' }),
+    /> 大肥鱼从对话里攒下的观察，可以单独拿走。/,
+    'USER.md 的说明用配置里的名字，不写死「格」',
+  )
   const injected = buildInjection(seed.state, at('2026-11-01T11:00:00+08:00').getTime(), { userName: '阿明', name: '阿鱼' })
   assert.match(injected, /【格·记忆】你叫阿鱼。你称呼对方为「阿明」。/)
 })
