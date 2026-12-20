@@ -9,7 +9,7 @@ import { isConfidentObservation, observationList } from './observations.js'
 
 export const USER_MODEL = { maxPages: 50 }
 
-/** 给设置页「用户模型」卡用的快照：观察按置信度排，页按更新时间排 */
+/** 给设置页「关于你」卡用的快照：观察按置信度排，页按更新时间排 */
 export function buildUserModel(state) {
   const observations = observationList(state).map((item) => ({
     key: item.key,

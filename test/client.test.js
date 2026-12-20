@@ -704,6 +704,13 @@ test('client: 用户模型展开后是统计块 + 带原话的观察卡 + 关联
   const client = loadClient({ react: reactWithStates([model, '', '', '', true, '', '']) })
   const tree = client.__test.UserModelCard()
   const text = JSON.stringify(tree)
+  // 卡片标题叫「关于你」，别再叫「用户模型」，免得和页签重名。
+  const cardTitles = []
+  walkTree(tree, (node) => {
+    if (node.type === 'span' && node.children?.[0] === '关于你') cardTitles.push(node)
+  })
+  assert.equal(cardTitles.length, 1, '「用户模型」页签里的卡片标题是「关于你」')
+  assert.match(text, /它眼里的你：观察必须带原话/)
   assert.match(text, /条观察/)
   assert.match(text, /条较确定/)
   assert.match(text, /条记忆页/)

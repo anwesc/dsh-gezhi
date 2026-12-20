@@ -156,7 +156,7 @@ window.__ModuleLoader__.load({
         title: '用户模型整理',
         hint: '每 N 轮或空闲 M 分钟后，从最近对话里挑 0–3 条有用户原话的观察；第一次是低置信度，同一标签被不同原话再次支持才升级。每次最多 3 条、每天最多 2 次自动整理。',
         rows: [
-          { key: 'userReview.enabled', kind: 'switch', label: '自动整理观察', hint: '开着才会按轮次/空闲自动跑；关掉后仍可在「用户模型」页签的用户模型卡片里手动点「整理一次」' },
+          { key: 'userReview.enabled', kind: 'switch', label: '自动整理观察', hint: '开着才会按轮次/空闲自动跑；关掉后仍可在「用户模型」页签的「关于你」卡片里手动点「整理一次」' },
           { key: 'userReview.everyTurns', kind: 'number', label: '每多少轮', hint: '距上次整理又聊了这么多轮就整理一次；0 表示不按轮次', unit: '轮', min: 0, max: 500, step: 1 },
           { key: 'userReview.idleMinutes', kind: 'number', label: '空闲多久后', hint: '对话安静这么久后整理一次；0 表示不按空闲', unit: '分钟', min: 0, max: 1440, step: 1 },
         ],
@@ -300,7 +300,7 @@ window.__ModuleLoader__.load({
     const GROUPS = [
       { id: 'overview', title: '概览', hint: '只读的当前提示词预览与记忆图谱；看完了再按页签改对应设置。', rows: [], open: false },
       groupOf('basic', '人格与心情', '启用、心情与关系成长速度和提示词补充。', TAB_SECTIONS[0], true),
-      groupOf('userModel', '用户模型', '用户模型卡片、注入上限与自动整理节奏。', TAB_SECTIONS[1]),
+      groupOf('userModel', '用户模型', '「关于你」卡片、注入上限与自动整理节奏。', TAB_SECTIONS[1]),
       groupOf('memory', '记忆', '记忆健康、记忆目录、写记忆提醒、历史对话检索、旧记忆整理和自动巩固。', TAB_SECTIONS[2]),
       groupOf('proactive', '主动开口', '对话安静下来后，自己想起一件事说一句。', TAB_SECTIONS[3]),
       groupOf('journal', '日记与同步', '人格仓库放哪、记录哪些内容，以及是否用 Git 同步。', TAB_SECTIONS[4]),
@@ -1893,7 +1893,7 @@ window.__ModuleLoader__.load({
           h(
             'span',
             { style: S.cardText },
-            h('span', { style: S.cardTitle }, '用户模型'),
+            h('span', { style: S.cardTitle }, '关于你'),
             h('span', { style: S.cardHint }, '它眼里的你：观察必须带原话，删掉的留一条事件，重放能重建。'),
           ),
           h('span', { style: S.cardCount }, `${counts.observations ?? 0} 条观察 · ${counts.confident ?? 0} 条较确定 · ${counts.pages ?? 0} 条页`),

@@ -82,7 +82,7 @@ export function nudgeLine(signal) {
 
 /**
  * 自动草稿：用户说出偏好/习惯/约定/边界时，插件自己记一条低置信度观察
- * （value 用原话摘录，evidence 用原话），在用户模型卡里可见可删。
+ * （value 用原话摘录，evidence 用原话），在「关于你」卡里可见可删。
  * 不向对话里发任何消息。
  */
 export const AUTO = {
