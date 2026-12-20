@@ -112,8 +112,9 @@ window.__ModuleLoader__.load({
         rows: [
           { key: 'journal.git', kind: 'switch', label: '用 git 记录', hint: '关闭后只写文件，不做提交', restart: true },
           { key: 'journal.push', kind: 'switch', label: '自动推送', hint: '提交后按下面的间隔推送远程' },
-          { key: 'journal.remote', kind: 'text', label: '远程仓库', hint: '留空沿用数据目录里已有的 origin。本机专用；可能含凭据，不进仓库。', placeholder: 'https://github.com/you/persona.git', local: true },
+          { key: 'journal.remote', kind: 'text', label: '远程仓库', hint: '留空沿用数据目录里已有的 origin。本机专用；可能含凭据，不进仓库。', placeholder: 'https://github.com/your-name/dsh-gezhi-memory.git', local: true },
           { key: 'journal.commitDebounceMs', kind: 'number', label: '提交防抖', hint: '安静这么久再提交一次', unit: '毫秒', min: 0, max: 120000, step: 500, advanced: true },
+          { key: 'journal.commitIntervalMinutes', kind: 'number', label: '最短提交间隔', hint: '只约束本机 journal 文件；配置、技能等共享文件有改动会及时提交。0 为不限', unit: '分钟', min: 0, max: 1440, step: 5, advanced: true },
           { key: 'journal.pushDebounceMs', kind: 'number', label: '推送防抖', hint: '连着聊几轮只推一次', unit: '毫秒', min: 0, max: 3600000, step: 5000, advanced: true },
           { key: 'journal.recordMessages', kind: 'switch', label: '记录对话内容', hint: '每条消息进 journal，供检索召回；敏感信息会过滤。关掉只留情绪和记忆事件', restart: true },
           { key: 'worklog.enabled', kind: 'switch', label: '工作记录', hint: '把一轮里改文件、跑命令这类动作自动汇总成当天的一条记忆（不记查询）', restart: true },

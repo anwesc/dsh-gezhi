@@ -155,7 +155,7 @@ export function apply(ctx, inlineConfig = {}) {
   const episodeBuffer = createEpisodeBuffer({ ...EPISODE, ...(cfg.episode ?? {}) })
 
   /** 落盘 / commit / push 的防抖与清理都在 persistence 里 */
-  const persistence = createPersistence({ cfg, dataDir, getCurrent, log, gitReady })
+  const persistence = createPersistence({ cfg, dataDir, getCurrent, log, gitReady, deviceId })
   const { persistNow, persistSoon, scheduleCommit } = persistence
   /** 设置保存后要不要顺手 commit，看启动时有没有开 git（保存里把 git 关掉也得先提交这一笔） */
   const gitAtBoot = Boolean(cfg.journal.git)

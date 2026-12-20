@@ -137,6 +137,7 @@ $DSH_HOME/personality/device.json       ← 本机 id，不在仓库里
 | `journal.push` | `false` | 是否 push 到远端（远端要你自己先配好） |
 | `journal.remote` | `""` | 传了就先 `git remote add origin <url>` |
 | `journal.commitDebounceMs` | `5000` | 合并频繁写入，攒一会儿再提交 |
+| `journal.commitIntervalMinutes` | `30` | 只约束设备专属 `journal/<deviceId>/` 改动的最短提交间隔（分钟）；共享文件有改动会及时提交，0 为不限 |
 | `journal.pushDebounceMs` | `60000` | 提交后攒多久再推，连聊几轮只推一次 |
 | `journal.recordMessages` | `true` | 每条消息进 journal 供检索；敏感内容只存占位 |
 | `journal.pullTimeoutMs` | `20000` | git 拉取/推送的超时 |
@@ -606,6 +607,7 @@ basis: "src/memory.js#strengthOf"
 
 - **不交互**：`GIT_TERMINAL_PROMPT=0`、`GIT_ASKPASS=echo`、ssh `BatchMode=yes` —— 缺凭据就失败，不会卡住。
 - **离线可写**：commit 先落本地，push 失败只 warn + 退避，不影响对话。
+- **提交节流**：只有本机 `journal/<deviceId>/` 下的日记改动才受 `journal.commitIntervalMinutes`（默认 30 分钟）约束，间隔内的改动攒到到点合成一条提交；配置、技能、runtime 计数等共享文件一有改动就按防抖及时提交。退出时仍立即补一条，设置页保存也立即提交。
 - **没有 git 也能跑**：启动时找不到 git（或仓库初始化失败）只提示一次，并跳过本次运行的提交与同步，不再每轮刷告警；记录照常写入，装好 git 后重启即可启用。
 - **绝不强推**：`pull --rebase` 失败就 `rebase --abort`，保留本地，只记日志。
 - **强制 LF**：`.gitattributes` 写 `* text=auto eol=lf`，`core.autocrlf=false` —— 跨 Windows/macOS 不会整文件冲突。
@@ -613,7 +615,7 @@ basis: "src/memory.js#strengthOf"
 同步 = 两台机器各自 `git push` / `git pull`，或
 
 ```bash
-cd ~/.gezhi && git remote add origin git@github.com:you/personality-data.git && git push -u origin main
+cd ~/.gezhi && git remote add origin git@github.com:your-name/dsh-gezhi-memory.git && git push -u origin main
 ```
 
 然后把 `journal.push` 打开，插件就会在提交后顺手尝试 push。

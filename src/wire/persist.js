@@ -4,20 +4,60 @@
  */
 import { writeProfile } from '../render.js'
 import { saveState } from '../store.js'
-import { commitAll, createBackoff, hasRemote, sync } from '../git.js'
+import { changedPaths, commitAll, createBackoff, hasRemote, lastCommitTime, sync } from '../git.js'
+import { localIso } from '../journal.js'
 import { loadVectors, syncVectors } from '../vectors.js'
 import { resolveHalfLifeHours } from '../mood.js'
 
 /**
- * @param {{ cfg: object, dataDir: string, getCurrent: () => any, log: any, gitReady?: boolean }} deps
+ * @param {{ cfg: object, dataDir: string, getCurrent: () => any, log: any, gitReady?: boolean, deviceId?: string }} deps
  *   gitReady：启动时 git 是否可用（见 bootstrapData）。false 时照常落盘，但本次运行不再尝试提交/推送。
+ *   deviceId：本机设备 id；journal/<deviceId>/ 是只属于这台设备的日记，允许攒着晚点提交。
  */
-export function createPersistence({ cfg, dataDir, getCurrent, log, gitReady = true }) {
+export function createPersistence({ cfg, dataDir, getCurrent, log, gitReady = true, deviceId = '' }) {
   const backoff = createBackoff()
   let persistTimer = null
   let commitTimer = null
+  let commitTimerAt = 0
   let pushTimer = null
   let commitForce = false
+  /** 上一次提交的时间；重启时从 git 读回来，节流窗口不因重启清空。 */
+  let lastCommitAt = gitReady && cfg.journal?.git ? lastCommitTime(dataDir) : 0
+
+  function commitIntervalMs() {
+    const minutes = Number(cfg.journal?.commitIntervalMinutes)
+    return Number.isFinite(minutes) && minutes > 0 ? minutes * 60_000 : 0
+  }
+
+  /**
+   * 只有 journal/<自己的 deviceId>/ 下的改动才算“设备专属”。
+   * 其它任何路径（config、skills、runtime 计数…）是共享的，应该及时提交，不等待提交间隔。
+   * 问不到 git（或没传 deviceId）时按 false 处理：不确定就按旧的及时提交行为走。
+   */
+  function onlyDeviceChanges() {
+    if (!deviceId) return false
+    const res = changedPaths(dataDir)
+    if (!res.ok) return false
+    const prefix = `journal/${deviceId}/`
+    return res.paths.length > 0 && res.paths.every((path) => path.startsWith(prefix))
+  }
+
+  /** 安排下一次提交检查。更早的检查会取代更晚的；force 的立即提交能插队。 */
+  function armCommit(waitMs) {
+    const wait = Math.max(0, waitMs)
+    const at = Date.now() + wait
+    if (commitTimer && at >= commitTimerAt) return
+    if (commitTimer) clearTimeout(commitTimer)
+    commitTimerAt = at
+    commitTimer = setTimeout(() => {
+      commitTimer = null
+      commitTimerAt = 0
+      const forced = commitForce
+      commitForce = false
+      flushCommit(forced)
+    }, wait)
+    commitTimer.unref?.()
+  }
 
   function persistNow() {
     try {
@@ -56,28 +96,42 @@ export function createPersistence({ cfg, dataDir, getCurrent, log, gitReady = tr
     if (!gitReady) return
     if (!force && !cfg.journal.git) return
     persistNow()
-    const res = commitAll(dataDir, `personality: ${new Date().toISOString().slice(0, 19)}Z`)
+    // 只有设备专属日记的改动才受「最短提交间隔」约束；
+    // 共享文件（设置、技能、runtime 计数…）一有改动就按防抖到点提交。
+    if (!force) {
+      const interval = commitIntervalMs()
+      if (interval > 0 && lastCommitAt > 0) {
+        const remaining = lastCommitAt + interval - Date.now()
+        if (remaining > 0 && onlyDeviceChanges()) {
+          armCommit(remaining)
+          return
+        }
+      }
+    }
+    const res = commitAll(dataDir, `gezhi: ${localIso()}`)
     if (!res.ok) {
       log.warn?.(`[personality] git commit 失败：${res.message}`)
       return
     }
     if (res.code === 'nothing') return
+    lastCommitAt = Date.now()
     schedulePush()
   }
 
-  /** force：设置页刚把可移植配置写进仓库时用，哪怕这次顺手把 git 关了也先把改动提交掉 */
+  /**
+   * force：设置页刚把可移植配置写进仓库时用，哪怕这次顺手把 git 关了也先把改动提交掉。
+   * 只有设备专属 journal 改动受「最短提交间隔」约束：距上次提交不足间隔就顺延，期间的改动合成一条；
+   * 其它共享路径一有改动即按防抖提交，且可把更晚的等待提前。force 会立即提交。
+   */
   function scheduleCommit(delayMs = cfg.journal.commitDebounceMs, force = false) {
     if (!gitReady) return
     if (!force && !cfg.journal.git) return
-    if (force) commitForce = true
-    if (commitTimer) return
-    commitTimer = setTimeout(() => {
-      commitTimer = null
-      const forced = commitForce
-      commitForce = false
-      flushCommit(forced)
-    }, Math.max(0, delayMs))
-    commitTimer.unref?.()
+    if (force) {
+      commitForce = true
+      armCommit(0)
+      return
+    }
+    armCommit(Math.max(0, delayMs))
   }
 
   function persistSoon(delayMs = cfg.mood.debounceMs) {
@@ -98,7 +152,8 @@ export function createPersistence({ cfg, dataDir, getCurrent, log, gitReady = tr
     persistTimer = commitTimer = pushTimer = null
     persistNow()
     if (gitReady && cfg.journal.git) {
-      commitAll(dataDir, 'personality: shutdown flush')
+      const res = commitAll(dataDir, `gezhi: ${localIso()} (shutdown flush)`)
+      if (res.ok && res.code === 'committed') lastCommitAt = Date.now()
       doPush()
     }
   }

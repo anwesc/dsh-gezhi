@@ -87,10 +87,10 @@ export function gitEnv(extra = {}) {
     GIT_ASKPASS: 'echo',
     SSH_ASKPASS: 'echo',
     GIT_SSH_COMMAND: 'ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new',
-    GIT_AUTHOR_NAME: 'persona',
-    GIT_AUTHOR_EMAIL: 'persona@localhost',
-    GIT_COMMITTER_NAME: 'persona',
-    GIT_COMMITTER_EMAIL: 'persona@localhost',
+    GIT_AUTHOR_NAME: 'gezhi',
+    GIT_AUTHOR_EMAIL: 'gezhi@localhost',
+    GIT_COMMITTER_NAME: 'gezhi',
+    GIT_COMMITTER_EMAIL: 'gezhi@localhost',
     ...extra,
   }
 }
@@ -105,7 +105,7 @@ export function git(dataDir, args, opts = {}) {
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
     })
-    return { ok: true, code: 0, stdout: String(stdout ?? '').trim(), stderr: '' }
+    return { ok: true, code: 0, stdout: opts.trim === false ? String(stdout ?? '') : String(stdout ?? '').trim(), stderr: '' }
   } catch (error) {
     return {
       ok: false,
@@ -119,6 +119,13 @@ export function git(dataDir, args, opts = {}) {
 
 export function isRepo(dataDir) {
   return existsSync(join(dataDir, '.git'))
+}
+
+/** 最近一次提交的毫秒时间；没有提交或读不到返回 0（用于跨重启延续提交节流窗口）。 */
+export function lastCommitTime(dataDir) {
+  const res = git(dataDir, ['log', '-1', '--format=%ct'])
+  const seconds = Number(res.stdout)
+  return res.ok && Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : 0
 }
 
 /** 幂等初始化：没有 .git 就建，写 .gitattributes，关掉 autocrlf */
@@ -155,6 +162,28 @@ export function status(dataDir) {
   if (!res.ok) return { ok: false, dirty: false, lines: [], error: res.stderr }
   const lines = res.stdout.split('\n').filter(Boolean)
   return { ok: true, dirty: lines.length > 0, lines }
+}
+
+/**
+ * 工作区里改动过的相对路径（含未跟踪文件；重命名的新旧路径都算）。
+ * 用 -z 避免文件名里的空格/换行被转义；调用方靠它区分设备专属文件和共享文件。
+ */
+export function changedPaths(dataDir) {
+  // trim:false 保留 porcelain 状态码前面的空格（" M path" 的首列空位很重要）。
+  const res = git(dataDir, ['status', '--porcelain', '-z', '--untracked-files=all'], { trim: false })
+  if (!res.ok) return { ok: false, paths: [], error: res.stderr }
+  const entries = res.stdout.split('\0').filter(Boolean)
+  const paths = []
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i]
+    const code = entry.slice(0, 2)
+    paths.push(entry.slice(3))
+    if (code.includes('R') || code.includes('C')) {
+      if (entries[i + 1]) paths.push(entries[i + 1])
+      i += 1
+    }
+  }
+  return { ok: true, paths }
 }
 
 /** 本地提交。没有改动不算失败。 */

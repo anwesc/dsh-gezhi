@@ -5,6 +5,10 @@
 ### 未发布 — 没有 git 时只提示一次并跳过提交
 
 - **无 git 降级**：启动时找不到 git 只记一条 info 并跳过本次运行的 commit/push，不再每次落盘都 warn `git commit 失败`；git 仓库初始化失败也同样本次跳过提交。journal、state、PROFILE 照常写入，装好 git 后重启自动恢复。
+- **提交信息用本机时间**：自动提交的 `gezhi: …` 时间戳从 UTC `…Z` 改为带本机时区偏移的本地 ISO（复用 `localIso()`），如 `gezhi: 2026-12-20T19:37:03+08:00`；退出时的 shutdown flush 也带时间。
+- **提交者身份更新**：自动提交的 author / committer 从旧名 `persona <persona@localhost>` 改为 `gezhi <gezhi@localhost>`，提交信息前缀从 `personality:` 改为 `gezhi:`（含 shutdown flush）。
+- **远程仓库占位链接更新**：设置页留空时的示例从旧名 `you/persona.git` 换成 `your-name/dsh-gezhi-memory.git`；README 的 git 同步示例同步更新。
+- **提交节流**：新增可移植设置 `journal.commitIntervalMinutes`（分钟，默认 30，0 为不限）。只有设备专属 `journal/<deviceId>/` 下的日记改动受间隔约束，不足间隔时顺延到点合成一条；配置、技能、runtime 计数等共享文件一有改动就按防抖及时提交（还能把更晚的等待提前）。启动时读 git 最近一次提交时间续上窗口；退出时仍立即补提交，设置页保存仍 force 立即提交。设置页「日记与同步」新增「最短提交间隔」，提示说明只约束本机 journal 文件。
 - **测试**：新增 `test/git-missing.test.js`，覆盖无 git 启动不刷告警、git 不可用时落盘照常、git 可用时 `gitReady` 为真。
 
 ### v0.5.2 — 2026-12-20 — 声明 DSH 版本下限、USER.md 说明跟随名字

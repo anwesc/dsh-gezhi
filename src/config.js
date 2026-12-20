@@ -45,6 +45,8 @@ export const DEFAULT_CONFIG = {
     recordMessages: true,
     pullTimeoutMs: 20_000,
     commitDebounceMs: 5_000,
+    /** 两条自动提交之间的最短间隔（分钟）；0 = 不限 */
+    commitIntervalMinutes: 30,
     pushDebounceMs: 60_000,
   },
   mood: {

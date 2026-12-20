@@ -31,6 +31,7 @@ export const EDITABLE = {
   'journal.remote': { type: 'string', maxLength: 400 },
   'journal.pullTimeoutMs': { type: 'number', min: 1000, max: 300_000 },
   'journal.commitDebounceMs': { type: 'number', min: 0, max: 120_000 },
+  'journal.commitIntervalMinutes': { type: 'number', min: 0, max: 1440 },
   'journal.pushDebounceMs': { type: 'number', min: 0, max: 3_600_000 },
   'journal.recordMessages': { type: 'boolean', restart: true },
   'mood.debounceMs': { type: 'number', min: 0, max: 120_000 },
