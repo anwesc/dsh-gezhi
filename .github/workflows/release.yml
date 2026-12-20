@@ -19,6 +19,10 @@ permissions:
   id-token: write   # OIDC 换 npm 短期 publish 凭据
   contents: write   # 用 tag 说明创建 GitHub Release
 
+# npm test 的日期断言按 +08:00；runner 默认是 UTC，这里对齐作者时区。
+env:
+  TZ: Asia/Shanghai
+
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false

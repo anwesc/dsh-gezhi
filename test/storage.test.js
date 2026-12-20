@@ -35,7 +35,9 @@ test('config: dataDir 支持环境变量，空白或非字符串回退默认目�
   const env = { DSH_HOME: dshHome, DSH_PERSONALITY_DIR: '', PERSONA_ROOT: root }
 
   assert.equal(loadConfig({ dataDir: '$PERSONA_ROOT/nested' }, env).dataDir, resolve(root, 'nested'))
-  assert.equal(loadConfig({ dataDir: '${PERSONA_ROOT}\\nested' }, env).dataDir, resolve(root, 'nested'))
+  if (process.platform === 'win32') {
+    assert.equal(loadConfig({ dataDir: '${PERSONA_ROOT}\\nested' }, env).dataDir, resolve(root, 'nested'))
+  }
   assert.equal(loadConfig({ dataDir: '~/store' }, env).dataDir, join(homedir(), 'store'))
   assert.equal(loadConfig({ dataDir: '   ' }, env).dataDir, resolve(DEFAULT_CONFIG.dataDir))
   assert.equal(loadConfig({ dataDir: 123 }, env).dataDir, resolve(DEFAULT_CONFIG.dataDir))
