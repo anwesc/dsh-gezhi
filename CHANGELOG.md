@@ -2,7 +2,7 @@
 
 按时间倒序排列，最新在上。项目说明见 [README.md](README.md)。
 
-### 未发布 — 没有 git 时只提示一次并跳过提交
+### v0.6.0 — 2026-12-20 — 无 git 降级、本机时间与按设备提交节流
 
 - **无 git 降级**：启动时找不到 git 只记一条 info 并跳过本次运行的 commit/push，不再每次落盘都 warn `git commit 失败`；git 仓库初始化失败也同样本次跳过提交。journal、state、PROFILE 照常写入，装好 git 后重启自动恢复。
 - **提交信息用本机时间**：自动提交的 `gezhi: …` 时间戳从 UTC `…Z` 改为带本机时区偏移的本地 ISO（复用 `localIso()`），如 `gezhi: 2026-12-20T19:37:03+08:00`；退出时的 shutdown flush 也带时间。
