@@ -47,7 +47,7 @@ function loadClient({ react, fetchImpl } = {}) {
 
 test('client: 导出 name/inject，设置挂在左侧「插件」正下方的独立入口', () => {
   const client = loadClient()
-  assert.equal(client.name, 'dsh-personality')
+  assert.equal(client.name, 'dsh-gezhi')
   assert.deepEqual(client.inject, ['slots', 'locale'])
 
   const slots = []
@@ -83,10 +83,10 @@ test('client: 导出 name/inject，设置挂在左侧「插件」正下方的独
   const page = slots.find((slot) => slot.name === 'main' && slot.key === 'personality')
   assert.ok(page, '必须注册 main 槽的独立设置页面')
   assert.equal(typeof page.component, 'function')
-  assert.equal(page.locale, 'dsh-personality')
+  assert.equal(page.locale, 'dsh-gezhi')
   const view = page.component()
   assert.equal(view.type, 'section')
-  assert.equal(view.props['aria-label'], '人格记忆')
+  assert.equal(view.props['aria-label'], '格·记忆')
   assert.equal(view.props['data-testid'], 'personality-settings-page')
   assert.equal(view.props.style.height, '100%', '主区页面必须撑满可用高度')
 
@@ -94,19 +94,19 @@ test('client: 导出 name/inject，设置挂在左侧「插件」正下方的独
   assert.ok(row, '必须注册左侧栏入口')
   assert.equal(row.id, page.key, '侧栏入口 id 必须和 main 面板的 key 相同')
   assert.equal(row.order, 0.5, 'order 0.5 排在 order 0 的「插件」正下方、其他入口之前')
-  assert.equal(row.locale, 'dsh-personality')
+  assert.equal(row.locale, 'dsh-gezhi')
   assert.equal(row.label(), 'nav')
   assert.equal(typeof row.component, 'function')
   assert.equal(row.component({ size: 16, active: true }).type, 'svg')
-  assert.equal(dictionaries.zh.nav, '人格记忆')
-  assert.equal(dictionaries.en.nav, 'Personality & memory')
+  assert.equal(dictionaries.zh.nav, '格·记忆')
+  assert.equal(dictionaries.en.nav, 'Ge · Memory')
 
   assert.equal(client.__test.SettingsPage, page.component)
   assert.equal(client.__test.PersonalityNavIcon, row.component)
 
   const chip = slots.find((slot) => slot.name === 'conversation.input.left')
   assert.ok(chip, '必须注册会话内开关')
-  assert.equal(chip.id, 'dsh-personality-session-toggle')
+  assert.equal(chip.id, 'dsh-gezhi-session-toggle')
   assert.equal(chip.order, 100)
 })
 
@@ -185,8 +185,8 @@ test('client: 保存期间保留新编辑，底栏优先显示未保存，补丁
 test('client: 重启提示区分待保存和已保存，恢复初始值并保存后清除', () => {
   const { restartNotice } = loadClient().__test
   const initial = { enabled: true }, edited = { enabled: false }
-  assert.match(restartNotice(['enabled'], initial, initial, edited), /保存后需重启 DSH：启用人格/)
-  assert.match(restartNotice(['enabled'], initial, edited, edited), /已保存，需重启 DSH 生效：启用人格/)
+  assert.match(restartNotice(['enabled'], initial, initial, edited), /保存后需重启 DSH：启用格·记忆/)
+  assert.match(restartNotice(['enabled'], initial, edited, edited), /已保存，需重启 DSH 生效：启用格·记忆/)
   assert.equal(restartNotice(['enabled'], initial, initial, initial), '')
 })
 
@@ -228,8 +228,8 @@ test('client: 名片头像与插件的记忆星球图标一致', () => {
 test('client: 名片默认折叠详情，首次命名前不提供改名', () => {
   const { PersonaCard, moodPercent, nameError } = loadClient().__test
   const card = phase => JSON.stringify(PersonaCard({ status: { phase, name: '小鱼', dataDir: 'hidden-dir', mood: { v: 0.69 } }, draftName: null }))
-  assert.doesNotMatch(card('seed'), /修改人格名称/)
-  assert.match(card('active'), /修改人格名称/)
+  assert.doesNotMatch(card('seed'), /修改格的名字/)
+  assert.match(card('active'), /修改格的名字/)
   assert.match(card('active'), /69%/)
   assert.doesNotMatch(card('active'), /hidden-dir/)
   assert.deepEqual([0, 1, null].map(moodPercent), [0, 100, null])
@@ -478,7 +478,7 @@ test('client: 提示词预览默认折叠，展开后显示人格块与用户模
   const body = expanded.children[1]
   const blocks = body.children[0].children
   assert.equal(blocks.length, 2)
-  assert.equal(blocks[0].children[0].children[0].children[0], '人格块（每轮注入）')
+  assert.equal(blocks[0].children[0].children[0].children[0], '格·记忆块（每轮注入）')
   assert.equal(blocks[0].children[1].children[0], '人格内容')
   assert.equal(blocks[1].children[0].children[0].children[0], '用户模型块（关于用户）')
   assert.equal(blocks[1].children[1].children[0], '（当前不会注入）')
@@ -506,7 +506,7 @@ test('client: 提示词预览展开后按人格块组成逐块显示字数与裁
         originalChars: 200,
         hardTruncated: false,
         parts: [
-          { key: 'core', label: '底线与人格', chars: 8, kept: true, text: '底线原文', keptText: '底线内容', keptChars: 8 },
+          { key: 'core', label: '底线与格', chars: 8, kept: true, text: '底线原文', keptText: '底线内容', keptChars: 8 },
           { key: 'memory', label: '记忆索引', chars: 12, kept: false, text: '记忆原文', keptText: '', keptChars: 0 },
         ],
         custom: { maxChars: 500, used: 2, originalChars: 2, truncated: false, text: '补充' },
@@ -520,7 +520,7 @@ test('client: 提示词预览展开后按人格块组成逐块显示字数与裁
   const panel = body.children[0]
   const json = JSON.stringify(panel)
   assert.match(json, /注入预算/)
-  assert.match(json, /人格块 8 \/ 400 字/)
+  assert.match(json, /格·记忆块 8 \/ 400 字/)
   assert.match(json, /用户模型 4 \/ 400 字/)
   assert.match(json, /用户补充 2 \/ 500 字/)
   assert.match(json, /超过上限：这份预览会整块裁掉 记忆索引 12 字。/)
@@ -531,7 +531,7 @@ test('client: 提示词预览展开后按人格块组成逐块显示字数与裁
   const blocks = body.children[1].children
   assert.equal(blocks.length, 4, '人格块拆成 core / memory 两块，另加用户补充和用户模型块')
   const [coreBlock, memoryBlock, customBlock, userBlock] = blocks
-  assert.equal(coreBlock.children[0].children[0].children[0], '底线与人格')
+  assert.equal(coreBlock.children[0].children[0].children[0], '底线与格')
   assert.equal(coreBlock.children[0].children[1].children[0], '8 字')
   assert.equal(coreBlock.children[1].children[0], '底线内容')
   assert.equal(memoryBlock.children[0].children[0].children[0], '记忆索引')
@@ -553,7 +553,7 @@ test('client: 提示词预览展开后按人格块组成逐块显示字数与裁
           hardTruncated: true,
           used: 8,
           parts: [{
-            key: 'core', label: '底线与人格', chars: 8, kept: true,
+            key: 'core', label: '底线与格', chars: 8, kept: true,
             text: '原始底线原文', keptText: '底线原文…', keptChars: 5,
           }],
         },
@@ -561,7 +561,7 @@ test('client: 提示词预览展开后按人格块组成逐块显示字数与裁
     },
   })
   const hardJson = JSON.stringify(hard)
-  assert.match(hardJson, /已把「底线与人格」硬截到 8 字/)
+  assert.match(hardJson, /已把「底线与格」硬截到 8 字/)
   assert.match(hardJson, /末尾加「…」/)
   assert.match(hardJson, /保留 5 \/ 8 字 · 已硬截/)
   assert.match(hardJson, /底线原文…/)
@@ -574,7 +574,7 @@ test('client: 提示词预览展开后按人格块组成逐块显示字数与裁
         user: { maxChars: 0, used: 0, originalChars: 0, truncated: false },
         persona: {
           ...preview.budget.persona,
-          parts: [{ key: 'core', label: '底线与人格', chars: 8, kept: true }],
+          parts: [{ key: 'core', label: '底线与格', chars: 8, kept: true }],
           custom: { maxChars: 500, used: 500, originalChars: 520, truncated: true },
         },
       },

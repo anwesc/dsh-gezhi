@@ -80,7 +80,7 @@ export function registerSettingsApis({
       const name = normalizeRename(value)
       if (!name) return { error: '名字须为 1–32 个字符，不能包含控制字符或换行。' }
       const { state } = refresh()
-      if (state.phase !== 'active') return { error: '人格尚未出生，不能改名。' }
+      if (state.phase !== 'active') return { error: '格·记忆还没出生，不能改名。' }
       if (state.profile.name !== name) record({ kind: 'rename', name })
       return { name, events: getCurrent().state.stats?.events ?? 0 }
     },

@@ -1,5 +1,5 @@
 /**
- * 人格的客户端半侧：在 DSH 主界面左侧「插件」正下方的「人格记忆」入口里展示设置。
+ * 格·记忆的客户端半侧：在 DSH 主界面左侧「插件」正下方的「格·记忆」入口里展示设置。
  *
  * 手写、不打包：DSH 的模块加载器按约定加载 `client.js`（package.json 的
  * `exports["./client"]`），内容就是 `window.__ModuleLoader__.load({ id, factory })`
@@ -17,19 +17,19 @@
  * - 底部粘一条保存栏，随时能看到「有未保存的改动」。
  */
 window.__ModuleLoader__.load({
-  id: 'dsh-personality',
+  id: 'dsh-gezhi',
   factory: (require) => {
     const React = require('react')
     const h = React.createElement
 
-    const NS = 'dsh-personality'
+    const NS = 'dsh-gezhi'
     const API = '/dsh-personality/config'
     const SESSION_API = '/dsh-personality/session'
     const MEMORY_INDEX_API = '/dsh-personality/memory-index'
 
     // 配色全部吃宿主主题变量（--dsw-alias-*），深浅主题自动切换；fallback 只兜底老版本。
     // 玻璃底用当前文字色低透明度叠加，不依赖在透明/壁纸外观下会发虚的 bg-base。
-    // 强调色用 DSH 的真蓝色 + 紫色，和人格星球的蓝紫渐变呼应。
+    // 强调色用 DSH 的真蓝色 + 紫色，和格·记忆星球的蓝紫渐变呼应。
     const INK = 'var(--dsw-alias-label-primary, #1f2328)'
     const INK_2 = 'var(--dsw-alias-label-secondary, #5b6470)'
     const INK_3 = 'var(--dsw-alias-label-tertiary, #7a828d)'
@@ -93,16 +93,16 @@ window.__ModuleLoader__.load({
         hint: '总开关与排查日志。关掉再打开需要重启 DSH。',
         open: true,
         rows: [
-          { key: 'enabled', kind: 'switch', label: '启用人格', hint: '关掉后不再注入人格，也不记事件', restart: true },
+          { key: 'enabled', kind: 'switch', label: '启用格·记忆', hint: '关掉后不再注入格·记忆，也不记事件', restart: true },
           { key: 'debug', kind: 'switch', label: '调试日志', hint: '把每条事件写进宿主日志，排查用', advanced: true },
         ],
       },
       {
         id: 'storage',
         title: '存储',
-        hint: '存储仓库（人格数据的根目录）可以自定义；换目录前请先备份或拷贝旧目录。',
+        hint: '存储仓库（格·记忆数据的根目录）可以自定义；换目录前请先备份或拷贝旧目录。',
         rows: [
-          { key: 'dataDir', kind: 'text', label: '存储仓库', hint: '人格仓库根目录：最外层是给人看的 PROFILE.md、USER.md，journal 真源、state 缓存、可移植设置 config/config.json 各自在文件夹里。支持 ~ 和环境变量（$VAR、${VAR}、%VAR%）；保存后重启 DSH 生效。新目录会自动创建；换目录不会搬旧数据，要保留记忆请先把旧目录整个拷过去。本机专用；不进仓库。', placeholder: '~/.personality', restart: true, local: true },
+          { key: 'dataDir', kind: 'text', label: '存储仓库', hint: '格·记忆仓库根目录：最外层是给人看的 PROFILE.md、USER.md，journal 真源、state 缓存、可移植设置 config/config.json 各自在文件夹里。支持 ~ 和环境变量（$VAR、${VAR}、%VAR%）；保存后重启 DSH 生效。新目录会自动创建；换目录不会搬旧数据，要保留记忆请先把旧目录整个拷过去。本机专用；不进仓库。', placeholder: '~/.personality', restart: true, local: true },
         ],
       },
       {
@@ -145,10 +145,10 @@ window.__ModuleLoader__.load({
       {
         id: 'prompt',
         title: '注入',
-        hint: '每轮塞进 system prompt 的那段人格文本。',
+        hint: '每轮塞进 system prompt 的那段格·记忆文本。',
         rows: [
-          { key: 'prompt.maxChars', kind: 'number', label: '注入上限', hint: '人格块每轮的总字数预算；超了先丢提醒和旧情节，再丢索引、召回和说话方式，最后才硬截底线与人格。裁剪明细见「概览 → 当前提示词预览」。', unit: '字符', min: 200, max: 8000, step: 100, advanced: true },
-          { key: 'prompt.custom', kind: 'textarea', rows: 4, maxLength: 500, label: '自定义补充', hint: '每轮附在人格块最后，最多 500 字；超出 500 字末尾截断。单独预算，不占「注入上限」。写现有设置没覆盖的长期要求：语气、称呼、表达习惯等。', placeholder: '例：回答先给结论；别用语气词堆情绪；不确定就直说。', templates: CUSTOM_TEMPLATES },
+          { key: 'prompt.maxChars', kind: 'number', label: '注入上限', hint: '格·记忆块每轮的总字数预算；超了先丢提醒和旧情节，再丢索引、召回和说话方式，最后才硬截底线与格。裁剪明细见「概览 → 当前提示词预览」。', unit: '字符', min: 200, max: 8000, step: 100, advanced: true },
+          { key: 'prompt.custom', kind: 'textarea', rows: 4, maxLength: 500, label: '自定义补充', hint: '每轮附在格·记忆块最后，最多 500 字；超出 500 字末尾截断。单独预算，不占「注入上限」。写现有设置没覆盖的长期要求：语气、称呼、表达习惯等。', placeholder: '例：回答先给结论；别用语气词堆情绪；不确定就直说。', templates: CUSTOM_TEMPLATES },
         ],
       },
       {
@@ -164,7 +164,7 @@ window.__ModuleLoader__.load({
       {
         id: 'userModel',
         title: '用户模型',
-        hint: '「对用户的观察」单独成块注入，有自己的一份字数预算，和人格块分开算。',
+        hint: '「对用户的观察」单独成块注入，有自己的一份字数预算，和格·记忆块分开算。',
         rows: [
           { key: 'prompt.userMaxChars', kind: 'number', label: '用户模型上限', hint: '观察与用户记忆的注入总长度；超出末尾硬截并加「…」；0 表示关掉', unit: '字符', min: 0, max: 4000, step: 50 },
         ],
@@ -269,9 +269,9 @@ window.__ModuleLoader__.load({
       options: THEMES.map(({ id, label }) => ({ value: id, label })),
     }
 
-    /** 人格名与对用户的称呼挂在最上面的人格名片里，不占用页签里的配置项。 */
+    /** 格的名字与对用户的称呼挂在最上面的格名片里，不占用页签里的配置项。 */
     const PERSONA_ROWS = [
-      { key: 'name', kind: 'text', label: '人格名字', hint: '配置文件里的名字；改名在名片上操作', placeholder: '名字' },
+      { key: 'name', kind: 'text', label: '格的名字', hint: '配置文件里的名字；改名在名片上操作', placeholder: '名字' },
       {
         key: 'userName', kind: 'text', label: '对用户的称呼',
         hint: '对话里怎么称呼你；保存在配置文件里，跟仓库迁移',
@@ -299,11 +299,11 @@ window.__ModuleLoader__.load({
     }
     const GROUPS = [
       { id: 'overview', title: '概览', hint: '只读的当前提示词预览与记忆图谱；看完了再按页签改对应设置。', rows: [], open: false },
-      groupOf('basic', '人格与心情', '启用、心情与关系成长速度和提示词补充。', TAB_SECTIONS[0], true),
+      groupOf('basic', '格与心情', '启用、心情与关系成长速度和提示词补充。', TAB_SECTIONS[0], true),
       groupOf('userModel', '用户模型', '「关于你」卡片、注入上限与自动整理节奏。', TAB_SECTIONS[1]),
       groupOf('memory', '记忆', '记忆健康、记忆目录、写记忆提醒、历史对话检索、旧记忆整理和自动巩固。', TAB_SECTIONS[2]),
       groupOf('proactive', '主动开口', '对话安静下来后，自己想起一件事说一句。', TAB_SECTIONS[3]),
-      groupOf('journal', '日记与同步', '人格仓库放哪、记录哪些内容，以及是否用 Git 同步。', TAB_SECTIONS[4]),
+      groupOf('journal', '日记与同步', '格·记忆仓库放哪、记录哪些内容，以及是否用 Git 同步。', TAB_SECTIONS[4]),
       groupOf('advanced', '高级设置', '调试、阈值、冷却和同步参数。', TAB_SECTIONS.flat()),
     ]
 
@@ -1025,7 +1025,7 @@ window.__ModuleLoader__.load({
         for (const [band, point] of bandBest) {
           if (point.z > 0.15) continue
           const label = band.startsWith('subject:')
-            ? (band === 'subject:user' ? '观察页' : '人格记忆')
+            ? (band === 'subject:user' ? '观察页' : '格·记忆')
             : `#${band}`
           const depth = Math.max(0, Math.min(1, (1 - point.z) / 2))
           ctx.globalAlpha = 0.3 + depth * 0.45
@@ -1698,7 +1698,7 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { style: S.chips },
-          h('span', { style: S.chip }, `人格块 ${personaBudget.used} / ${personaBudget.maxChars > 0 ? personaBudget.maxChars : '不设上限'} 字`),
+          h('span', { style: S.chip }, `格·记忆块 ${personaBudget.used} / ${personaBudget.maxChars > 0 ? personaBudget.maxChars : '不设上限'} 字`),
           h('span', { style: S.chip }, userBudget.maxChars > 0
             ? `用户模型 ${userBudget.used} / ${userBudget.maxChars} 字${userBudget.truncated ? ' · 已截断' : ''}`
             : '用户模型 已关'),
@@ -1706,7 +1706,7 @@ window.__ModuleLoader__.load({
         ),
         personaBudget.hardTruncated
           ? h('span', { style: { ...S.rowHint, color: DANGER_TEXT } },
-              `超过上限：已把「底线与人格」硬截到 ${personaBudget.used} 字（末尾加「…」）。`)
+              `超过上限：已把「底线与格」硬截到 ${personaBudget.used} 字（末尾加「…」）。`)
           : dropped.length
             ? h('span', { style: { ...S.rowHint, color: WARN_TEXT } },
                 `超过上限：这份预览会整块裁掉 ${dropped.map((part) => `${part.label} ${part.chars} 字`).join('、')}。`)
@@ -1714,9 +1714,9 @@ window.__ModuleLoader__.load({
                 ? `未触发裁剪，余量 ${Math.max(0, personaBudget.maxChars - personaBudget.used)} 字。`
                 : '没有设置上限，不会裁剪。'),
         h('span', { style: S.rowHint },
-          '超限时先整块丢：提醒 → 旧情节 → 记忆索引 / 历史召回 / 写记忆准则 → 说话方式；还不够时，才把「底线与人格」硬截到上限以内并在末尾加「…」。'),
+          '超限时先整块丢：提醒 → 旧情节 → 记忆索引 / 历史召回 / 写记忆准则 → 说话方式；还不够时，才把「底线与格」硬截到上限以内并在末尾加「…」。'),
         h('span', { style: S.rowHint },
-          '预览拼的是「全局 + 全部工作区」的索引，不含每轮动态加入的历史召回、旧情节和提醒；这些也会和人格块抢同一份上限，所以这里的字数不等于本轮实际用量。'),
+          '预览拼的是「全局 + 全部工作区」的索引，不含每轮动态加入的历史召回、旧情节和提醒；这些也会和格·记忆块抢同一份上限，所以这里的字数不等于本轮实际用量。'),
       ) : null
       const content = []
       if (budgetPanel) content.push(budgetPanel)
@@ -1725,7 +1725,7 @@ window.__ModuleLoader__.load({
         for (const part of parts) blocks.push(partBlock(part))
         if (custom) blocks.push(block('用户补充', custom.text ?? '', `${custom.used} / ${custom.maxChars} 字${custom.truncated ? ' · 已截断' : ''}`))
       } else {
-        blocks.push(block('人格块（每轮注入）', persona))
+        blocks.push(block('格·记忆块（每轮注入）', persona))
       }
       blocks.push(block(
         '用户模型块（关于用户）',
@@ -1750,7 +1750,7 @@ window.__ModuleLoader__.load({
             'span',
             { style: S.cardText },
             h('span', { style: S.cardTitle }, '当前提示词预览'),
-            h('span', { style: S.cardHint }, '保存后刷新：人格块与用户模型块实际拼出来的文本、各自预算与裁剪明细；不含每轮按会话动态加入的回忆、情节和提醒。'),
+            h('span', { style: S.cardHint }, '保存后刷新：格·记忆块与用户模型块实际拼出来的文本、各自预算与裁剪明细；不含每轮按会话动态加入的回忆、情节和提醒。'),
           ),
         ),
         open ? h(
@@ -2026,7 +2026,7 @@ window.__ModuleLoader__.load({
     }
 
     function nameError(value) {
-      if (!value.trim() || [...value.trim()].length > 32) return '请输入 1–32 个字符的人格名称'
+      if (!value.trim() || [...value.trim()].length > 32) return '格的名字限 1 到 32 个字符'
       return /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.test(value) ? '名称不能包含换行或控制字符' : ''
     }
 
@@ -2083,17 +2083,17 @@ window.__ModuleLoader__.load({
       }
       const action = { background: 'none', border: 0, color: 'inherit', font: 'inherit', fontSize: 12, cursor: 'pointer', padding: '5px 4px' }
       const mood = status.mood
-      return h('section', { style: S.status, 'aria-label': '人格名片' },
+      return h('section', { style: S.status, 'aria-label': '格的名片' },
         h('div', { style: { ...S.chips, gap: 10 } },
           h('img', { src: PLANET_ICON, alt: '', width: 60, height: 60, style: { flexShrink: 0 } }),
           h('div', { style: { flex: '1 1 110px', minWidth: 0 } },
             h('div', { style: S.chips },
               h('strong', { style: { fontSize: 17, overflowWrap: 'anywhere' } }, status.name || '还没起名字'),
               status.phase === 'active' && !editing ? h('button', {
-                type: 'button', style: action, 'aria-label': '修改人格名称', title: '修改人格名称',
+                type: 'button', style: action, 'aria-label': '修改格的名字', title: '修改格的名字',
                 onClick: () => { setNotice(''); setDraftName(status.name || '') },
               }, '✎ 改名') : null),
-            h('p', { style: S.notice }, status.phase === 'seed' ? '请先在对话中给人格取名' : [PHASE_LABEL[status.phase], mood?.label].filter(Boolean).join(' · '))),
+            h('p', { style: S.notice }, status.phase === 'seed' ? '请先在对话中给格取名' : [PHASE_LABEL[status.phase], mood?.label].filter(Boolean).join(' · '))),
             h('label', { htmlFor: 'personality-userName', style: S.callField, title: '对话里怎么称呼你；以配置文件为准' },
               h('span', { style: { color: INK_3 } }, '称呼你'),
               h('input', {
@@ -2107,7 +2107,7 @@ window.__ModuleLoader__.load({
           ...[['事件总数', status.events], ['设备 ID', status.deviceId], ['数据目录', status.dataDir], ['配置文件', file]].map(([key, value]) =>
             h('p', { key, style: S.path }, `${key}：${value ?? '—'}`))) : null,
         editing ? h('form', { onSubmit: submit, style: S.chips },
-          h('input', { autoFocus: true, 'aria-label': '人格名称', 'aria-invalid': !!invalid, value: draftName, disabled: renaming,
+          h('input', { autoFocus: true, 'aria-label': '格的名字', 'aria-invalid': !!invalid, value: draftName, disabled: renaming,
             style: { ...S.input, ...S.inputWide, flex: '1 1 140px', minWidth: 0 },
             onChange: (e) => { setDraftName(e.target.value); setError('') },
             onKeyDown: (e) => { if (e.key === 'Escape' && !renaming && !e.nativeEvent.isComposing) { e.stopPropagation(); cancel() } },
@@ -2261,7 +2261,7 @@ window.__ModuleLoader__.load({
         { style: { ...S.root, ...themeVars(draft['ui.theme']) } },
         h('header', { style: S.pageHeading },
           h('div', { style: S.pageHeadingText },
-            h('h1', { style: S.pageTitle }, '人格记忆'),
+            h('h1', { style: S.pageTitle }, '格·记忆'),
             h('p', { style: S.pageHint }, '称呼、性格、记忆与日记同步都在这里改；保存后立即热重载，标了「重启」的项下次启动 DSH 生效。'),
           ),
           h(ThemePicker, { value: draft['ui.theme'], onChange: (value) => change('ui.theme', value) }),
@@ -2462,7 +2462,7 @@ window.__ModuleLoader__.load({
       )
     }
 
-    /** 左侧导航里的「人格记忆」图标：三条滑杆，跟随当前文字色。 */
+    /** 左侧导航里的「格·记忆」图标：三条滑杆，跟随当前文字色。 */
     function PersonalityNavIcon({ size = 16, active = false } = {}) {
       return h('svg', {
         width: size, height: size, viewBox: '0 0 24 24', fill: 'none',
@@ -2476,9 +2476,9 @@ window.__ModuleLoader__.load({
       )
     }
 
-    /** 左侧「插件」下方的独立「人格记忆」页；main 槽没有自己的滚动容器，页面自己撑满并滚动。 */
+    /** 左侧「插件」下方的独立「格·记忆」页；main 槽没有自己的滚动容器，页面自己撑满并滚动。 */
     function SettingsPage() {
-      return h('section', { 'aria-label': '人格记忆', 'data-testid': 'personality-settings-page', style: S.page },
+      return h('section', { 'aria-label': '格·记忆', 'data-testid': 'personality-settings-page', style: S.page },
         h('div', { style: S.pageScroll },
           h('div', { style: S.pageContent },
             h(Section),
@@ -2616,19 +2616,19 @@ window.__ModuleLoader__.load({
       return h('span', { style: { position: 'relative', display: 'inline-flex' } },
         h('button', {
           type: 'button',
-          title: '人格：本会话 / 此工作区的主动开口开关',
-          'aria-label': '人格主动开口开关',
+          title: '格·记忆：本会话 / 此工作区的主动开口开关',
+          'aria-label': '格·记忆主动开口开关',
           'aria-haspopup': 'menu',
           'aria-expanded': open,
           disabled: busy,
           onClick: () => setOpen((value) => !value),
           style: CHIP_BTN(effective),
-        }, `\u25cf 人格${effective ? '' : ' · 关'}`),
+        }, `\u25cf 格·记忆${effective ? '' : ' · 关'}`),
         menu,
       )
     }
 
-    const name = 'dsh-personality'
+    const name = 'dsh-gezhi'
     // 侧栏入口 id 必须与 main 面板的 key 相同，宿主用它来选中主区页面。
     // order 0.5：内置「插件」是 0，现有其他入口从 1 起，所以正好排在「插件」正下方。
     const PANEL_ID = 'personality'
@@ -2637,8 +2637,8 @@ window.__ModuleLoader__.load({
 
     function apply(ctx) {
       ctx.effect(() => ctx.locale.register(NS, {
-        zh: { nav: '人格记忆' },
-        en: { nav: 'Personality & memory' },
+        zh: { nav: '格·记忆' },
+        en: { nav: 'Ge · Memory' },
       }), `${NS}: dictionaries`)
       const t = ctx.locale.bind(NS)
 

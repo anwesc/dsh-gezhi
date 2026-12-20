@@ -1,6 +1,6 @@
 # 存储仓库分层、自定义路径与个人技能
 
-> 2026-12-19。对照 [littleblacktong/dsh-plugin-memory](https://github.com/littleblacktong/dsh-plugin-memory) 的存储仓库分层整理，记录 dsh-personality 学到的做法、不照搬的部分，以及用户自定义存储仓库的行为边界；同一天把个人技能也收进了仓库。
+> 2026-12-19。对照 [littleblacktong/dsh-plugin-memory](https://github.com/littleblacktong/dsh-plugin-memory) 的存储仓库分层整理，记录 dsh-gezhi 学到的做法、不照搬的部分，以及用户自定义存储仓库的行为边界；同一天把个人技能也收进了仓库。
 
 ## 一句话
 
@@ -44,7 +44,7 @@
 | 仓库自述 | `README.md`、`skills/README.md` | 首次启动时 `ensureRepoScaffold` 生成（只补不覆盖） | 下次启动重新生成 | 是 |
 | Git 配置 | `.gitattributes`、`.gitignore` | `ensureRepo`（缺失才写） | 重新生成 | 是 |
 
-仓库之外：`$DSH_HOME/personality/device.json` 存本机 id。它跟着机器走，不在人格仓库里。
+仓库之外：`$DSH_HOME/personality/device.json` 存本机 id。它跟着机器走，不在格·记忆仓库里。
 
 为什么这样分：
 
@@ -65,23 +65,23 @@
 - **旧设备没升级就写**：旧代码仍会写本机文件里的可移植键；新版读取时本机可移植键只垫在「仓库缺这个键」的位置，仓库同名键优先。等旧设备也升级迁移即可。
 - 生效：写入后 `reloadConfig()` 就地 `Object.assign(cfg, loadConfig(inline))`，下一轮生效；`dataDir`、`deviceId`、`journal.git` 等仍要重启（设置页保留「重启」标记）。
 
-## 多设备怎么汇总成一份人格
+## 多设备怎么汇总成同一份格·记忆
 
 每台设备只追加自己的 `journal/<deviceId>/<YYYY-MM>.jsonl`，但加载从来不是只读自己那份。`scanEvents` 遍历 `journal/` 下全部设备目录：
 
 1. **读全量**：所有 `*.jsonl` 的每一行都解析；坏行 / 半行跳过并计入 `stats.bad`，不让一行坏数据卡住重放。
 2. **去重**：同一个事件 `id` 只留第一次见到的那份（重复抄写或同一条被两条路径带进来只算一次）。
 3. **全局排序**：按事件 `at` 的时间戳升序；同一时刻按 `id` 字典序，保证所有设备重放顺序一致。
-4. **重放**：`fold(events)` 顺序应用事件，得到**同一份** state——人格（seed / rename）、六轴性格（growth / shift）、心情（affect）、关系（bond / intimacy）、记忆页（page / worklog-append / pin / fold / invalidate）、观察、召回计数、遗忘、情节摘要（episode）、里程碑都在里面。折叠 / 遗忘等也按全局 (at, id) 生效：晚发生的事件覆盖早的，换台设备看到的是同一个结果。
+4. **重放**：`fold(events)` 顺序应用事件，得到**同一份** state——格（seed / rename）、六轴性格（growth / shift）、心情（affect）、关系（bond / intimacy）、记忆页（page / worklog-append / pin / fold / invalidate）、观察、召回计数、遗忘、情节摘要（episode）、里程碑都在里面。折叠 / 遗忘等也按全局 (at, id) 生效：晚发生的事件覆盖早的，换台设备看到的是同一个结果。
 5. **哪些不在 state 里**：对话原文只写成 `message` 事件落在 journal 里给历史检索用，重放时只校验 `text`、不写进 state（`state/state.json` 不为聊天记录膨胀）；工作记录不是单独目录，而是普通记忆页，路径 `worklog/<日期>/<仓库>`，放在同一份 `state.pages` 里；新写入的 `worklog-append` 只带本轮片段，重放时叠成整页；`PROFILE.md`、`USER.md` 是重放结果的人读投影。
 6. **缓存戳覆盖全部设备**：`state/state.json` 的 `meta.journal` 记的是全 journal 的 `{count, lastId, lastAt}`（去重、排序后的），不是单设备指纹。任一台设备写了新事件、或 git pull 拿到别人设备的新行，戳对不上 → `loadState` 整份重放（`rebuilt: true`），重放后 `saveState` 写回缓存。第二次没有变化则 `cached: true` 直接读。
-7. **多端同步**：`git pull --rebase` 后下一轮 `refresh`（或重启）就能看到别的设备的事件，无需手改 state。`PROFILE.md` / `USER.md` 按汇总 state 重写。若两台设备给同一路径写了不同的记忆页，重放以事件时间为准（后写的赢），不会出现两个人格。
+7. **多端同步**：`git pull --rebase` 后下一轮 `refresh`（或重启）就能看到别的设备的事件，无需手改 state。`PROFILE.md` / `USER.md` 按汇总 state 重写。若两台设备给同一路径写了不同的记忆页，重放以事件时间为准（后写的赢），不会出现两个格。
 
 逐个回答「这些最后怎么汇总」：
 
 | 你关心的 | 落在哪 | 多设备后怎么得到同一份 |
 |---|---|---|
-| 人格（名字 / 性别 / 称呼） | `seed` / `rename` 事件 | 都重放进同一个 `state.profile`；名字等标量后到者覆盖 |
+| 格·记忆（名字 / 性别 / 称呼） | `seed` / `rename` 事件 | 都重放进同一个 `state.profile`；名字等标量后到者覆盖 |
 | 性格 | `growth` / `shift` 事件 | 按全局 (at, id) 顺序在同一个 `state.traits` 上累加；shift 的冷却仍看全局事件时间 |
 | 心情 | `affect` 事件 | 所有设备的信号按全局时间依次喂给同一份 `state.mood`，重放时按事件时间衰减；不是各算各的 |
 | 关系 | `bond`（up / down / rift / mend）事件 | 同一个 `state.bond` / `state.intimacy`，顺序累积 |
@@ -97,7 +97,7 @@
 
 ## 个人技能（skills/）：为什么在仓库里、怎么接的
 
-DSH 原生的技能默认在用户全局 `~/.dsh/skills`、项目 `.dsh/skills` 等位置；那些不在人格仓库里，换设备 / 整仓迁移不会跟着走。我们把 `<dataDir>/skills/` 注册成 DSH skills 服务的一个 provider：
+DSH 原生的技能默认在用户全局 `~/.dsh/skills`、项目 `.dsh/skills` 等位置；那些不在格·记忆仓库里，换设备 / 整仓迁移不会跟着走。我们把 `<dataDir>/skills/` 注册成 DSH skills 服务的一个 provider：
 
 - **不复制、不符号链接、不另存一份**：DSH 的 skills 注册表本来就可以挂多个 provider（它自己的 `skill-filesystem` 也是这么挂的）。我们通过可选的 `ctx.inject(['skills'])` 调 `ctx.skills.registerProvider(control => createRepoSkillProvider(...))`，和官方 provider 并列；宿主没有 skills 服务、旧版 DSH 或注册失败时只 warn，其余功能照常。
 - **Provider 名与优先级**：`name = 'personality-repo'`，`source = 'personality-repo'`，`rank = 300`（与官方 custom 目录同级；项目级 100/200 优先，用户全局 400/500 靠后）。同层重名由 DSH 注册表判冲突。
@@ -124,7 +124,7 @@ DSH 原生的技能默认在用户全局 `~/.dsh/skills`、项目 `.dsh/skills` 
 
 ## 自定义路径的行为
 
-- 入口：DSH 主界面左侧「插件」正下方的「人格记忆」→ 日记与同步 → 存储仓库（配置键 `dataDir`）。
+- 入口：DSH 主界面左侧「插件」正下方的「格·记忆」→ 日记与同步 → 存储仓库（配置键 `dataDir`）。
 - 展开：`~`、`$VAR`、`${VAR}`、`%VAR%`。只展开路径开头的 `~`；未知变量原样保留。
 - 空白（或非字符串）回退默认 `~/.personality`；环境变量 `DSH_PERSONALITY_DIR` 优先级最高，会盖过界面里保存的值（临时切换 / 测试用）。
 - 保存时 `validateDataDir`（`src/settings.js`）会先展开、尝试创建目录、确认它是目录；指向已有文件或无法创建时返回 400 并说明原因，**不写配置**。

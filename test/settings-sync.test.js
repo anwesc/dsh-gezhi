@@ -18,7 +18,7 @@ const readmeKeys = () => {
   // 只看「配置」那一节的表：心情、工具、事件那几张表不是可配项
   const text = read('README.md')
   const from = text.indexOf('## 配置')
-  const to = text.indexOf('## 人格记忆')
+  const to = text.indexOf('## 格·记忆')
   const section = from >= 0 && to > from ? text.slice(from, to) : ''
   return new Set([...section.matchAll(/^\| `([\w.]+)` \|/gm)].map((match) => match[1]))
 }

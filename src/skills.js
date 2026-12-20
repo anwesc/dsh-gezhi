@@ -1,5 +1,5 @@
 /**
- * 个人技能（<dataDir>/skills）：把「说明书」放进人格仓库，跟着整仓迁移。
+ * 个人技能（<dataDir>/skills）：把「说明书」放进格·记忆仓库，跟着整仓迁移。
  *
  * 技能不是记忆：它不写 journal、不进 state/向量，也不走 persona_* 工具。
  * 这里只做一件事：把仓库里的 SKILL.md / <name>.md 注册成 DSH skills 服务的一个

@@ -238,7 +238,7 @@ test('称呼以配置为准：seed 注入与 PROFILE 用 userName，空时回退
   assert.equal(personaName(seed.state, '阿鱼'), '阿鱼')
   assert.equal(personaName(seed.state, ''), '大肥鱼')
   const injected = buildInjection(seed.state, at('2026-11-01T11:00:00+08:00').getTime(), { userName: '阿明', name: '阿鱼' })
-  assert.match(injected, /【人格】你叫阿鱼。你称呼对方为「阿明」。/)
+  assert.match(injected, /【格·记忆】你叫阿鱼。你称呼对方为「阿明」。/)
 })
 
 test('reset all 把观察一起清掉，回到出生前', () => {

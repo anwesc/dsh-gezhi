@@ -99,7 +99,7 @@ export function isActive(page) {
 }
 
 /**
- * 这条记忆记的是谁：'self'=我自己（人格记忆），'user'=对老大的观察（用户模型）。
+ * 这条记忆记的是谁：'self'=我自己（格·记忆），'user'=对老大的观察（用户模型）。
  * 旧事件没有这个字段，一律按 self 处理。
  */
 export function subjectOf(page) {
@@ -167,7 +167,7 @@ function lineFor(page, cfg) {
 /**
  * 挑这一轮要注入的记忆目录。
  * 命中页的邻居也算「沾边」：分数减半补进来，但强度低于 hideBelow 的仍然不复活。
- * options.subject = 'self' | 'user' 时只挑这一边（人格记忆与用户模型分开注入）。
+ * options.subject = 'self' | 'user' 时只挑这一边（格·记忆与用户模型分开注入）。
  * @returns {{text:string, selected:Array<{path:string, via:'fixed'|'strong'|'hit', linked?:boolean}>, lines:string[]}}
  */
 /**

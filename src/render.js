@@ -141,7 +141,7 @@ export function renderProfile(state, nowMs = Date.now(), options = {}) {
 
 /**
  * 用户模型单独一份：可读、可删、可直接拷走。
- * 只收 subject=user 的页；人格记忆一条都不混进来。
+ * 只收 subject=user 的页；格·记忆中的自我一页也不混进来。
  */
 export function renderUserModel(state, nowMs = Date.now(), options = {}) {
   const pages = Object.values(state?.pages ?? {})
@@ -151,7 +151,7 @@ export function renderUserModel(state, nowMs = Date.now(), options = {}) {
   const observed = observationList(state)
   const lines = []
   lines.push(`# 关于${userCall(state, options.userName)}（用户模型）`, '')
-  lines.push('> 人格从对话里攒下的观察，可以单独拿走。')
+  lines.push('> 格从对话里攒下的观察，可以单独拿走。')
   lines.push('> 观察不是他的自我描述；删掉之后重放 journal 仍会重新生成。')
   lines.push(`> 生成于 ${fmtTime(localIso(new Date(nowMs)))} · 勿手改`, '')
   if (!pages.length && !observed.length) {

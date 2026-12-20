@@ -96,7 +96,7 @@ export function gateConfig(cfg) {
   }
 }
 
-/** 注入用的常驻准则：self（人格记忆）与 user（用户模型）各一套。 */
+/** 注入用的常驻准则：self（格·记忆）与 user（用户模型）各一套。 */
 export function gateGuide(subject = 'self') {
   if (subject === 'user') {
     return '怎么观察：证据是原话，不是印象——抄不出来就不记；只见过一次别当规律。'

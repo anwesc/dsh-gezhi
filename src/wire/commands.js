@@ -11,7 +11,7 @@ export function registerCommands({ ctx, cfg, sessionGate, sessionCwd }) {
     const register = () =>
       cmdCtx.commands?.register?.({
         name: 'personality',
-        description: '人格：本会话的主动开口开关（/personality proactive on|off|status）',
+        description: '格·记忆：本会话的主动开口开关（/personality proactive on|off|status）',
         handler: ({ agent, rawInput } = {}) => {
           try {
             const id = agent?.id

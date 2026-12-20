@@ -78,7 +78,7 @@ test('prompt 预览：按当前配置渲染人格块和用户模型块，并包�
   const state = activeState()
   const preview = buildPromptPreview({ cfg: cfg('回答先给结论。'), state, now: T0.getTime() })
   assert.match(preview.persona, /【用户补充】\n回答先给结论。/)
-  assert.match(preview.persona, /【人格】你叫阿鱼/)
+  assert.match(preview.persona, /【格·记忆】你叫阿鱼/)
   assert.match(preview.user, /喜欢先听结论/)
   assert.equal(preview.generatedAt, T0.toISOString())
   const blank = buildPromptPreview({ cfg: cfg(''), state, now: T0.getTime() })

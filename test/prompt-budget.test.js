@@ -61,7 +61,7 @@ test('注入预算：明细与文本一致，预算只算人格块，用户补�
   assert.equal(parts.find((part) => part.key === 'memory').text, options.memory)
   assert.equal(parts.find((part) => part.key === 'memory').keptText, options.memory)
   assert.equal(parts.find((part) => part.key === 'memory').keptChars, options.memory.length)
-  assert.equal(parts.find((part) => part.key === 'core').label, '底线与人格')
+  assert.equal(parts.find((part) => part.key === 'core').label, '底线与格')
   assert.ok(parts.find((part) => part.key === 'core').text.includes('不确定就说不确定'))
   assert.ok(parts.find((part) => part.key === 'core').keptText.includes('不确定就说不确定'))
   assert.equal(parts.find((part) => part.key === 'episode').kept, true)

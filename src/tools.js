@@ -112,13 +112,13 @@ export function registerPersonaTools(ctx, defineTool, rt) {
 
   tools.push(defineTool({
     name: 'persona_state',
-    description: '查看当前人格状态：名字、六轴性格、此刻心情、相处轮次与亲密度。用户问"你现在什么状态/什么心情"，或你要校准语气时调用。',
+    description: '查看当前格·记忆状态：名字、六轴性格、此刻心情、相处轮次与亲密度。用户问"你现在什么状态/什么心情"，或你要校准语气时调用。',
     parameters: {},
     output: TEXT_OUTPUT,
     execute() {
       const { state } = rt.refresh()
       if (state.phase === 'seed') {
-        return Promise.resolve('还没有出生：没有人格数据，也没有名字。先自然地问问用户希望怎么称呼你。')
+        return Promise.resolve('还没有出生：没有格·记忆数据，也没有名字。先自然地问问用户希望怎么称呼你。')
       }
       const pinned = AXES.filter((axis) => state.traits[axis].pinned).map((axis) => AXIS_LABELS[axis])
       const bond = state.bond ?? { level: 0, rift: null }
@@ -142,7 +142,7 @@ export function registerPersonaTools(ctx, defineTool, rt) {
 
   tools.push(defineTool({
     name: 'persona_seed',
-    description: '人格出生：记下名字、性别、对用户的称呼。用户已经明确告诉你这些之后调用一次；之后不要再调用。',
+    description: '格·记忆出生：记下名字、性别、对用户的称呼。用户已经明确告诉你这些之后调用一次；之后不要再调用。',
     parameters: {
       name: { type: 'string', required: true, description: '用户给你起的名字' },
       gender: { type: 'string', description: '性别或性别气质（可空）' },
@@ -152,7 +152,7 @@ export function registerPersonaTools(ctx, defineTool, rt) {
     execute(args) {
       const { state } = rt.refresh()
       if (state.phase !== 'seed') {
-        return Promise.resolve(`已经出生过了，名字是「${personaName(state, rt.getConfig?.()?.name) || state.profile?.name}」。如需改名，请用户在 DSH 主界面左侧「插件」正下方的「人格记忆」里修改，无需重置。`)
+        return Promise.resolve(`已经出生过了，名字是「${personaName(state, rt.getConfig?.()?.name) || state.profile?.name}」。如需改名，请用户在 DSH 主界面左侧「插件」正下方的「格·记忆」里修改，无需重置。`)
       }
       const name = String(args?.name ?? '').trim()
       if (!name) return Promise.resolve('name 不能为空。')
@@ -278,7 +278,7 @@ export function registerPersonaTools(ctx, defineTool, rt) {
       }
       const existed = Boolean(state.pages[path])
       if (existed && subjectOf(state.pages[path]) !== subject) {
-        const side = subjectOf(state.pages[path]) === 'user' ? '对用户的观察' : '人格记忆'
+        const side = subjectOf(state.pages[path]) === 'user' ? '对用户的观察' : '格·记忆'
         return Promise.resolve(`没有记：${path} 已经是${side}，不能直接换边。要记另一边请换一个 path。`)
       }
       const level = Number(args?.salience)
@@ -320,7 +320,7 @@ export function registerPersonaTools(ctx, defineTool, rt) {
 
   tools.push(defineTool({
     name: 'persona_observe',
-    description: `记一条「对用户的观察」进用户模型：他反复出现的习惯、偏好、作息、情绪模式。这不是人格记忆，不进我自己的叙事，也不该写成"他就是这样的人"。必须带 evidence——用户原话里逐字抄的一小段；最近对话里找不到原话就不要记，宁可这次空着。同一个 key 再记会覆盖旧值（key 要稳定，如「作息」「口味」「沟通习惯」）。`,
+    description: `记一条「对用户的观察」进用户模型：他反复出现的习惯、偏好、作息、情绪模式。这不是格对自己的记忆，不进我自己的叙事，也不该写成"他就是这样的人"。必须带 evidence——用户原话里逐字抄的一小段；最近对话里找不到原话就不要记，宁可这次空着。同一个 key 再记会覆盖旧值（key 要稳定，如「作息」「口味」「沟通习惯」）。`,
     parameters: {
       key: { type: 'string', required: true, description: `稳定的短标签，≤${OBSERVATION.maxKeyChars} 字，如 作息、口味、沟通习惯` },
       value: { type: 'string', required: true, description: `一句话观察，≤${OBSERVATION.maxValueChars} 字` },
@@ -484,7 +484,7 @@ export function registerPersonaTools(ctx, defineTool, rt) {
 
   tools.push(defineTool({
     name: 'persona_export',
-    description: '导出当前人格与记忆：markdown 给人看，另打一个 zip（含 journal、state、PROFILE、USER）方便整个拿走或换机导入。返回文件路径。',
+    description: '导出当前格·记忆：markdown 给人看，另打一个 zip（含 journal、state、PROFILE、USER）方便整个拿走或换机导入。返回文件路径。',
     parameters: {},
     output: TEXT_OUTPUT,
     execute() {

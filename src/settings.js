@@ -380,7 +380,7 @@ export function installSettingsApi(
       return sendJson(response, result.error ? 400 : 200, result)
     } catch (error) {
       log?.warn?.(`[personality] 改名失败：${error.message}`)
-      return sendJson(response, 500, { error: '改名失败，请检查人格日志是否可写。' })
+      return sendJson(response, 500, { error: '改名失败，请检查格·记忆日志是否可写。' })
     }
   }
 

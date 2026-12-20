@@ -1,10 +1,10 @@
 {
-  "name": "dsh-personality",
-  "version": "0.4.0",
-  "repository": { "type": "git", "url": "git+https://github.com/anwesc/dsh-personality.git" },
-  "homepage": "https://github.com/anwesc/dsh-personality#readme",
-  "bugs": { "url": "https://github.com/anwesc/dsh-personality/issues" },
-  "description": "人格（Personality）：事件溯源的人格插件——性格随长期交互缓慢变化，关系有台阶也有疙瘩，心情每轮浮动并影响表达。",
+  "name": "dsh-gezhi",
+  "version": "0.5.0",
+  "repository": { "type": "git", "url": "git+https://github.com/anwesc/dsh-gezhi.git" },
+  "homepage": "https://github.com/anwesc/dsh-gezhi#readme",
+  "bugs": { "url": "https://github.com/anwesc/dsh-gezhi/issues" },
+  "description": "格·记忆（Ge · Memory）：事件溯源的人格与记忆插件——性格随长期交互缓慢变化，关系有台阶也有疙瘩，心情每轮浮动并影响表达。",
   "license": "MIT",
   "publishConfig": {
     "access": "public",
@@ -40,7 +40,8 @@
     "deepseek-harness",
     "cordis",
     "persona",
-    "memory"
+    "memory",
+    "gezhi"
   ],
   "dsh": {
     "manifestVersion": 1,

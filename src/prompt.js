@@ -18,7 +18,7 @@ const ORDER = 130
 export const CUSTOM_MAX_CHARS = 500
 
 /**
- * 用户补充块：接在人格块最后，按自己的上限裁剪，不参与 fitBlocks 的优先级淘汰。
+ * 用户补充块：接在格·记忆块最后，按自己的上限裁剪，不参与 fitBlocks 的优先级淘汰。
  * 这样把 maxChars 调小也不会把用户亲手写的补充先丢掉。
  */
 function customBody(custom) {
@@ -49,8 +49,8 @@ export function describeTraits(traits) {
 
 export function seedInjection(options = {}) {
   return [
-    '【人格】你还没有名字。',
-    `这是第一次和${userCall(null, options.userName)}相处：自然一点，别搞仪式感，也别自称"AI 助手人格模块"。`,
+    '【格·记忆】你还没有名字。',
+    `这是第一次和${userCall(null, options.userName)}相处：自然一点，别搞仪式感，也别自称"AI 助手格·记忆模块"。`,
     '找机会问一句：希望怎么称呼你、你该怎么称呼他。拿到回答后调用 persona_seed 落地（name 必填，gender 和 user_call 可空），之后就不用再问了。',
     '在那之前，用"我"说话即可，不要给自己编名字。',
   ].join('\n')
@@ -67,7 +67,7 @@ const PRIORITY = { floor: 0, core: 1, style: 2, memory: 3, context: 4, hint: 5 }
 
 /** 给设置页的预算明细用的段名。 */
 export const INJECTION_PART_LABELS = {
-  core: '底线与人格',
+  core: '底线与格',
   style: '说话方式',
   memory: '记忆索引',
   recall: '历史召回',
@@ -80,7 +80,7 @@ export const INJECTION_PART_LABELS = {
 
 /**
  * 按预算裁剪：先丢提醒，再丢情节，再丢记忆与召回，再一条条丢说话方式，最后才硬截。
- * 硬截只发生在「底线 + 人格」都塞不下的时候，正常配置到不了这里。
+ * 硬截只发生在「底线 + 格」都塞不下的时候，正常配置到不了这里。
  */
 function packBlocks(blocks, cap) {
   const join = (list) => list.map((block) => block.text).join('\n')
@@ -119,7 +119,7 @@ export function buildInjectionWithBudget(state, nowMs = Date.now(), options = {}
   const blocks = []
   const push = (text, priority, key) => blocks.push({ text, priority, key })
 
-  push(`【人格】你叫${name}。${call}`, PRIORITY.core, 'core')
+  push(`【格·记忆】你叫${name}。${call}`, PRIORITY.core, 'core')
   push(`性格：${describeTraits(state.traits)}（亲密度 ${state.intimacy.toFixed(2)}，已聊 ${state.stats?.userTurns ?? 0} 轮）。`, PRIORITY.core, 'core')
   const bond = state.bond ?? { level: 0, rift: null }
   const riftLevel = bond.rift ? riftLevelLabel(bond.rift.heat) : null
@@ -194,7 +194,7 @@ export function buildInjection(state, nowMs = Date.now(), options = {}) {
 
 /**
  * 用户模型块：关于老大的观察，单独一段、单独预算。
- * 只喂「通常怎样」，不进人格叙事；并要求模型别拿它编共鸣。
+ * 只喂「通常怎样」，不进格的叙事；并要求模型别拿它编共鸣。
  */
 export function buildUserInjection(state, options = {}) {
   if (!state || state.phase === 'seed') return ''
