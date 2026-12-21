@@ -2,7 +2,7 @@
 
 [awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin) 是插件市场条目的数据源；规则以仓库里的 [contributing.md](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/blob/main/contributing.md) 为准。**一个 PR 只新增一个数据文件**，README 由 `data/plugins/*.yml` 生成，不用手工改。
 
-## 提交前核对（2026-12-20，已核对）
+## 提交前核对（2026-12-21，已核对）
 
 | 项 | 状态 |
 | --- | --- |
@@ -10,7 +10,7 @@
 | `package.json` 有 `dsh.bundle`（`cordis.patch.yml`）和真实可用代码 | ✅ 有完整测试套件 |
 | `package.json` 的 `repository.url` 指向本仓库 | ✅ |
 | 仓库有 `dsh-plugin` topic | ✅ 已打 `dsh-plugin`（另有 `dsh`、`deepseek-harness`、`memory`、`persona`） |
-| npm 上已有 `dsh-gezhi` | ✅ `npm view dsh-gezhi version` 为 `0.5.2`，与 `latest` 一致且 tarball 可下载；市场 PR 前再复核一次（npm 发布是推荐项，不是收录硬门槛，但条目有 npm 才完整） |
+| npm 上已有 `dsh-gezhi` | ✅ `npm view dsh-gezhi version` 为 `0.6.0`，与 `latest` 一致且 tarball 可下载（npm 发布是推荐项，不是收录硬门槛，但条目有 npm 才完整） |
 | 工具数量 | ✅ `src/tools.js` 注册 14 个 `persona_*` 工具，`test/plugin.test.js` 按 14 个断言（PR 正文不要写旧的 11 个） |
 | 本地过一遍条目校验 | ✅ 用 `generate-readme.mjs` 在本地校验 `anwesc__dsh-gezhi.yml` 通过；列表里无重复条目 |
 | `icon` 字段 | 不写。仓库只有 `icon.svg`，列表的 `icon` 只收 GitHub 托管的位图；缺省用 GitHub 头像 |
@@ -24,8 +24,8 @@ url: https://github.com/anwesc/dsh-gezhi
 name: anwesc/dsh-gezhi
 category: identity
 description:
-  en: "Event-sourced Ge · Memory plugin: a personality, mood and relationship stages grow slowly from long-term conversation and shape how the model talks, with persona memory that can be recalled, organized and synced through git."
-  zh: 事件溯源的人格与记忆插件「格·记忆」：性格、心情与关系台阶随长期对话缓慢变化并影响表达；格·记忆支持召回、整理，并可经 git 同步。
+  en: "An event-sourced persona and memory plugin: six personality axes, mood, and relationship stages evolve through long-term conversation and shape how the model talks, while persona memory can be recalled, organized, and synced through git."
+  zh: "事件溯源的人格与记忆插件「格·记忆」：六项性格轴、心情与关系台阶随长期对话演变并影响表达；人格记忆支持召回、整理，并可经 git 同步。"
 ```
 
 - `category` 选 `identity`（人格/身份；`memory` 也相关，但主角是「格·记忆」）。
@@ -36,14 +36,16 @@ description:
 
 标题：`Add anwesc/dsh-gezhi`
 
+已提交：<https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/25241>（2026-12-21，仅新增 `data/plugins/anwesc__dsh-gezhi.yml` 一个文件；`generate-readme.mjs` 本地校验通过，16706 条）。
+
 正文（勾选框对应上面核对过、完成后的状态）：
 
 ```markdown
 Adds Ge · Memory (`dsh-gezhi`), an event-sourced persona and memory plugin for DSH.
 
-- Six personality axes evolve only from evidenced, rate-limited events; mood, relationship stages and mends affect tone and prompt context.
-- Persona memory (page / recall / fold / forget / user model) is an append-only journal that can be replayed, rendered into PROFILE.md / USER.md, and synced through git.
-- Settings UI under the plugin slot, 14 `persona_*` tools, npm package [dsh-gezhi](https://www.npmjs.com/package/dsh-gezhi).
+- Six personality axes, mood, and relationship stages evolve through conversation and feed into the prompt tone.
+- Persona memory (remember / recall / digest / forget / user model) is an append-only journal projected into PROFILE.md / USER.md and synced through git.
+- Settings UI in the left sidebar, 14 `persona_*` tools, npm package [dsh-gezhi](https://www.npmjs.com/package/dsh-gezhi).
 
 - [x] I added **one file** at `data/plugins/anwesc__dsh-gezhi.yml` — that single file is the whole submission. The READMEs are regenerated on `main` after merge: don't edit them by hand, and you don't need to commit them either
 - [x] My repo's `package.json` declares **`dsh.bundle`** (not just `dsh.client`)
