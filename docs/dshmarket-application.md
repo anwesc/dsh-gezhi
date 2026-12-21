@@ -38,6 +38,8 @@ description:
 
 已提交：<https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/25241>（2026-12-21，仅新增 `data/plugins/anwesc__dsh-gezhi.yml` 一个文件；`generate-readme.mjs` 本地校验通过，16706 条）。
 
+> 2026-12-22 更新：该 PR 已于北京时间 00:05 关闭、未合并，无评论或评审，`PR check` 通过。关闭原因是它的 head fork `anwesc/awesome-dsh-plugin` 已被删除（GitHub 会自动关闭来自已删 fork 的 PR）。重新提交需重新 fork 并推送条目分支后再开 PR；条目尚未进入上游 `main`。
+
 正文（勾选框对应上面核对过、完成后的状态）：
 
 ```markdown
