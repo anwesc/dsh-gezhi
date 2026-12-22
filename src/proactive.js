@@ -5,7 +5,7 @@
  * 1. 每个 root agent 挂一个守卫：`agent.ctx.on('agent/turn-stopping')` + 轮询（完全空闲的
  *    agent 不再产生 turn 事件，光靠事件会永远等不到）；
  * 2. 发消息前过几道闸：agent 还活着、idle、inbox 没有排队的下一步、用户真的说过话、
- *    只对「最近在说话的那个会话」开口、每次会话有上限、两次之间有随机间隔；
+ *    只对「最近在说话的那个会话」开口、当地时间的启用时段、每次会话有上限、两次之间有随机间隔；
  * 3. 跨插件礼貌锁：抢 `<dshHome>/proactive-cooldown.json`，别的主动插件刚说完话就让一让。
  *
  * 内容只用已有记忆：挑一条强度够、还没被主动提过的页；挑不出来就不说话。
@@ -18,10 +18,12 @@ import { isVisible, strengthOf, subjectOf } from './memory.js'
 
 export const PROACTIVE = {
   /** 两次主动开口之间的随机间隔（分钟） */
-  minMinutes: 40,
+  minMinutes: 60,
   maxMinutes: 120,
-  /** 一次会话最多主动开口几次 */
-  maxPerSession: 2,
+  /** 一次会话最多主动开口几次；0 = 不限，只受间隔和时段约束 */
+  maxPerSession: 0,
+  /** 只在当地时间的这些时段里主动开口；空 = 全天，格式 HH:MM-HH:MM，可多段、可跨午夜 */
+  timeWindow: '09:00-23:00',
   /** 主动消息的共享冷却（秒），别的插件刚说过话就等下一轮 */
   cooldownSeconds: 180,
   /** 轮询间隔：idle 的 agent 不会产生 turn 事件 */
@@ -30,6 +32,54 @@ export const PROACTIVE = {
   minStrength: 0.35,
   /** 主动提过之后至少隔多少天再提同一条 */
   rementionDays: 14,
+}
+
+function parseClockPoint(text) {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(text)
+  if (!match) return null
+  const hours = Number(match[1])
+  const minutes = Number(match[2])
+  if (hours > 23 || minutes > 59) return null
+  return hours * 60 + minutes
+}
+
+function formatClockPoint(totalMinutes) {
+  const hours = String(Math.floor(totalMinutes / 60)).padStart(2, '0')
+  const minutes = String(totalMinutes % 60).padStart(2, '0')
+  return `${hours}:${minutes}`
+}
+
+/**
+ * 解析「启用时段」：空 = 全天；否则若干 HH:MM-HH:MM，逗号/分号分隔，可跨午夜。
+ * 返回 { ok, value, windows, error? }；value 是补零后的规范写法。
+ */
+export function parseTimeWindow(value) {
+  const raw = String(value ?? '').trim()
+  if (!raw) return { ok: true, value: '', windows: [] }
+  const windows = []
+  const normalized = []
+  for (const part of raw.split(/[,，;；\n]+/).map((item) => item.trim()).filter(Boolean)) {
+    const pieces = part.split(/\s*[-~～–—]\s*/)
+    const start = pieces.length === 2 ? parseClockPoint(pieces[0]) : null
+    const end = pieces.length === 2 ? parseClockPoint(pieces[1]) : null
+    if (start === null || end === null) {
+      return { ok: false, error: `时段「${part}」格式不对，要写成 HH:MM-HH:MM` }
+    }
+    windows.push({ start, end })
+    normalized.push(`${formatClockPoint(start)}-${formatClockPoint(end)}`)
+  }
+  return { ok: true, windows, value: normalized.join(',') }
+}
+
+/** 当地时间的分钟是否落在启用时段里；空 = 全天，结束时刻不含，跨午夜按「或」判断。 */
+export function isWithinTimeWindow(value, nowMs = Date.now()) {
+  const parsed = parseTimeWindow(value)
+  if (!parsed.ok) return false
+  if (!parsed.windows.length) return true
+  const date = new Date(nowMs)
+  const minute = date.getHours() * 60 + date.getMinutes()
+  return parsed.windows.some(({ start, end }) =>
+    start === end || (start < end ? minute >= start && minute < end : minute >= start || minute < end))
 }
 
 export function randomIntervalMs(minMinutes, maxMinutes) {
@@ -190,6 +240,7 @@ export class ProactiveNudge {
     this.logger = options.logger
     this.lockPath = options.lockPath
     this.pollIntervalMs = options.pollIntervalMs ?? PROACTIVE.pollIntervalMs
+    this.now = options.now ?? (() => Date.now())
     this.sent = 0
     this.nextAt = 0
     this.disposed = false
@@ -237,6 +288,8 @@ export class ProactiveNudge {
     const config = { ...PROACTIVE, ...(this.readConfig() ?? {}) }
     if (config.enabled === false) return
     if (this.isEnabled && !this.isEnabled()) return
+    const now = this.now()
+    if (!isWithinTimeWindow(config.timeWindow, now)) return
     const maxPerSession = Number(config.maxPerSession ?? PROACTIVE.maxPerSession)
     if (Number.isFinite(maxPerSession) && maxPerSession > 0 && this.sent >= maxPerSession) return
     if (this.tracker && !this.tracker.shouldInject(this.agent.id)) return
@@ -244,7 +297,6 @@ export class ProactiveNudge {
     const inbox = this.agent.inbox
     if (inbox && Array.isArray(inbox.nextStep) && inbox.nextStep.length > 0) return
 
-    const now = Date.now()
     if (this.nextAt === 0) {
       // 第一个空闲点只校准节奏，不立刻开口
       this.nextAt = now + randomIntervalMs(config.minMinutes, config.maxMinutes)

@@ -9,11 +9,23 @@ import {
   ProactiveNudge,
   buildRecallMessage,
   claimProactiveLock,
+  isWithinTimeWindow,
+  parseTimeWindow,
   pickRecallPage,
 } from '../src/proactive.js'
+import { DEFAULT_CONFIG } from '../src/config.js'
 
 const at = (iso) => new Date(iso)
 const NOW = at('2026-11-10T12:00:00+08:00').getTime()
+
+test('主动开口默认值：60–120 分钟、不限次数、09:00–23:00', () => {
+  const value = DEFAULT_CONFIG.proactive
+  assert.equal(value.minMinutes, 60)
+  assert.equal(value.maxMinutes, 120)
+  assert.equal(value.maxPerSession, 0)
+  assert.equal(value.timeWindow, '09:00-23:00')
+  assert.equal(PROACTIVE.timeWindow, value.timeWindow)
+})
 
 function page(overrides = {}) {
   return {
@@ -107,6 +119,7 @@ function nudgeFor(agent, extra = {}) {
       minMinutes: 10,
       maxMinutes: 20,
       maxPerSession: 2,
+      timeWindow: '',
       cooldownSeconds: 0,
       minStrength: 0.1,
       ...extra.config,
@@ -131,6 +144,53 @@ test('ProactiveNudge：第一个空闲点只校准节奏，不立刻开口', () 
   nudge.onTurnStopped()
   assert.equal(sent.length, 0)
   assert.ok(nudge.nextAt > Date.now())
+  nudge.dispose()
+})
+
+test('parseTimeWindow：空=全天；补零规范化，支持多段、波浪线和 Unicode 横线', () => {
+  assert.deepEqual(parseTimeWindow(''), { ok: true, value: '', windows: [] })
+  assert.deepEqual(parseTimeWindow('  '), { ok: true, value: '', windows: [] })
+  assert.deepEqual(parseTimeWindow('9:00~12:30, 14:00-18:00'), {
+    ok: true,
+    value: '09:00-12:30,14:00-18:00',
+    windows: [{ start: 540, end: 750 }, { start: 840, end: 1080 }],
+  })
+  for (const bad of ['24:00-01:00', '09:60-10:00', '09:00', 'abc', '09:00-']) {
+    assert.equal(parseTimeWindow(bad).ok, false, bad)
+  }
+})
+
+test('isWithinTimeWindow：起含止不含，多段取并集，跨午夜看「或」，写错不放行', () => {
+  const local = (hours, minutes) => new Date(2026, 10, 10, hours, minutes, 0).getTime()
+  assert.equal(isWithinTimeWindow('', local(3, 0)), true)
+  assert.equal(isWithinTimeWindow('09:00-23:00', local(8, 59)), false)
+  assert.equal(isWithinTimeWindow('09:00-23:00', local(9, 0)), true)
+  assert.equal(isWithinTimeWindow('09:00-23:00', local(22, 59)), true)
+  assert.equal(isWithinTimeWindow('09:00-23:00', local(23, 0)), false)
+  assert.equal(isWithinTimeWindow('09:00-12:00, 14:00-18:00', local(13, 0)), false)
+  assert.equal(isWithinTimeWindow('09:00-12:00, 14:00-18:00', local(15, 0)), true)
+  assert.equal(isWithinTimeWindow('22:00-06:00', local(21, 59)), false)
+  assert.equal(isWithinTimeWindow('22:00-06:00', local(22, 0)), true)
+  assert.equal(isWithinTimeWindow('22:00-06:00', local(5, 59)), true)
+  assert.equal(isWithinTimeWindow('22:00-06:00', local(6, 0)), false)
+  assert.equal(isWithinTimeWindow('00:00-00:00', local(3, 0)), true)
+  assert.equal(isWithinTimeWindow('写错了', local(12, 0)), false)
+})
+
+test('ProactiveNudge：只在启用时段内开口，时段外不建立计时', () => {
+  const local = (hours, minutes) => new Date(2026, 10, 10, hours, minutes, 0).getTime()
+  let now = local(3, 0)
+  const { agent, sent } = fakeAgent()
+  const { nudge } = nudgeFor(agent, { now: () => now, config: { timeWindow: '09:00-23:00' } })
+  nudge.onTurnStopped()
+  assert.equal(sent.length, 0)
+  assert.equal(nudge.nextAt, 0, '时段外不校准节奏')
+  nudge.nextAt = now - 1
+  nudge.onTurnStopped()
+  assert.equal(sent.length, 0, '已到点但不在时段里也不开口')
+  now = local(9, 0)
+  nudge.onTurnStopped()
+  assert.equal(sent.length, 1, '进入时段且已到点就开口')
   nudge.dispose()
 })
 

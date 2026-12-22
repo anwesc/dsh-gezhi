@@ -283,6 +283,20 @@ test('settings: 数字不接受空值或布尔值，允许明确的零', () => {
   }
 })
 
+test('settings: 主动开口时段只接受 HH:MM-HH:MM，保存时补零规范化', () => {
+  const normalized = sanitizePatch({ proactive: { timeWindow: ' 9:00~12:00, 14:00-18:30 ' } })
+  assert.equal(normalized.ok, true)
+  assert.equal(normalized.patch.proactive.timeWindow, '09:00-12:00,14:00-18:30')
+  assert.deepEqual(sanitizePatch({ proactive: { timeWindow: '' } }),
+    { ok: true, patch: { proactive: { timeWindow: '' } } })
+  for (const bad of ['09:00', '24:00-01:00', '25:00-26:00', '09:60-10:00', 'abc', '09:00-10:00, bad']) {
+    const result = sanitizePatch({ proactive: { timeWindow: bad } })
+    assert.equal(result.ok, false, bad)
+    assert.match(result.error, /时段/)
+  }
+  assert.equal(sanitizePatch({ proactive: { timeWindow: 42 } }).ok, false)
+})
+
 test('settings: 保存再打开仍返回启动基线，重新挂载后更新基线', async () => {
   const file = tempFile({ journal: { git: false } })
   const cfg = { journal: { git: false } }

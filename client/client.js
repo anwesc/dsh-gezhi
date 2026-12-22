@@ -252,6 +252,7 @@ window.__ModuleLoader__.load({
         hint: '对话安静下来后，自己想起一件事说一句。宁缺毋滥，挑不出合适的就不说话。',
         rows: [
           { key: 'proactive.enabled', kind: 'switch', label: '允许主动开口', hint: '关掉后只在你说话时才回应' },
+          { key: 'proactive.timeWindow', kind: 'text', label: '启用时段', hint: '只在这些时段主动开口（本机时间）：HH:MM-HH:MM，多段用逗号隔开，可跨午夜；留空表示全天', placeholder: '09:00-23:00', validate: 'timeWindow' },
           { key: 'proactive.minMinutes', kind: 'number', label: '最短间隔', hint: '两次主动开口之间至少隔多久', unit: '分钟', min: 0, max: 1440, step: 5 },
           { key: 'proactive.maxMinutes', kind: 'number', label: '最长间隔', hint: '实际间隔在这两个值之间随机', unit: '分钟', min: 0, max: 1440, step: 5 },
           { key: 'proactive.maxPerSession', kind: 'number', label: '主动开口上限', hint: '一次会话最多主动几次；0 表示不限', unit: '次', min: 0, max: 50, step: 1 },
@@ -338,6 +339,21 @@ window.__ModuleLoader__.load({
 
     const invalidNumber = (value) => !String(value ?? '').trim() || !Number.isFinite(Number(value))
 
+    const validClockPoint = (text) => {
+      const match = /^(\d{1,2}):(\d{2})$/.exec(text)
+      return Boolean(match) && Number(match[1]) <= 23 && Number(match[2]) <= 59
+    }
+
+    /** 与宿主端 parseTimeWindow 同一口径：空=全天；否则 HH:MM-HH:MM，可多段。 */
+    const invalidTimeWindow = (value) => {
+      const raw = String(value ?? '').trim()
+      if (!raw) return false
+      return raw.split(/[,，;；\n]+/).map((item) => item.trim()).filter(Boolean).some((part) => {
+        const pieces = part.split(/\s*[-~～–—]\s*/)
+        return pieces.length !== 2 || !validClockPoint(pieces[0]) || !validClockPoint(pieces[1])
+      })
+    }
+
     /** 只把改动过的键拼成 patch：没动过的键不写进配置文件。 */
     function changesOf(base, draft) {
       const patch = {}
@@ -350,6 +366,10 @@ window.__ModuleLoader__.load({
         count += 1
         if (row.kind === 'number' && invalidNumber(value)) {
           error ||= `请为「${row.label}」填写有效数字`
+          continue
+        }
+        if (row.kind === 'text' && row.validate === 'timeWindow' && invalidTimeWindow(value)) {
+          error ||= `「${row.label}」格式不对：要写成 HH:MM-HH:MM，多段用逗号隔开`
           continue
         }
         writePath(patch, key, row.kind === 'number' ? Number(value) : value)
@@ -634,7 +654,9 @@ window.__ModuleLoader__.load({
 
     function Row({ row, value, onChange, compact = false, defaultValue }) {
       const id = `personality-${row.key.replace(/\./g, '-')}`
-      const invalid = row.kind === 'number' && invalidNumber(value)
+      const invalidNumberField = row.kind === 'number' && invalidNumber(value)
+      const invalidTimeWindowField = row.kind === 'text' && row.validate === 'timeWindow' && invalidTimeWindow(value)
+      const invalid = invalidNumberField || invalidTimeWindowField
       const unit = row.kind === 'number' && row.unit ? h('span', { style: S.unit }, row.unit) : null
       const control = row.kind === 'switch'
         ? h(Switch, { id, checked: Boolean(value), onChange })
@@ -685,7 +707,9 @@ window.__ModuleLoader__.load({
           )
         : null
 
-      const error = invalid ? h('span', { id: `${id}-error`, style: S.error }, '请填写有效数字') : null
+      const error = invalid
+        ? h('span', { id: `${id}-error`, style: S.error }, invalidTimeWindowField ? '要写成 HH:MM-HH:MM，多段用逗号隔开' : '请填写有效数字')
+        : null
       if (row.kind === 'text' || row.kind === 'textarea' || compact) {
         return h(
           'div',

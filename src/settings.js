@@ -15,6 +15,7 @@ import { dirname, join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 
 import { resolveDataDir } from './config.js'
+import { parseTimeWindow } from './proactive.js'
 import { parseTargetScope } from './scope.js'
 
 /** 可配项白名单：类型、范围、（是否）重启生效。没列在这里的键，设置页改不了。 */
@@ -76,6 +77,14 @@ export const EDITABLE = {
   'proactive.minMinutes': { type: 'number', min: 0, max: 1440 },
   'proactive.maxMinutes': { type: 'number', min: 0, max: 1440 },
   'proactive.maxPerSession': { type: 'number', min: 0, max: 50 },
+  'proactive.timeWindow': {
+    type: 'string',
+    maxLength: 200,
+    validate: (value) => {
+      const parsed = parseTimeWindow(value)
+      return parsed.ok ? { ok: true, value: parsed.value } : { ok: false, error: parsed.error }
+    },
+  },
   'proactive.cooldownSeconds': { type: 'number', min: 0, max: 3600 },
   'proactive.minStrength': { type: 'number', min: 0, max: 1 },
   'proactive.rementionDays': { type: 'number', min: 0, max: 365 },
@@ -172,6 +181,12 @@ export function sanitizePatch(patch) {
       if (typeof raw !== 'string') return { ok: false, error: `${key} 需要字符串` }
       const value = raw.trim()
       if (value.length > (rule.maxLength ?? 400)) return { ok: false, error: `${key} 太长` }
+      if (rule.validate) {
+        const checked = rule.validate(value)
+        if (!checked.ok) return { ok: false, error: `${key}：${checked.error}` }
+        writePath(nested, key, checked.value)
+        continue
+      }
       writePath(nested, key, value)
       continue
     }

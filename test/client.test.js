@@ -215,6 +215,31 @@ test('client: 空数字拦截整次保存，显式零可以保存', () => {
   assert.deepEqual(changesOf(base, { [key]: '0' }).patch, { proactive: { minMinutes: 0 } })
 })
 
+test('client: 主动开口启用时段可配，保存前拦截格式错误', () => {
+  const { changesOf, matchingGroups, Row } = loadClient().__test
+  const row = matchingGroups('').find(group => group.id === 'proactive').rows.find(item => item.key === 'proactive.timeWindow')
+  assert.ok(row, '启用时段应该在主动开口页签')
+  assert.equal(row.kind, 'text')
+  const key = 'proactive.timeWindow'
+  const base = { [key]: '' }
+  for (const bad of ['09:00', '24:00-01:00', 'abc', '09:00-10:00, bad']) {
+    const result = changesOf(base, { [key]: bad, debug: true })
+    assert.equal(result.patch, null, bad)
+    assert.equal(result.count, 2)
+    assert.match(result.error, /启用时段/)
+  }
+  assert.deepEqual(
+    changesOf(base, { [key]: '9:00~12:00, 14:00-18:00' }).patch,
+    { proactive: { timeWindow: '9:00~12:00, 14:00-18:00' } },
+  )
+  const view = Row({ row, value: 'bad', onChange() {} })
+  const input = view.children[1].children[0]
+  assert.equal(input.props['aria-invalid'], true)
+  assert.equal(input.props['aria-describedby'], 'personality-proactive-timeWindow-error')
+  assert.equal(view.children[2].props.id, 'personality-proactive-timeWindow-error')
+  assert.equal(Row({ row, value: '09:00-23:00', onChange() {} }).children[1].children[0].props['aria-invalid'], false)
+})
+
 test('client: 名片头像与插件的记忆星球图标一致', () => {
   const { PersonaCard } = loadClient().__test
   const avatar = PersonaCard({ status: { phase: 'seed' }, draftName: null }).children[0].children[0]

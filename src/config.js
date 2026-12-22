@@ -123,10 +123,12 @@ export const DEFAULT_CONFIG = {
   proactive: {
     enabled: true,
     /** 两次主动开口之间的随机间隔（分钟） */
-    minMinutes: 40,
+    minMinutes: 60,
     maxMinutes: 120,
-    /** 一次会话最多开口几次 */
-    maxPerSession: 2,
+    /** 一次会话最多开口几次；0 = 不限，只受间隔和时段约束 */
+    maxPerSession: 0,
+    /** 只在当地时间的这些时段里主动开口；空 = 全天，格式 HH:MM-HH:MM，可多段、可跨午夜 */
+    timeWindow: '09:00-23:00',
     /** 跨插件的共享冷却（秒）：别的插件刚说过话就让一让 */
     cooldownSeconds: 180,
     pollIntervalMs: 30_000,
