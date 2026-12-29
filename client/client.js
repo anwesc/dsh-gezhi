@@ -119,6 +119,7 @@ window.__ModuleLoader__.load({
           { key: 'journal.recordMessages', kind: 'switch', label: '记录对话内容', hint: '每条消息进 journal，供检索召回；敏感信息会过滤。关掉只留情绪和记忆事件', restart: true },
           { key: 'worklog.enabled', kind: 'switch', label: '工作记录', hint: '把一轮里改文件、跑命令这类动作自动汇总成当天的一条记忆（不记查询）', restart: true },
           { key: 'worklog.minActions', kind: 'number', label: '至少几步才记', hint: '少于这个数的当作查询或闲聊，不占记忆', unit: '步', min: 1, max: 12, step: 1 },
+          { key: 'worklog.digestRetainDays', kind: 'number', label: '工作记录摘要保留天数', hint: '超期的「工作记录」整理页自动归档（软删，原文留在事件流）；0 表示不按时间归档', unit: '天', min: 0, max: 3650, step: 5 },
           { key: 'episode.enabled', kind: 'switch', label: '情节', hint: '把连续的一段对话归纳成一条摘要（切段看间隔和话题），只存摘要不存全文', restart: true },
           { key: 'episode.gapMinutes', kind: 'number', label: '隔多久算另一段', hint: '相邻两条消息超过这个间隔就封上一段', unit: '分钟', min: 1, max: 240, step: 1 },
           { key: 'journal.pullTimeoutMs', kind: 'number', label: '同步超时', hint: 'git 拉取最多等多久', unit: '毫秒', min: 1000, max: 300000, step: 1000, advanced: true },
@@ -160,6 +161,8 @@ window.__ModuleLoader__.load({
           { key: 'userReview.enabled', kind: 'switch', label: '自动整理观察', hint: '开着才会按轮次/空闲自动跑；关掉后仍可在「用户模型」页签的「关于你」卡片里手动点「整理一次」' },
           { key: 'userReview.everyTurns', kind: 'number', label: '每多少轮', hint: '距上次整理又聊了这么多轮就整理一次；0 表示不按轮次', unit: '轮', min: 0, max: 500, step: 1 },
           { key: 'userReview.idleMinutes', kind: 'number', label: '空闲多久后', hint: '对话安静这么久后整理一次；0 表示不按空闲', unit: '分钟', min: 0, max: 1440, step: 1 },
+          { key: 'userReview.pruneEnabled', kind: 'switch', label: '自动清理观察', hint: '整理后顺手清掉重复和长期没有新原话支持的低置信度观察；较确定的不动，删除留事件可重放' },
+          { key: 'userReview.pruneStaleDays', kind: 'number', label: '低置信度保留天数', hint: '低置信度观察多久没有新原话支持就清理；0 表示不按时间清理', unit: '天', min: 0, max: 3650, step: 1 },
         ],
       },
       {
@@ -1272,6 +1275,7 @@ window.__ModuleLoader__.load({
       const [draftPaths, setDraftPaths] = React.useState([])
       const [saving, setSaving] = React.useState(false)
       const [confirming, setConfirming] = React.useState('')
+      const [indexOpen, setIndexOpen] = React.useState(true)
 
       const loadView = React.useCallback(async () => {
         setLoading(true)
@@ -1629,8 +1633,24 @@ window.__ModuleLoader__.load({
                   h(
                     'div',
                     { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
-                    h('span', { style: { fontSize: 12.5, fontWeight: 600 } }, '记忆索引'),
-                    h('span', { style: S.rowHint }, '每轮只注入「全局 + 当前工作区」，各自一份字数预算；可「自选」替换自动索引，也可只「整理」一个范围。'),
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        onClick: () => setIndexOpen((value) => !value),
+                        'aria-expanded': indexOpen,
+                        'aria-controls': 'dsh-gezhi-memory-index',
+                        title: indexOpen ? '收起记忆索引' : '展开记忆索引',
+                        style: { ...S.cardHeader, padding: 0, width: 'auto', flex: '1 1 240px', gap: 8 },
+                      },
+                      h('span', { style: { ...S.caret, ...(indexOpen ? S.caretOpen : null) }, 'aria-hidden': 'true' }, '▶'),
+                      h(
+                        'span',
+                        { style: S.cardText },
+                        h('span', { style: { fontSize: 12.5, fontWeight: 600 } }, '记忆索引'),
+                        h('span', { style: S.rowHint }, '每轮只注入「全局 + 当前工作区」，各自一份字数预算；可「自选」替换自动索引，也可只「整理」一个范围。'),
+                      ),
+                    ),
                     h('span', { style: { flex: '1 1 auto' } }),
                     h(
                       'button',
@@ -1643,17 +1663,26 @@ window.__ModuleLoader__.load({
                       loading ? '读取中…' : '刷新索引',
                     ),
                   ),
-                  viewError ? h('p', { style: S.error }, `读不到记忆索引：${viewError}`) : null,
-                  view
+                  indexOpen
                     ? h(
-                        'span',
-                        { style: { ...S.rowHint, color: INK_3 } },
-                        `共 ${total.scopes ?? scopes.length} 个范围 · ${total.pages ?? 0} 页 · 已进索引 ${total.lines ?? 0} 行 · ${total.candidates ?? 0} 条够格${total.omitted ? ` · ${total.omitted} 条排队` : ''}`,
+                        'div',
+                        {
+                          id: 'dsh-gezhi-memory-index',
+                          style: { display: 'flex', flexDirection: 'column', gap: 8 },
+                        },
+                        viewError ? h('p', { style: S.error }, `读不到记忆索引：${viewError}`) : null,
+                        view
+                          ? h(
+                              'span',
+                              { style: { ...S.rowHint, color: INK_3 } },
+                              `共 ${total.scopes ?? scopes.length} 个范围 · ${total.pages ?? 0} 页 · 已进索引 ${total.lines ?? 0} 行 · ${total.candidates ?? 0} 条够格${total.omitted ? ` · ${total.omitted} 条排队` : ''}`,
+                            )
+                          : null,
+                        notice ? h('p', { style: S.notice, role: 'status' }, notice) : null,
+                        actionError ? h('p', { style: S.error }, `操作失败：${actionError}`) : null,
+                        ...scopes.map(scopeRow),
                       )
                     : null,
-                  notice ? h('p', { style: S.notice, role: 'status' }, notice) : null,
-                  actionError ? h('p', { style: S.error }, `操作失败：${actionError}`) : null,
-                  ...scopes.map(scopeRow),
                 ),
 
                 ...(health.checks ?? []).map((check) => h(

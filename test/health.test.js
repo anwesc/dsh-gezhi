@@ -89,3 +89,62 @@ test('health: 索引预算按每个工作区各算各的，不把所有工作区
   assert.match(index.detail, /2 条在排队/)
   assert.match(index.detail, /2 个工作区/)
 })
+
+test('health: 整理页只数可见的折叠页，已忘掉的不算进分子', () => {
+  const events = []
+  for (const path of ['n1', 'n2']) {
+    events.push(makeEvent('page', 'dev', page(path, {
+      links: [path === 'n1' ? 'n2' : 'n1'], salience: 1,
+    }), at('2026-10-30T10:00:00+08:00')))
+  }
+  for (const path of ['s1', 's2', 's3', 's4']) {
+    events.push(makeEvent('page', 'dev', page(path, { salience: 2 }), at('2026-10-20T10:00:00+08:00')))
+  }
+  events.push(makeEvent('fold', 'dev', {
+    into: 'digest/old', from: ['s1', 's2'], title: '旧摘要', content: '- 旧摘要', source: 'rule',
+  }, at('2026-10-25T10:00:00+08:00')))
+  events.push(makeEvent('forget', 'dev', { path: 'digest/old', why: '测试' }, at('2026-10-26T10:00:00+08:00')))
+  events.push(makeEvent('fold', 'dev', {
+    into: 'digest/live', from: ['s3', 's4'], title: '在册摘要', content: '- 在册摘要', source: 'rule',
+  }, at('2026-10-27T10:00:00+08:00')))
+
+  const health = buildHealth(stateOf(events), NOW)
+  const fold = health.checks.find((check) => check.id === 'fold')
+  assert.match(fold.detail, /整理页 1\/3（33%）/, '2 条整理页里 1 条已忘，可见页共 3 条')
+  assert.equal(fold.ok, true)
+})
+
+test('health: 用户模型低置信度但有原话不算病，缺原话或超量才提醒', () => {
+  const observe = (key, confidence, evidence) => makeEvent('observation', 'dev', {
+    key, value: `${key}的内容`, evidence, confidence,
+  }, at('2026-10-30T10:00:00+08:00'))
+  const base = [
+    makeEvent('page', 'dev', page('n1', { links: ['n2'], salience: 1 }), at('2026-10-30T10:00:00+08:00')),
+    makeEvent('page', 'dev', page('n2', { links: ['n1'], salience: 1 }), at('2026-10-30T10:00:00+08:00')),
+  ]
+
+  const healthy = buildHealth(stateOf([
+    ...base,
+    observe('习惯A', 0.45, '我习惯先给结论'),
+    observe('习惯B', 0.45, '我不喜欢长回复'),
+    observe('习惯C', 0.8, '我一般晚上写代码'),
+  ]), NOW)
+  const check = healthy.checks.find((item) => item.id === 'observations')
+  assert.equal(check.ok, true, '首次观察 0.45 是常态，带原话就不扣分')
+  assert.match(check.detail, /较确定 1 条（33%）/)
+  assert.match(check.detail, /带原话 3\/3/)
+
+  const bad = buildHealth(stateOf([...base, observe('猜的', 0.45, '大概吧')]), NOW)
+    .checks.find((item) => item.id === 'observations')
+  assert.equal(bad.ok, false, '原话不到 4 字不算证据')
+  assert.match(bad.detail, /1 条没有合格原话/)
+
+  const many = []
+  for (let index = 0; index < 41; index += 1) {
+    many.push(observe(`习惯${index}`, 0.45, `原话证据第${index}条`))
+  }
+  const bloated = buildHealth(stateOf([...base, ...many]), NOW)
+    .checks.find((item) => item.id === 'observations')
+  assert.equal(bloated.ok, false)
+  assert.match(bloated.detail, /超过 40 条/)
+})

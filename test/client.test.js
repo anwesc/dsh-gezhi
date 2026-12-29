@@ -773,7 +773,7 @@ test('client: 整理返回 200 但 ok:false 时仍把提示显示出来', async 
   }
   let notice = ''
   let index = 0
-  const states = [true, view, '', false, '', '', '']
+  const states = [true, view, '', false, '', '', '', '', [], false, '', true]
   const createElement = (type, props, ...children) => ({ type, props: props ?? {}, children })
   const react = {
     createElement,
@@ -960,4 +960,54 @@ test('client: 只有工作区行有「删除」，二次确认后才提交 forge
   confirmButton.props.onClick()
   await new Promise((resolve) => setTimeout(resolve, 0))
   assert.deepEqual(JSON.parse(calls[0][1].body), { action: 'forget-scope', scope: 'workspace', workspace: 'ws1' })
+})
+
+test('client: 记忆索引可以收起，收起后只留标题与刷新按钮', () => {
+  const health = { score: 82, grade: 'B', checks: [], freshness: {}, size: { pages: 3, observations: 0, chars: 0 }, stale: [] }
+  const view = viewWithChoices()
+
+  const expanded = loadClient({ react: reactWithStates([true, view]) }).__test.HealthCard({ health })
+  const expandedText = JSON.stringify(expanded)
+  assert.match(expandedText, /全局要点/, '默认展开，索引内容可见')
+  assert.match(expandedText, /共 2 个范围/)
+  const toggles = []
+  walkTree(expanded, (node) => {
+    if (node.type === 'button' && node.props['aria-controls'] === 'dsh-gezhi-memory-index') toggles.push(node)
+  })
+  assert.equal(toggles.length, 1)
+  assert.equal(toggles[0].props['aria-expanded'], true, '默认展开')
+
+  const states = [true, view, '', false, '', '', '', '', [], false, '', false]
+  let index = 0
+  const setters = {}
+  const createElement = (type, props, ...children) => ({ type, props: props ?? {}, children })
+  const react = {
+    createElement,
+    Fragment: 'Fragment',
+    useState: (initial) => {
+      const at = index
+      index += 1
+      const value = states[at] === undefined ? (typeof initial === 'function' ? initial() : initial) : states[at]
+      return [value, (next) => { setters[at] = typeof next === 'function' ? next(value) : next }]
+    },
+    useMemo: (factory) => factory(),
+    useRef: (value) => ({ current: value }),
+    useEffect() {},
+    useLayoutEffect() {},
+    useCallback: (fn) => fn,
+  }
+  const tree = loadClient({ react }).__test.HealthCard({ health })
+  const text = JSON.stringify(tree)
+  assert.match(text, /记忆索引/, '收起后标题还在')
+  assert.match(text, /刷新索引/, '收起后仍保留刷新入口')
+  assert.doesNotMatch(text, /全局要点/, '收起后不显示各范围索引内容')
+  assert.doesNotMatch(text, /共 2 个范围/)
+  let toggle = null
+  walkTree(tree, (node) => {
+    if (node.type === 'button' && node.props['aria-controls'] === 'dsh-gezhi-memory-index') toggle = node
+  })
+  assert.ok(toggle)
+  assert.equal(toggle.props['aria-expanded'], false)
+  toggle.props.onClick()
+  assert.equal(setters[11], true, '再点一下从收起切回展开')
 })

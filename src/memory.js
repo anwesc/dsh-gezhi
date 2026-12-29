@@ -500,7 +500,7 @@ export function memoryStats(state, subject, options = {}) {
   return {
     total: pages.length,
     visible: visible.length,
-    folded: pages.filter((page) => page.kind === 'fold').length,
+    folded: visible.filter((page) => page.kind === 'fold').length,
     superseded: pages.filter((page) => page.supersededBy).length,
     invalid: pages.filter((page) => page.invalidAt && !page.forgottenAt).length,
     active: active.length,

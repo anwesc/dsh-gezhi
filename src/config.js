@@ -73,6 +73,8 @@ export const DEFAULT_CONFIG = {
     enabled: true,
     everyTurns: USER_REVIEW.everyTurns,
     idleMinutes: USER_REVIEW.idleMinutes,
+    pruneEnabled: USER_REVIEW.pruneEnabled,
+    pruneStaleDays: USER_REVIEW.pruneStaleDays,
   },
   memory: {
     /** 强度减半天数 */
@@ -144,6 +146,8 @@ export const DEFAULT_CONFIG = {
     enabled: true,
     /** 至少几步才记；少于这个数当作查询/闲聊，不占记忆 */
     minActions: 2,
+    /** 「工作记录」类整理页超过这么多天自动归档（软删）；0 表示不按时间归档 */
+    digestRetainDays: 60,
   },
   /** 自动巩固：空闲时把放冷了的旧记忆压成一条摘要（调宿主默认模型，一天最多几次） */
   distill: {

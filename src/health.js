@@ -6,7 +6,7 @@
  */
 import { MEMORY, isVisible, memoryStats, strengthOf } from './memory.js'
 import { buildMemoryView } from './memoryView.js'
-import { observationList } from './observations.js'
+import { OBSERVATION, observationList } from './observations.js'
 
 export const HEALTH = {
   staleDays: 90,
@@ -14,6 +14,8 @@ export const HEALTH = {
   lonelyWarn: 0.4,
   observationWarn: 40,
   confidentMin: 0.5,
+  /** 带合格原话的观察占比低于这个数才提醒 */
+  evidenceMin: 0.8,
   foldWarn: 0.5,
   /** 被推翻的条目占比超过这个数，提醒清理 */
   invalidWarn: 0.2,
@@ -121,17 +123,29 @@ export function buildHealth(state, nowMs = Date.now(), options = {}) {
     detail: `整理页 ${stats.folded ?? 0}/${stats.visible}（${pct(foldShare)}）。`,
   })
 
-  // 5) 用户模型：观察太多会喧宾夺主，太不确定的又没参考价值。
+  // 5) 用户模型：观察太多会喧宾夺主，没原话的等于瞎猜。
+  // 首次观察就是 0.45 的「待确认」，置信度只作展示，不拿它当病。
   const confident = observations.filter((item) => (item.confidence ?? 0) >= HEALTH.confidentMin).length
   const confidenceShare = observations.length ? confident / observations.length : 1
-  const observationOk = observations.length <= HEALTH.observationWarn && confidenceShare >= 0.5
+  const withEvidence = observations.filter(
+    (item) => String(item.evidence ?? '').trim().length >= OBSERVATION.minEvidenceChars,
+  ).length
+  const evidenceShare = observations.length ? withEvidence / observations.length : 1
+  const observationOk = observations.length <= HEALTH.observationWarn && evidenceShare >= HEALTH.evidenceMin
   checks.push({
     id: 'observations',
     label: '用户模型',
     ok: observationOk,
     detail: observations.length === 0
       ? '还没有观察，画像还是空的。'
-      : `${observations.length} 条观察，较确定 ${confident} 条（${pct(confidenceShare)}）。`,
+      : (() => {
+          const head = `${observations.length} 条观察，较确定 ${confident} 条（${pct(confidenceShare)}），带原话 ${withEvidence}/${observations.length}`
+          if (observationOk) return `${head}。`
+          const hints = []
+          if (observations.length > HEALTH.observationWarn) hints.push(`超过 ${HEALTH.observationWarn} 条，删掉过时或重复的`)
+          if (evidenceShare < HEALTH.evidenceMin) hints.push(`${observations.length - withEvidence} 条没有合格原话，核对或删掉`)
+          return `${head}：${hints.join('；')}。`
+        })(),
   })
 
   // 6) 失效条目：被推翻的还留在册上，说明该清理或重写。

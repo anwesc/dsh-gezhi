@@ -381,3 +381,71 @@ test('userReview: 模型失败不写观察也不写计数', async (t) => {
   assert.equal(recorded.length, 0)
   assert.equal(existsSync(join(dir, 'runtime', 'user-review.json')), false)
 })
+
+test('userReview: 整理时自动去重并清掉过期的低置信度观察，较确定的不动', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'persona-review-prune-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const ctx = {
+    get(key) {
+      if (key === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'fake', model: 'fake-1' }) }
+      if (key === 'llm') {
+        return {
+          stream: () => (async function* () {
+            yield { type: 'text-delta', text: JSON.stringify({ observations: [] }) }
+          })(),
+        }
+      }
+      return undefined
+    },
+  }
+  const oldAt = '2026-10-01T10:00:00.000Z'
+  let state = {
+    stats: { userTurns: 3 },
+    observations: {
+      界面组织原则: {
+        key: '界面组织原则', value: '认为概览页只应放只读内容，可修改的文件和卡片要放回各自所属的页签',
+        evidence: '原话证据一', confidence: 0.45, updatedAt: '2026-12-20T10:00:00.000Z',
+      },
+      界面结构偏好: {
+        key: '界面结构偏好', value: '认为可修改的卡片不该放在概览页，概览只应放只读内容，能改的应回到所属页签',
+        evidence: '原话证据二', confidence: 0.45, count: 2, updatedAt: '2026-12-20T10:00:00.000Z',
+      },
+      陈旧猜测: {
+        key: '陈旧猜测', value: '喜欢早上开会', evidence: '原话证据三', confidence: 0.45, updatedAt: oldAt,
+      },
+      陈旧事实: {
+        key: '陈旧事实', value: '日常使用深色主题', evidence: '原话证据四', confidence: 0.8, updatedAt: oldAt,
+      },
+    },
+  }
+  const events = [{ kind: 'message', role: 'user', text: '我平时晚上写代码', at: '2026-12-29T10:00:00.000Z', id: 'm1' }]
+  const recorded = []
+  const review = createUserReview(ctx, {
+    cfg: { userReview: { pruneEnabled: true, pruneStaleDays: 60 } },
+    dataDir: dir,
+    refresh: () => ({ state, scan: { events } }),
+    record: (draft) => {
+      recorded.push(draft)
+      if (draft.kind === 'observation-drop') {
+        const rest = { ...state.observations }
+        delete rest[draft.key]
+        state = { ...state, observations: rest }
+      }
+    },
+    log: { info() {}, warn() {} },
+  })
+  t.after(() => review.dispose())
+
+  const result = await review.run({ manual: true, trigger: 'manual' })
+  assert.equal(result.ok, true)
+  assert.equal(result.pruned, 2)
+  assert.deepEqual(recorded.map((draft) => [draft.kind, draft.key]), [
+    ['observation-drop', '界面组织原则'],
+    ['observation-drop', '陈旧猜测'],
+  ])
+  assert.match(recorded[0].why, /自动去重：与「界面结构偏好」重复/)
+  assert.match(recorded[1].why, /自动清理：60 天/)
+  assert.ok(state.observations.界面结构偏好, '重复组里保留更可信/更完整的一条')
+  assert.ok(state.observations.陈旧事实, '较确定的观察不自动删')
+  assert.match(result.message, /清理 2 条/)
+})

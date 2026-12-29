@@ -27,6 +27,12 @@ export const USER_REVIEW = Object.freeze({
   maxEvidenceChars: 200,
   messageMaxChars: 800,
   existingMax: 30,
+  /** 整理后顺手清理重复 / 过期低置信度观察 */
+  pruneEnabled: true,
+  /** 低置信度观察多久没有新原话支持就清掉；0 表示不按时间清 */
+  pruneStaleDays: 60,
+  /** 每次最多清几条 */
+  pruneMaxPerRun: 3,
 })
 
 function boundedInt(value, fallback, min, max) {
@@ -51,6 +57,9 @@ export function userReviewConfig(raw) {
     maxEvidenceChars: USER_REVIEW.maxEvidenceChars,
     messageMaxChars: boundedInt(input.messageMaxChars, USER_REVIEW.messageMaxChars, 100, 4000),
     existingMax: USER_REVIEW.existingMax,
+    pruneEnabled: input.pruneEnabled !== false,
+    pruneStaleDays: boundedInt(input.pruneStaleDays, USER_REVIEW.pruneStaleDays, 0, 3650),
+    pruneMaxPerRun: boundedInt(input.pruneMaxPerRun, USER_REVIEW.pruneMaxPerRun, 1, 10),
   }
 }
 

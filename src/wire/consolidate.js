@@ -10,10 +10,14 @@ import { join } from 'node:path'
 
 import { BASIS, buildReviewPrompt, checkBasis, parseReview, pickChecks } from '../basis.js'
 import { DISTILL, buildDistillPrompt, buildFoldDraft, canRun, nextCounter, parseDistill, pickCandidates } from '../distill.js'
+import {
+  FOLD_BUDGET, foldBudgetExceeded, foldMergeLines, pickExpiredWorklogFolds, pickFoldMerge,
+} from '../foldBudget.js'
 import { foldCandidates, isVisible, memoryIndex, strengthOf, truncate } from '../memory.js'
 import { readJson, writeJsonAtomic } from '../store.js'
 import { layoutPaths } from '../layout.js'
 import { pageScope, parseTargetScope, scopeKeyOf } from '../scope.js'
+import { unfoldCandidates } from '../unfold.js'
 
 const MODEL_TIMEOUT_MS = 60 * 1000
 const DEFRAG_COOLDOWN_MS = 30 * 60_000
@@ -72,6 +76,64 @@ export function createConsolidation(ctx, { cfg, dataDir, refresh, record, log })
       if (text && !lines.includes(text)) lines.push(text)
     }
     return lines
+  }
+
+  /** 旧版混范围摘要（生效范围 global、来源跨多个范围）自动拆回来源。 */
+  function autoUnfoldLegacy() {
+    const candidates = unfoldCandidates(refresh().state).slice(0, 3)
+    for (const candidate of candidates) {
+      record({
+        kind: 'unfold',
+        path: candidate.path,
+        from: candidate.sources.map((item) => item.path),
+        why: '旧摘要混合了多个记忆范围，自动拆回来源',
+      })
+      log.info?.(`[personality] 自动拆回旧摘要 ${candidate.path}`)
+    }
+    return candidates.length
+  }
+
+  /**
+   * 整理页占比超过预算（默认 50%）时，同范围内把多条整理页合成一条。
+   * 规则合并，不调模型；不同范围绝不混进同一条。
+   * 同一回合内循环合并，直到占比降回阈值内或没有可合并的同范围组。
+   */
+  function autoCompactFolds() {
+    const now = Date.now()
+    let rounds = 0
+    for (let round = 0; round < FOLD_BUDGET.maxRoundsPerRun; round += 1) {
+      const state = refresh().state
+      if (!foldBudgetExceeded(state)) break
+      const picked = pickFoldMerge(state, now)
+      if (!picked || picked.pages.length < 2) break
+      const lines = foldMergeLines(picked.pages, cfg.distill ?? {})
+      if (lines.length < 2) break
+      const draft = buildFoldDraft(state, picked.pages, lines, now, cfg.distill)
+      const tags = new Set(
+        picked.pages.flatMap((page) => (page.tags ?? []).map((tag) => String(tag).trim())).filter(Boolean),
+      )
+      const title = tags.size > 1 ? truncate(`整理页汇总（${picked.pages.length} 条）`, 40) : draft.title
+      record({ ...draft, title, why: 'auto-fold-budget' })
+      log.info?.(`[personality] 整理页占比过高，自动合并 ${picked.pages.length} 条整理页到 ${draft.into}`)
+      rounds += 1
+    }
+    return rounds
+  }
+
+  /** 超过保留期的工作记录整理页自动归档：软删（forget 事件），原文仍留在 journal。 */
+  function autoArchiveWorklogFolds() {
+    const retainDays = Number(cfg.worklog?.digestRetainDays ?? FOLD_BUDGET.digestRetainDays)
+    if (!(retainDays > 0)) return 0
+    const expired = pickExpiredWorklogFolds(refresh().state, Date.now(), { digestRetainDays: retainDays })
+    for (const page of expired) {
+      record({
+        kind: 'forget',
+        path: page.path,
+        why: `自动归档：工作记录摘要超过保留期（${retainDays} 天）`,
+      })
+      log.info?.(`[personality] 工作记录摘要超过 ${retainDays} 天，自动归档 ${page.path}`)
+    }
+    return expired.length
   }
 
   function armBasisCheck() {
@@ -147,6 +209,7 @@ export function createConsolidation(ctx, { cfg, dataDir, refresh, record, log })
     const now = Date.now()
     if (lastAutoDefragAt && now - lastAutoDefragAt < DEFRAG_COOLDOWN_MS) return
     const state = refresh().state
+    if (foldBudgetExceeded(state)) return
     // 索引排队要按全局 + 所有工作区一起看，否则别的项目堵住了也发现不了
     const index = memoryIndex(state, now, '', { ...cfg.memory, scope: 'all' })
     if (index.candidates <= index.selected.length) return
@@ -237,9 +300,11 @@ export function createConsolidation(ctx, { cfg, dataDir, refresh, record, log })
     const counter = readJson(distillFile, {})
     const now = Date.now()
     if (!canRun(counter, now, options).ok) return
+    const state = refresh().state
+    if (foldBudgetExceeded(state)) return
     let pages = []
     try {
-      pages = pickCandidates(refresh().state, now, options)
+      pages = pickCandidates(state, now, options)
     } catch (error) {
       log.warn?.(`[personality] 巩固挑选失败：${error.message}`)
       return
@@ -272,6 +337,7 @@ export function createConsolidation(ctx, { cfg, dataDir, refresh, record, log })
       log.warn?.(`[personality] 全局巩固刷新失败：${error.message}`)
       return false
     }
+    if (foldBudgetExceeded(state)) return false
     const index = memoryIndex(state, now, '', { ...(cfg.memory ?? {}), scope: 'global' })
     if (index.candidates <= index.selected.length) return false
     const counter = readJson(distillFile, {})
@@ -351,6 +417,16 @@ export function createConsolidation(ctx, { cfg, dataDir, refresh, record, log })
 
   /** 回合结束时调：三件事各自容错，一件失败不拖累另一件 */
   function onTurnEnd() {
+    try {
+      autoUnfoldLegacy()
+    } catch (error) {
+      log.warn?.(`[personality] 自动拆回旧摘要失败：${error.message}`)
+    }
+    try {
+      autoArchiveWorklogFolds()
+    } catch (error) {
+      log.warn?.(`[personality] 自动归档工作记录摘要失败：${error.message}`)
+    }
     for (const step of [armDistill, armBasisCheck]) {
       try {
         step()
@@ -358,6 +434,14 @@ export function createConsolidation(ctx, { cfg, dataDir, refresh, record, log })
         log.warn?.(`[personality] 安排自动巩固失败：${error.message}`)
       }
     }
+    // 整理页占比超预算时先合并整理页，自动腾位和自动巩固都让路。
+    let compacted = 0
+    try {
+      compacted = autoCompactFolds()
+    } catch (error) {
+      log.warn?.(`[personality] 整理页再合并失败：${error.message}`)
+    }
+    if (compacted > 0) return
     // 全局索引排队时先让模型挑一轮；它跑着的时候不能再让确定性合并动同一批页。
     let globalStarted = false
     try {
@@ -381,5 +465,8 @@ export function createConsolidation(ctx, { cfg, dataDir, refresh, record, log })
     distillTimer = basisTimer = null
   }
 
-  return { onTurnEnd, armDistill, armBasisCheck, autoDefragIndex, runDistill, organizeScope, runBasisCheck, dispose }
+  return {
+    onTurnEnd, armDistill, armBasisCheck, autoDefragIndex, runDistill, organizeScope, runBasisCheck,
+    autoCompactFolds, autoArchiveWorklogFolds, autoUnfoldLegacy, dispose,
+  }
 }

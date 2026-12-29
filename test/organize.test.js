@@ -240,3 +240,159 @@ test('armGlobalDistill: 模型不可用或当日次数用完时不写事件；�
   await new Promise((resolve) => setTimeout(resolve, 30))
   assert.equal(plenty.drafts.length, 0)
 })
+
+test('onTurnEnd: 整理页占比超预算时先合并同范围整理页，并闸住自动腾位与自动巩固', async (t) => {
+  const oldAt = new Date(Date.now() - 90 * DAY_MS).toISOString()
+  const foldOf = (path, workspace) => ({
+    path, kind: 'fold', title: `摘要 ${path}`, content: `- ${path} 的约定`, gist: `${path} 的要点`,
+    tags: ['工作记录'], salience: 2, scope: 'workspace', workspace, updatedAt: oldAt, at: oldAt,
+  })
+  const state = makeState([
+    foldOf('digest/a1', WS_A),
+    foldOf('digest/a2', WS_A),
+    foldOf('digest/a3', WS_A),
+    foldOf('digest/b1', WS_B),
+    oldPage('notes/g1', { scope: 'global' }),
+    oldPage('notes/g2', { scope: 'global' }),
+    oldPage('notes/g3', { scope: 'global' }),
+  ])
+  const { consolidate, drafts, dataDir } = harness(fakeModel, state, {
+    memory: { globalMaxChars: 10, hideBelow: 0, strongThreshold: 0, autoDefrag: true },
+    distill: { enabled: true, minCandidates: 3, maxPerDay: 2, idleMinutes: 0 },
+    basis: { enabled: false },
+    worklog: { digestRetainDays: 0 },
+  })
+  t.after(() => {
+    consolidate.dispose()
+    rmSync(dataDir, { recursive: true, force: true })
+  })
+
+  // 4 条整理页 / 7 条可见页 = 57%：自动腾位和自动巩固都该让路
+  consolidate.autoDefragIndex()
+  await consolidate.runDistill()
+  assert.equal(drafts.length, 0)
+
+  consolidate.onTurnEnd()
+  assert.equal(drafts.length, 1)
+  const draft = drafts[0]
+  assert.equal(draft.kind, 'fold')
+  assert.equal(draft.why, 'auto-fold-budget')
+  assert.equal(draft.scope, 'workspace')
+  assert.equal(draft.workspace, WS_A)
+  assert.deepEqual([...draft.from].sort(), ['digest/a1', 'digest/a2', 'digest/a3'])
+  assert.ok(!String(draft.content).includes('digest/b1'), '不跨范围合并')
+  for (const path of ['notes/g1', 'notes/g2', 'notes/g3']) {
+    assert.equal(state.pages[path].supersededBy ?? null, null, '普通页没被趁机动')
+  }
+  assert.equal(state.pages['digest/b1'].supersededBy ?? null, null)
+})
+
+test('onTurnEnd: 整理页超预算时同一回合内循环合并，直到降回 50% 以内', (t) => {
+  const oldAt = new Date(Date.now() - 90 * DAY_MS).toISOString()
+  const foldOf = (path, workspace) => ({
+    path, kind: 'fold', title: `摘要 ${path}`, content: `- ${path} 的约定`, gist: `${path} 的要点`,
+    tags: ['工作记录'], salience: 2, scope: 'workspace', workspace, updatedAt: oldAt, at: oldAt,
+  })
+  const state = makeState([
+    foldOf('digest/a1', WS_A),
+    foldOf('digest/a2', WS_A),
+    foldOf('digest/a3', WS_A),
+    foldOf('digest/b1', WS_B),
+    foldOf('digest/b2', WS_B),
+    foldOf('digest/b3', WS_B),
+    oldPage('notes/g1', { scope: 'global' }),
+    oldPage('notes/g2', { scope: 'global' }),
+    oldPage('notes/g3', { scope: 'global' }),
+  ])
+  const { consolidate, drafts, dataDir } = harness(fakeModel, state, {
+    memory: { globalMaxChars: 10, hideBelow: 0, strongThreshold: 0, autoDefrag: true },
+    distill: { enabled: true, minCandidates: 3, maxPerDay: 2, idleMinutes: 0 },
+    basis: { enabled: false },
+    worklog: { digestRetainDays: 0 },
+  })
+  t.after(() => {
+    consolidate.dispose()
+    rmSync(dataDir, { recursive: true, force: true })
+  })
+
+  consolidate.onTurnEnd()
+  assert.equal(drafts.length, 2, '一个回合合并两组：A 组 3→1 后仍 >50%，继续合 B 组')
+  assert.deepEqual(drafts.map((draft) => draft.why), ['auto-fold-budget', 'auto-fold-budget'])
+  assert.deepEqual(
+    drafts.map((draft) => [...draft.from].sort()).map((from) => from.join(',')),
+    ['digest/a1,digest/a2,digest/a3', 'digest/b1,digest/b2,digest/b3'],
+  )
+  // 6 条整理页 / 9 条可见页 → 合并 A(3→1) 后 4/7，再合并 B(3→1) 后 2/5
+  const pages = Object.values(state.pages).filter((page) => !page.forgottenAt && !page.supersededBy)
+  assert.equal(pages.filter((page) => page.kind === 'fold').length, 2)
+  assert.equal(pages.length, 5)
+})
+
+test('autoArchiveWorklogFolds: 超期的可见工作记录整理页软删，其它不动', (t) => {
+  const oldAt = new Date(Date.now() - 90 * DAY_MS).toISOString()
+  const recentAt = new Date(Date.now() - DAY_MS).toISOString()
+  const foldOf = (path, extra = {}) => ({
+    path, kind: 'fold', title: `摘要 ${path}`, content: `- ${path} 的约定`, gist: `${path} 的要点`,
+    tags: ['工作记录'], salience: 2, scope: 'workspace', workspace: WS_A, updatedAt: oldAt, at: oldAt,
+    ...extra,
+  })
+  const state = makeState([
+    foldOf('digest/old-worklog'),
+    foldOf('digest/recent-worklog', { updatedAt: recentAt, at: recentAt }),
+    foldOf('digest/pinned-worklog', { pinned: true }),
+    foldOf('digest/old-project', { tags: ['项目'] }),
+    oldPage('notes/n1', { scope: 'global' }),
+  ])
+  const { consolidate, drafts, dataDir } = harness(null, state, {
+    basis: { enabled: false }, distill: { enabled: false, idleMinutes: 0 },
+    worklog: { digestRetainDays: 60 },
+  })
+  t.after(() => {
+    consolidate.dispose()
+    rmSync(dataDir, { recursive: true, force: true })
+  })
+
+  assert.equal(consolidate.autoArchiveWorklogFolds(), 1)
+  assert.equal(drafts.length, 1)
+  assert.equal(drafts[0].kind, 'forget')
+  assert.equal(drafts[0].path, 'digest/old-worklog')
+  assert.match(drafts[0].why, /自动归档：工作记录摘要超过保留期（60 天）/)
+  assert.ok(state.pages['digest/old-worklog'].forgottenAt)
+  for (const path of ['digest/recent-worklog', 'digest/pinned-worklog', 'digest/old-project']) {
+    assert.equal(state.pages[path].forgottenAt ?? null, null, `${path} 不该被归档`)
+  }
+})
+
+test('autoUnfoldLegacy: 自动拆回混范围的旧摘要，来源恢复、摘要软删', (t) => {
+  const oldAt = new Date(Date.now() - 60 * DAY_MS).toISOString()
+  const state = makeState([
+    {
+      path: 'projects/a/old', title: 'A', content: 'A 正文', gist: 'A 要点', tags: [], salience: 2,
+      scope: 'workspace', workspace: WS_A, updatedAt: oldAt, at: oldAt, supersededBy: 'digest/old',
+    },
+    {
+      path: 'notes/b/old', title: 'B', content: 'B 正文', gist: 'B 要点', tags: [], salience: 2,
+      scope: 'workspace', workspace: WS_B, updatedAt: oldAt, at: oldAt, supersededBy: 'digest/old',
+    },
+    {
+      path: 'digest/old', kind: 'fold', title: '旧摘要', content: '- 旧摘要', gist: '旧摘要', tags: [], salience: 2,
+      scope: 'global', workspace: null, sources: ['projects/a/old', 'notes/b/old'], updatedAt: oldAt, at: oldAt,
+    },
+  ])
+  const { consolidate, drafts, dataDir } = harness(null, state, {
+    basis: { enabled: false }, distill: { enabled: false, idleMinutes: 0 },
+  })
+  t.after(() => {
+    consolidate.dispose()
+    rmSync(dataDir, { recursive: true, force: true })
+  })
+
+  assert.equal(consolidate.autoUnfoldLegacy(), 1)
+  assert.equal(drafts.length, 1)
+  assert.equal(drafts[0].kind, 'unfold')
+  assert.equal(drafts[0].path, 'digest/old')
+  assert.deepEqual([...drafts[0].from].sort(), ['notes/b/old', 'projects/a/old'])
+  assert.ok(state.pages['digest/old'].forgottenAt)
+  assert.equal(state.pages['projects/a/old'].supersededBy, null)
+  assert.equal(state.pages['notes/b/old'].supersededBy, null)
+})

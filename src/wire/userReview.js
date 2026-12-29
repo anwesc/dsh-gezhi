@@ -14,6 +14,7 @@ import {
   selectReviewWindow,
   userReviewConfig,
 } from '../userReview.js'
+import { planObservationCleanup } from '../observationCleanup.js'
 import { complete, pickModel } from './consolidate.js'
 
 export function createUserReview(ctx, { cfg, dataDir, refresh, record, log }) {
@@ -44,6 +45,37 @@ export function createUserReview(ctx, { cfg, dataDir, refresh, record, log }) {
     }
     if (fallbackLastTurn === null || turns < fallbackLastTurn) fallbackLastTurn = turns
     return { day: null, count: 0, lastTurn: fallbackLastTurn, at: null }
+  }
+
+  /** 整理后顺手清掉重复 / 过期的低置信度观察；每次删除都写成 observation-drop 事件。 */
+  function pruneObservations(state, current) {
+    let plan
+    try {
+      plan = planObservationCleanup(state, Date.now(), {
+        enabled: current.pruneEnabled,
+        staleDays: current.pruneStaleDays,
+        maxPerRun: current.pruneMaxPerRun,
+      })
+    } catch (error) {
+      log.warn?.(`[personality] 观察清理计划失败：${error.message}`)
+      return []
+    }
+    const dropped = []
+    for (const drop of plan.drops) {
+      try {
+        record({
+          kind: 'observation-drop',
+          key: drop.key,
+          why: drop.reason === 'duplicate'
+            ? `自动去重：与「${drop.mergedInto}」重复`
+            : `自动清理：${current.pruneStaleDays} 天没有新原话支持`,
+        })
+        dropped.push(drop)
+      } catch (error) {
+        log.warn?.(`[personality] 自动清理观察失败（${drop.key}）：${error.message}`)
+      }
+    }
+    return dropped
   }
 
   function armIdle() {
@@ -108,23 +140,33 @@ export function createUserReview(ctx, { cfg, dataDir, refresh, record, log }) {
       if (!gate.ok) return { ok: false, code: gate.reason, silent: true }
     }
 
+    let cleared = pruneObservations(snapshot.state, current)
+    const summarize = (result) => {
+      if (!cleared.length) return { ...result, pruned: 0 }
+      return {
+        ...result,
+        pruned: cleared.length,
+        message: `${String(result.message ?? '').replace(/。$/, '')}；顺便清理 ${cleared.length} 条过时或重复观察。`,
+      }
+    }
+
     const events = Array.isArray(snapshot?.scan?.events) ? snapshot.scan.events : []
     const window = selectReviewWindow(events, current)
     if (!window.some((message) => message.role === 'user')) {
-      return { ok: true, added: 0, promoted: 0, skipped: 0, message: '最近没有用户发言，没整理。', trigger }
+      return summarize({ ok: true, added: 0, promoted: 0, skipped: 0, message: '最近没有用户发言，没整理。', trigger })
     }
 
     const target = pickModel(ctx)
     if (!target) {
       const reason = '没有可用的模型（或还没选默认模型）'
       log.warn?.(`[personality] 用户模型整理跳过：${reason}`)
-      return { ok: false, code: 'no-model', reason }
+      return summarize({ ok: false, code: 'no-model', reason })
     }
 
     busy = true
     try {
       const prompt = buildUserReviewPrompt({ state: snapshot.state, events, nowMs: now, options: current })
-      if (!prompt) return { ok: true, added: 0, promoted: 0, skipped: 0, message: '最近没有用户发言，没整理。', trigger }
+      if (!prompt) return summarize({ ok: true, added: 0, promoted: 0, skipped: 0, message: '最近没有用户发言，没整理。', trigger })
 
       let raw
       try {
@@ -137,7 +179,7 @@ export function createUserReview(ctx, { cfg, dataDir, refresh, record, log }) {
         })
       } catch (error) {
         log.warn?.(`[personality] 用户模型整理失败（没写任何东西）：${error.message}`)
-        return { ok: false, code: 'model-error', reason: `模型调用失败：${error.message}` }
+        return summarize({ ok: false, code: 'model-error', reason: `模型调用失败：${error.message}` })
       }
 
       const { writes, skipped } = parseUserReview(raw, {
@@ -162,6 +204,7 @@ export function createUserReview(ctx, { cfg, dataDir, refresh, record, log }) {
         if (isPromoted) promoted += 1
         else added += 1
       }
+      if (writes.length) cleared = cleared.concat(pruneObservations(refresh().state, current))
 
       try {
         writeJsonAtomic(counterFile, nextReviewCounter(counter, { userTurns: turns, nowMs: now }))
@@ -178,13 +221,14 @@ export function createUserReview(ctx, { cfg, dataDir, refresh, record, log }) {
         if (promoted) parts.push(`把 ${promoted} 条旧观察升级为较确定`)
         message = `整理完：${parts.join('，')}。`
       }
+      if (cleared.length) message = `${message.replace(/。$/, '')}；顺便清理 ${cleared.length} 条过时或重复观察。`
       log.info?.(
-        `[personality] 用户模型整理完成（${trigger}）：新增 ${added}，升级 ${promoted}，跳过 ${skipped.length}`,
+        `[personality] 用户模型整理完成（${trigger}）：新增 ${added}，升级 ${promoted}，跳过 ${skipped.length}，清理 ${cleared.length}`,
       )
-      return { ok: true, added, promoted, skipped: skipped.length, message, trigger }
+      return { ok: true, added, promoted, skipped: skipped.length, message, trigger, pruned: cleared.length }
     } catch (error) {
       log.warn?.(`[personality] 用户模型整理异常（没写任何东西）：${error.message}`)
-      return { ok: false, code: 'error', reason: error.message }
+      return summarize({ ok: false, code: 'error', reason: error.message })
     } finally {
       busy = false
     }
