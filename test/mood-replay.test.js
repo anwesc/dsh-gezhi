@@ -170,4 +170,7 @@ test('settings: 保存 mood.halfLifeHours 后立即按新值重放，status 返�
   assert.equal(payload.config.mood.halfLifeHours, 24)
   assert.ok(payload.status.mood.v < 0.45 && payload.status.mood.v > 0.41,
     `保存后 status 应反映 24h 重放结果：${payload.status.mood.v}`)
+  assert.equal(payload.status.traits.warmth.v, 0.5)
+  assert.equal(payload.status.traits.warmth.n, 0)
+  assert.equal(payload.status.traits.warmth.pinned, false)
 })

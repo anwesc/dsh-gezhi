@@ -262,6 +262,39 @@ test('client: 名片默认折叠详情，首次命名前不提供改名', () => 
   assert.equal(nameError('🐟'.repeat(32)), '')
 })
 
+test('client: 性格卡在「格与心情」页签单独成卡，六轴用整行进度条', () => {
+  const { TraitsCard, GroupCards, cardsGoFirst } = loadClient().__test
+  const traits = {
+    warmth: { v: 0.6, n: 2, pinned: false },
+    initiative: { v: 0.5, n: 0, pinned: false },
+    rigor: { v: 0.52, n: 1, pinned: true },
+    liveliness: { v: 0.5, n: 0, pinned: false },
+    directness: { v: 0.5, n: 0, pinned: false },
+    attachment: { v: 0.5, n: 0, pinned: false },
+  }
+  const card = TraitsCard({ status: { phase: 'active', name: '小鱼', traits }, wide: true })
+  const json = JSON.stringify(card)
+  for (const label of ['性格', '温度', '主动', '严谨', '活泼', '直接', '依恋']) assert.match(json, new RegExp(label))
+  assert.match(json, /52%/)
+  assert.match(json, /严谨 · 锁/, '固定的轴要有标记')
+  assert.match(json, /已成长 3 次/)
+  assert.match(json, /严谨：已固定/)
+  assert.match(json, /温度：观察 2 次/)
+  assert.match(json, /六轴慢变量/)
+
+  const narrow = JSON.stringify(TraitsCard({ status: { phase: 'active', name: '小鱼', traits }, wide: false }))
+  assert.match(narrow, /性格/)
+  assert.doesNotMatch(narrow, /52%/, '窄屏默认折叠，别挡住下面的设置')
+
+  assert.equal(TraitsCard({ status: { phase: 'seed', traits }, wide: true }), null, '等待出生时不展示性格')
+  assert.equal(TraitsCard({ status: { phase: 'active' }, wide: true }), null, '旧快照没有 traits 时不渲染')
+
+  const basic = GroupCards({ groupId: 'basic', snapshot: { status: { phase: 'active', traits } }, wide: true })
+  assert.equal(basic.type, TraitsCard, '性格卡挂到格与心情页签')
+  assert.equal(basic.props.wide, true)
+  assert.equal(cardsGoFirst('basic'), true, '性格卡在格与心情页签的设置项上方')
+})
+
 test('client: 称呼控件低调嵌在顶部名片里，设置页文案不再写死「老大」', () => {
   const client = loadClient()
   let input = null
@@ -472,11 +505,36 @@ test('client: 界面配色从页签行移到页头色板，仍写入 ui.theme �
   assert.deepEqual(themeVars('default'), {})
   assert.deepEqual(themeVars('missing'), {})
   assert.equal(themeVars('violet')['--dsw-alias-brand-primary-new-colorprimary-new-color'], '#7460d8')
+  assert.equal(themeVars('violet')['--dsw-alias-state-done-primary'], '#b05ccf')
   assert.equal(themeVars('ocean')['--dsw-static-deepseek-600'], '#2f7dbd')
   const source = readFileSync(join(ROOT, 'client', 'client.js'), 'utf8')
   assert.match(source, /\.\.\.themeVars\(draft\['ui\.theme'\]\)/)
   assert.match(source, /ThemePicker, \{ value: draft\['ui\.theme'\]/)
   assert.match(source, /<header>|h\('header', \{ style: S\.pageHeading \}/)
+})
+
+test('client: 心情三条色和性格六轴色都由主题模板独立配色，互不相同', () => {
+  const { MOOD_COLORS, TRAIT_COLORS, THEMES, themeVars } = loadClient().__test
+  for (const axis of ['v', 'e', 't']) assert.match(MOOD_COLORS[axis], new RegExp(`--dsh-geizhi-mood-${axis}`))
+  for (const color of Object.values(TRAIT_COLORS)) assert.match(color, /--dsh-geizhi-trait-\d/)
+
+  const named = THEMES.filter((theme) => theme.accent)
+  assert.ok(named.length >= 4)
+  for (const theme of named) {
+    assert.equal(theme.mood.length, 3, `${theme.id}：三个心情色`)
+    assert.equal(new Set(theme.mood).size, 3, `${theme.id}：三个心情色要互不相同`)
+    assert.equal(theme.traits.length, 6, `${theme.id}：六个性格轴色`)
+    assert.equal(new Set(theme.traits).size, 6, `${theme.id}：六个性格轴色要互不相同`)
+    const vars = themeVars(theme.id)
+    assert.equal(vars['--dsh-geizhi-mood-v'], theme.mood[0])
+    assert.equal(vars['--dsh-geizhi-mood-e'], theme.mood[1])
+    assert.equal(vars['--dsh-geizhi-mood-t'], theme.mood[2])
+    assert.equal(vars['--dsh-geizhi-trait-5'], theme.traits[5])
+  }
+  // 默认主题不注入覆盖变量，走宿主语义色的回退
+  assert.equal(themeVars('default')['--dsh-geizhi-mood-v'], undefined)
+  assert.match(MOOD_COLORS.v, /--dsw-alias-state-warn-primary/)
+  assert.match(MOOD_COLORS.e, /--dsw-alias-state-success-primary/)
 })
 
 test('client: 提示词预览默认折叠，展开后显示人格块与用户模型块', () => {
@@ -612,7 +670,7 @@ test('client: 提示词预览展开后按人格块组成逐块显示字数与裁
 })
 
 test('client: 信息卡各归其位：概览只读，用户模型卡与记忆健康卡回到各自页签', () => {
-  const { GroupCards, PromptPreviewCard, UserModelCard, GraphCard, HealthCard, groupOrder, cardsGoFirst } = loadClient().__test
+  const { GroupCards, PromptPreviewCard, UserModelCard, GraphCard, HealthCard, TraitsCard, groupOrder, cardsGoFirst } = loadClient().__test
 
   const overview = GroupCards({ groupId: 'overview', snapshot: { preview: { persona: '人格内容' } }, wide: true })
   assert.equal(overview.type, 'Fragment')
@@ -630,8 +688,12 @@ test('client: 信息卡各归其位：概览只读，用户模型卡与记忆健
   assert.equal(memory.props.health, null)
   assert.equal(cardsGoFirst('memory'), true, '记忆健康卡在记忆页签的设置项上方')
 
+  const basic = GroupCards({ groupId: 'basic', snapshot: { status: { phase: 'active', traits: {} } }, wide: true })
+  assert.equal(basic.type, TraitsCard, '性格卡在格与心情页签')
+  assert.equal(cardsGoFirst('basic'), true, '性格卡在格与心情页签的设置项上方')
+
   for (const id of groupOrder()) {
-    if (id === 'overview' || id === 'userModel' || id === 'memory') continue
+    if (id === 'overview' || id === 'basic' || id === 'userModel' || id === 'memory') continue
     assert.equal(GroupCards({ groupId: id, snapshot: {} }), null, `${id} 分组不该挂信息卡`)
   }
 })

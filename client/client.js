@@ -51,30 +51,71 @@ window.__ModuleLoader__.load({
     const ACCENT_GRADIENT = `linear-gradient(135deg, ${ACCENT}, ${ACCENT_2})`
     // 白字按钮/开关用更深的同色系渐变，避免深色主题里亮紫上的白字发虚。
     const CTA_GRADIENT = 'linear-gradient(135deg, var(--dsw-static-deepseek-600, #4868b2), var(--dsw-static-violet-600, #7c3aed))'
-    const MOOD_COLORS = {
-      v: `linear-gradient(90deg, color-mix(in srgb, ${WARN} 70%, transparent), ${WARN})`,
-      e: `linear-gradient(90deg, color-mix(in srgb, ${SUCCESS} 70%, transparent), ${SUCCESS})`,
-      t: `linear-gradient(90deg, color-mix(in srgb, ${ACCENT_2} 70%, transparent), ${ACCENT_2})`,
+    const barFor = (varName, fallback) => {
+      const color = `var(${varName}, ${fallback})`
+      return `linear-gradient(90deg, color-mix(in srgb, ${color} 65%, transparent), ${color})`
     }
+    const MOOD_COLORS = {
+      // 默认主题跟随宿主语义色；选了配色模板时由 themeVars 注入 --dsh-geizhi-mood-*。
+      v: barFor('--dsh-geizhi-mood-v', WARN),
+      e: barFor('--dsh-geizhi-mood-e', SUCCESS),
+      t: barFor('--dsh-geizhi-mood-t', ACCENT_2),
+    }
+    const TRAIT_AXES = [
+      ['warmth', '温度'],
+      ['initiative', '主动'],
+      ['rigor', '严谨'],
+      ['liveliness', '活泼'],
+      ['directness', '直接'],
+      ['attachment', '依恋'],
+    ]
+    const TRAIT_FALLBACKS = [WARN, ACCENT, ACCENT_2, SUCCESS, DANGER, '#14a6a0']
+    const TRAIT_COLORS = Object.fromEntries(TRAIT_AXES.map(([axis], index) => [
+      axis,
+      barFor(`--dsh-geizhi-trait-${index}`, TRAIT_FALLBACKS[index]),
+    ]))
     const MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
 
     /** 设置页的配色模板：只覆盖当前页的强调色变量，不动宿主主题。 */
     const THEMES = [
       { id: 'default', label: '跟随宿主' },
-      { id: 'ocean', label: '海盐蓝', accent: '#2f7dbd', accent2: '#2a9d8f' },
-      { id: 'violet', label: '暮山紫', accent: '#7460d8', accent2: '#b05ccf' },
-      { id: 'forest', label: '松林绿', accent: '#2e8b62', accent2: '#7a9a3a' },
-      { id: 'sunset', label: '暖霞橙', accent: '#c2703d', accent2: '#c94f6d' },
+      {
+        id: 'ocean', label: '海盐蓝', accent: '#2f7dbd', accent2: '#2a9d8f',
+        mood: ['#4a90e2', '#1fa6a0', '#e0a43a'],
+        traits: ['#4a90e2', '#1fa6a0', '#8a6be0', '#57b566', '#e0a43a', '#d96c9c'],
+      },
+      {
+        id: 'violet', label: '暮山紫', accent: '#7460d8', accent2: '#b05ccf',
+        mood: ['#8a6be0', '#d96cab', '#e0a43a'],
+        traits: ['#8a6be0', '#d96cab', '#4f8fe0', '#4faa7a', '#e0a43a', '#e0705a'],
+      },
+      {
+        id: 'forest', label: '松林绿', accent: '#2e8b62', accent2: '#7a9a3a',
+        mood: ['#3fa06a', '#4a8fd9', '#d9a441'],
+        traits: ['#3fa06a', '#2a9d8f', '#4a8fd9', '#d9a441', '#c96a5a', '#9a6bd9'],
+      },
+      {
+        id: 'sunset', label: '暖霞橙', accent: '#c2703d', accent2: '#c94f6d',
+        mood: ['#d98246', '#c94f6d', '#9a6bd9'],
+        traits: ['#d98246', '#d95a72', '#e0a43a', '#9a6bd9', '#2f9d94', '#4a8fd9'],
+      },
     ]
     const themeVars = (id) => {
       const theme = THEMES.find((item) => item.id === id)
       if (!theme?.accent) return {}
-      return {
+      const vars = {
         '--dsw-alias-brand-primary-new-colorprimary-new-color': theme.accent,
         '--dsw-alias-state-done-primary': theme.accent2,
         '--dsw-static-deepseek-600': theme.accent,
         '--dsw-static-violet-600': theme.accent2,
       }
+      if (Array.isArray(theme.mood)) {
+        ;['v', 'e', 't'].forEach((axis, index) => { vars[`--dsh-geizhi-mood-${axis}`] = theme.mood[index] })
+      }
+      if (Array.isArray(theme.traits)) {
+        theme.traits.forEach((color, index) => { vars[`--dsh-geizhi-trait-${index}`] = color })
+      }
+      return vars
     }
 
     /** 自定义补充的入门模板：只填进输入框，点保存后随 prompt.custom 进 config/config.json。 */
@@ -756,7 +797,7 @@ window.__ModuleLoader__.load({
     }
 
     // 这两张卡片会修改数据，属于各自页签的设置；渲染在设置项上方。
-    const CARDS_FIRST = new Set(['userModel', 'memory'])
+    const CARDS_FIRST = new Set(['basic', 'userModel', 'memory'])
 
     /**
      * 标签聚类布局（纯函数，供 GraphCard 与单测共用）：
@@ -1837,11 +1878,53 @@ window.__ModuleLoader__.load({
           h(PromptPreviewCard, { preview: snapshot?.preview, defaultOpen: wide }),
           h(GraphCard))
       }
+      if (groupId === 'basic') return h(TraitsCard, { status: snapshot?.status, wide })
       if (groupId === 'userModel') return h(UserModelCard)
       if (groupId === 'memory') {
         return h(HealthCard, { health: snapshot?.status?.health, onChanged })
       }
       return null
+    }
+
+    /**
+     * 性格卡：和心情一样用整行进度条展示六轴，放在「格与心情」页签的设置上方。
+     * 宽屏默认展开，窄屏默认折叠，别挡住下面的设置项。
+     */
+    function TraitsCard({ status, wide = true, defaultOpen }) {
+      const [open, setOpen] = React.useState(defaultOpen ?? wide)
+      if (!status || status.phase !== 'active' || !status.traits) return null
+      const traits = status.traits
+      const growthCount = TRAIT_AXES.reduce((sum, [axis]) => sum + (Number(traits[axis]?.n) || 0), 0)
+      return h(
+        'div',
+        { style: S.card },
+        h(
+          'button',
+          { type: 'button', style: S.cardHeader, onClick: () => setOpen((value) => !value), 'aria-expanded': open },
+          h(
+            'span',
+            { style: S.cardText },
+            h('span', { style: S.cardTitle }, '性格'),
+            h('span', { style: S.cardHint }, '六轴慢变量：有原话证据才小步变；标「锁」的轴不动。'),
+          ),
+          h('span', { style: S.cardCount }, growthCount ? `已成长 ${growthCount} 次` : '尚未成长'),
+          h('span', { style: { ...S.caret, ...(open ? S.caretOpen : null) } }, '▶'),
+        ),
+        open ? h(
+          'div',
+          { style: { ...S.body, padding: '10px 14px 14px' } },
+          h('div', { style: { display: 'grid', gap: 7 } },
+            ...TRAIT_AXES.map(([axis, label]) => {
+              const slot = traits[axis] ?? {}
+              const pct = moodPercent(slot.v)
+              const note = slot.pinned ? `${label}：已固定` : `${label}：观察 ${Number(slot.n) || 0} 次`
+              return h('div', { key: axis, title: note, style: { display: 'grid', gridTemplateColumns: 'auto 1fr 4ch', alignItems: 'center', gap: 12, fontSize: 12 } },
+                h('span', null, slot.pinned ? `${label} · 锁` : label),
+                h('div', { 'aria-hidden': true, style: { height: 6, borderRadius: 6, background: alpha(14) } },
+                  h('div', { style: { height: '100%', borderRadius: 6, background: TRAIT_COLORS[axis], width: `${pct ?? 0}%`, transition: 'width .25s ease' } })),
+                h('span', { style: { textAlign: 'right', color: INK_2, fontVariantNumeric: 'tabular-nums' } }, pct === null ? '—' : `${pct}%`))
+            }))) : null,
+      )
     }
 
     const USER_MODEL_API = '/dsh-personality/user-model'
@@ -2735,8 +2818,8 @@ window.__ModuleLoader__.load({
 
     // 纯逻辑给单测用；运行时形态不变（客户端拿不到本地模块，只能这样暴露）
     const __test = {
-      PersonaCard, PersonalityNavIcon, SettingsPage, moodPercent, nameError, renamePersona, Row, rowMatches, PromptPreviewCard, UserModelCard, GraphCard, HealthCard, GroupCards, layoutNodes, projectPoint, flyAngles, matchingGroups, changesOf, saveStatus, mergeSavedDraft, restartNotice,
-      THEMES, themeVars, CUSTOM_TEMPLATES, ThemePicker,
+      PersonaCard, PersonalityNavIcon, SettingsPage, moodPercent, nameError, renamePersona, Row, rowMatches, PromptPreviewCard, UserModelCard, GraphCard, HealthCard, TraitsCard, GroupCards, layoutNodes, projectPoint, flyAngles, matchingGroups, changesOf, saveStatus, mergeSavedDraft, restartNotice,
+      THEMES, themeVars, MOOD_COLORS, TRAIT_COLORS, CUSTOM_TEMPLATES, ThemePicker,
       groupOrder: () => GROUPS.map((group) => group.id),
       cardsGoFirst: (groupId) => CARDS_FIRST.has(groupId),
       advancedKeys: () => GROUPS.flatMap((group) => group.rows.filter((row) => row.advanced).map((row) => row.key)),

@@ -4,7 +4,7 @@
  * 写完 reload 把 cfg 就地更新，下一轮生效；onSaved 负责把仓库配置的改动提交进 git。
  * dataDir / deviceId / prompt.order / journal.git 启动时已经定下，UI 上标「需重启」。
  */
-import { basename, join } from 'node:path'
+import { basename } from 'node:path'
 
 import { DEFAULT_CONFIG, loadConfig, resolveDataDir, splitConfig } from '../config.js'
 import { repoConfigPath } from '../layout.js'
@@ -17,6 +17,7 @@ import { buildGraph } from '../graph.js'
 import { buildHealth } from '../health.js'
 import { buildMemoryView } from '../memoryView.js'
 import { normalizeRename } from '../replay.js'
+import { AXES } from '../traits.js'
 import { buildPromptPreview } from './prompt.js'
 import {
   installGraphApi, installMemoryApi, installSessionApi, installSettingsApi, installUserModelApi, mergeIntoFile,
@@ -113,6 +114,14 @@ export function registerSettingsApis({
           label: band(moodNow).label,
           summary: moodSummary(moodNow),
         },
+        traits: Object.fromEntries(AXES.map((axis) => {
+          const slot = state.traits?.[axis] ?? {}
+          return [axis, {
+            v: Number.isFinite(slot.v) ? slot.v : 0.5,
+            n: Number(slot.n) || 0,
+            pinned: Boolean(slot.pinned),
+          }]
+        })),
         health: buildHealth(state, now, { memory: cfg.memory }),
         enabled: cfg.enabled,
       }
