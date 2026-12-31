@@ -13,19 +13,20 @@
 ```text
 <dataDir>/
   README.md                             # 仓库自述 / 维护协议
-  PROFILE.md  USER.md                   # 每次重放后重写的人读投影
+  PERSONA.md  USER.md                   # 每次重放后重写的人读投影（PERSONA 旧名 PROFILE）
   EXPORT.md                             # 仅 persona_export 生成
   config/config.json                    # 可移植设置
   state/state.json                      # 重放缓存（gitignore）
   runtime/distill.json                  # 自动巩固计数
   runtime/user-review.json              # 用户模型自动整理计数
+  runtime/growth-review.json            # 性格成长整理计数
   journal/<deviceId>/<YYYY-MM>.jsonl    # 唯一真源
   skills/                               # 个人技能
   index/vectors.json                    # 向量缓存（可选）
   exports/                              # 导出 zip（gitignore）
 ```
 
-旧版（v1，根目录 `state.json` / `config.json` / `distill.json` / `user-review.json`、`view/*.md`、`view/exports/`）在启动时由 `migrateLayout()` 自动搬到 v2：只移动已知旧路径，目标已存在就不覆盖（旧文件留在原地）、`view/` 只搬走认识的文件后删空目录，用户自己放进去的文件保留；旧的 `README.md` 缺 v2 说明时升级，`.gitignore` 自动补上 v2 条目。迁移幂等，失败只 warn 并继续启动。旧版本还在写 v1 时，启动迁移会先搬到 v2 再按 v2 读写。
+旧版（v1，根目录 `state.json` / `config.json` / `distill.json` / `user-review.json`、`view/*.md`、`view/exports/`）在启动时由 `migrateLayout()` 自动搬到 v2：只移动已知旧路径，目标已存在就不覆盖（旧文件留在原地）、`view/` 只搬走认识的文件后删空目录，用户自己放进去的文件保留；旧的 `README.md` 缺 v2 说明时升级，`.gitignore` 自动补上 v2 条目。v2 早期的人读档案 `PROFILE.md` 也在启动时改名为 `PERSONA.md`（目标已存在时保留目标、旧文件不动）；`.gitignore` 里的 `PROFILE.md` 行替换成 `PERSONA.md`。迁移幂等，失败只 warn 并继续启动。旧版本还在写 v1 时，启动迁移会先搬到 v2 再按 v2 读写。
 
 ## 分层
 
@@ -35,10 +36,10 @@
 |---|---|---|---|---|
 | 真源 | `journal/<deviceId>/<YYYY-MM>.jsonl` | 每台设备只追加自己的目录 | —— | 是 |
 | 重放缓存 | `state/state.json` | 启动 / 持久化时由 `loadState` 重放写入 | 下次从 journal 重建 | 否（`.gitignore`） |
-| 人读投影 | `PROFILE.md`、`USER.md` | `render.js` 重放后重写 | 重新生成；**不要手改** | 否（`.gitignore`） |
+| 人读投影 | `PERSONA.md`、`USER.md` | `render.js` 重放后重写 | 重新生成；**不要手改** | 否（`.gitignore`） |
 | 导出文档 | `EXPORT.md` | `persona_export` 写入 | 下次导出重新生成 | 否（`.gitignore`） |
 | 向量旁路 | `index/vectors.json` | 开启向量检索后的 embedding 缓存 | 自动重建（会重新请求服务） | 是（现状） |
-| 运行计数 | `runtime/distill.json`、`runtime/user-review.json` | 自动巩固的当日次数、依据核对的时间；用户模型自动整理的次数与游标 | 归零重算，最多多跑几次 | 是（现状） |
+| 运行计数 | `runtime/distill.json`、`runtime/user-review.json`、`runtime/growth-review.json` | 自动巩固的当日次数、依据核对的时间；用户模型与性格成长自动整理的次数与游标 | 归零重算，最多多跑几次 | 是（现状） |
 | 个人技能 | `skills/<name>/SKILL.md` 或 `skills/<name>.md` | 用户手写；DSH 原生 skills 服务只读 | 就是没了（不进 journal、不走重放） | 是 |
 | 可移植配置 | `config/config.json` | 设置页保存可移植键、启动迁移旧本机设置（也可手改） | 回默认值 | 是 |
 | 仓库自述 | `README.md`、`skills/README.md` | 首次启动时 `ensureRepoScaffold` 生成（只补不覆盖） | 下次启动重新生成 | 是 |
@@ -50,7 +51,7 @@
 
 - **事件溯源**让 `state/state.json` 永远能从 journal 算回来，所以它是缓存，冲突了重放一遍就好，不必进 Git；
 - **每台设备只写自己的 journal 文件**，多端 `pull --rebase` 不会争同一批行；
-- **PROFILE / USER 是给人看的镜子**，不是输入口；要改记忆走事件（`persona_remember` / `persona_forget` / 用户模型管理），这样改动才有日志、能被重放。
+- **PERSONA / USER 是给人看的镜子**，不是输入口；要改记忆走事件（`persona_remember` / `persona_forget` / 用户模型管理），这样改动才有日志、能被重放。
 - **技能是说明书不是记忆**：它要跟着仓库走、随设备迁移，但不该进 `persona_recall` / `persona_digest` / `persona_forget`。所以放仓库里，却由 DSH 原生 skills 服务读取。
 
 ## 配置也分了层：仓库 `config/config.json` vs 本机 `personality.json`
@@ -73,9 +74,9 @@
 2. **去重**：同一个事件 `id` 只留第一次见到的那份（重复抄写或同一条被两条路径带进来只算一次）。
 3. **全局排序**：按事件 `at` 的时间戳升序；同一时刻按 `id` 字典序，保证所有设备重放顺序一致。
 4. **重放**：`fold(events)` 顺序应用事件，得到**同一份** state——格（seed / rename）、六轴性格（growth / shift）、心情（affect）、关系（bond / intimacy）、记忆页（page / worklog-append / pin / fold / invalidate）、观察、召回计数、遗忘、情节摘要（episode）、里程碑都在里面。折叠 / 遗忘等也按全局 (at, id) 生效：晚发生的事件覆盖早的，换台设备看到的是同一个结果。
-5. **哪些不在 state 里**：对话原文只写成 `message` 事件落在 journal 里给历史检索用，重放时只校验 `text`、不写进 state（`state/state.json` 不为聊天记录膨胀）；工作记录不是单独目录，而是普通记忆页，路径 `worklog/<日期>/<仓库>`，放在同一份 `state.pages` 里；新写入的 `worklog-append` 只带本轮片段，重放时叠成整页；`PROFILE.md`、`USER.md` 是重放结果的人读投影。
+5. **哪些不在 state 里**：对话原文只写成 `message` 事件落在 journal 里给历史检索用，重放时只校验 `text`、不写进 state（`state/state.json` 不为聊天记录膨胀）；工作记录不是单独目录，而是普通记忆页，路径 `worklog/<日期>/<仓库>`，放在同一份 `state.pages` 里；新写入的 `worklog-append` 只带本轮片段，重放时叠成整页；`PERSONA.md`、`USER.md` 是重放结果的人读投影。
 6. **缓存戳覆盖全部设备**：`state/state.json` 的 `meta.journal` 记的是全 journal 的 `{count, lastId, lastAt}`（去重、排序后的），不是单设备指纹。任一台设备写了新事件、或 git pull 拿到别人设备的新行，戳对不上 → `loadState` 整份重放（`rebuilt: true`），重放后 `saveState` 写回缓存。第二次没有变化则 `cached: true` 直接读。
-7. **多端同步**：`git pull --rebase` 后下一轮 `refresh`（或重启）就能看到别的设备的事件，无需手改 state。`PROFILE.md` / `USER.md` 按汇总 state 重写。若两台设备给同一路径写了不同的记忆页，重放以事件时间为准（后写的赢），不会出现两个格。
+7. **多端同步**：`git pull --rebase` 后下一轮 `refresh`（或重启）就能看到别的设备的事件，无需手改 state。`PERSONA.md` / `USER.md` 按汇总 state 重写。若两台设备给同一路径写了不同的记忆页，重放以事件时间为准（后写的赢），不会出现两个格。
 
 逐个回答「这些最后怎么汇总」：
 
@@ -118,7 +119,7 @@ DSH 原生的技能默认在用户全局 `~/.dsh/skills`、项目 `.dsh/skills` 
 
 ## 没有照搬的
 
-- **Markdown 当唯一真源**：参考仓的页就是磁盘上的 markdown。我们仍然以事件流为真源——PROFILE / USER 是投影，手改会在下一次重放时被覆盖。
+- **Markdown 当唯一真源**：参考仓的页就是磁盘上的 markdown。我们仍然以事件流为真源——PERSONA / USER 是投影，手改会在下一次重放时被覆盖。
 - **即时热切换存储目录**：参考仓的读取路径每次按当前 `memoryDir` 解析，所以设置一存就切。我们的 `state` 内核、向量同步、巩固计数、工具闭包在启动时都拿到了 `dataDir`，即时切会让一半模块写新目录、一半写旧目录（脑裂）。所以保存时只校验 + 落盘，并在界面上标「重启」；重启后所有模块统一换到新目录。
 - **分类子目录 / 单独的索引文件**：我们的层级已经由 `personaPaths` 固定，页的分类在事件数据里，不靠目录表达。
 

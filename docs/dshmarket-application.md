@@ -48,7 +48,7 @@ Re-submission of #25241 — the previous fork was deleted, which auto-closed tha
 Adds Ge · Memory (`dsh-gezhi`), an event-sourced persona and memory plugin for DSH.
 
 - Six personality axes, mood, and relationship stages evolve through conversation and feed into the prompt tone.
-- Persona memory (remember / recall / digest / forget / user model) is an append-only journal projected into PROFILE.md / USER.md and synced through git.
+- Persona memory (remember / recall / digest / forget / user model) is an append-only journal projected into PERSONA.md / USER.md and synced through git.
 - Settings UI in the left sidebar, 14 `persona_*` tools, npm package [dsh-gezhi](https://www.npmjs.com/package/dsh-gezhi).
 
 - [x] I added **one file** at `data/plugins/anwesc__dsh-gezhi.yml` — that single file is the whole submission. The READMEs are regenerated on `main` after merge: don't edit them by hand, and you don't need to commit them either
