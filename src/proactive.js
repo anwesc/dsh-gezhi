@@ -20,6 +20,8 @@ export const PROACTIVE = {
   /** 两次主动开口之间的随机间隔（分钟） */
   minMinutes: 60,
   maxMinutes: 120,
+  /** 最后一条对话结束（用户或助手说话）后，至少安静多少分钟才允许主动开口；0 = 不额外等待 */
+  quietMinutes: 10,
   /** 一次会话最多主动开口几次；0 = 不限，只受间隔和时段约束 */
   maxPerSession: 0,
   /** 只在当地时间的这些时段里主动开口；空 = 全天，格式 HH:MM-HH:MM，可多段、可跨午夜 */
@@ -31,7 +33,7 @@ export const PROACTIVE = {
   /** 低于这个强度的页不主动提，免得翻旧账 */
   minStrength: 0.35,
   /** 主动提过之后至少隔多少天再提同一条 */
-  rementionDays: 14,
+  rementionDays: 7,
 }
 
 function parseClockPoint(text) {
@@ -94,7 +96,7 @@ export function randomIntervalMs(minMinutes, maxMinutes) {
  */
 export function pickRecallPage(state, nowMs = Date.now(), options = {}) {
   const minStrength = Number(options.minStrength ?? PROACTIVE.minStrength)
-  const rementionMs = Math.max(0, Number(options.rementionDays ?? 14)) * 86400000
+  const rementionMs = Math.max(0, Number(options.rementionDays ?? PROACTIVE.rementionDays)) * 86400000
   const strengthOptions = options.memory ?? {}
   const candidates = []
   for (const page of Object.values(state?.pages ?? {})) {
@@ -243,20 +245,36 @@ export class ProactiveNudge {
     this.now = options.now ?? (() => Date.now())
     this.sent = 0
     this.nextAt = 0
+    /** 最近一次对话动静（用户消息 / 回合结束）的时间；用来判断「会话刚结束」 */
+    this.lastActivityAt = 0
     this.disposed = false
+    this.stopInbox = undefined
     this.stopTurnStopping = undefined
     this.timer = undefined
   }
 
   start() {
     if (this.disposed) return
-    this.stopTurnStopping = this.agent.ctx?.on?.('agent/turn-stopping', () => this.safeCheck())
+    // 用户说话也算对话活动：只刷新安静计时，不动两次主动开口之间的 nextAt
+    this.stopInbox = this.agent.ctx?.on?.('agent/inbox/inserted', ({ message } = {}) => {
+      if (message?.source?.kind === 'user') this.noteActivity()
+    })
+    this.stopTurnStopping = this.agent.ctx?.on?.('agent/turn-stopping', () => {
+      this.noteActivity()
+      this.safeCheck()
+    })
     this.timer = setInterval(() => this.safeCheck(), this.pollIntervalMs)
     if (typeof this.timer.unref === 'function') this.timer.unref()
   }
 
   dispose() {
     this.disposed = true
+    try {
+      this.stopInbox?.()
+    } catch {
+      // 已经断了就算了
+    }
+    this.stopInbox = undefined
     try {
       this.stopTurnStopping?.()
     } catch {
@@ -267,6 +285,13 @@ export class ProactiveNudge {
       clearInterval(this.timer)
       this.timer = undefined
     }
+  }
+
+  /** 对话有新动静：记下时间，安静计时从这一刻重新算（轮询不算动静）。 */
+  noteActivity(at = this.now()) {
+    if (this.disposed) return
+    const time = Number(at)
+    if (Number.isFinite(time) && time > 0) this.lastActivityAt = time
   }
 
   safeCheck() {
@@ -300,6 +325,11 @@ export class ProactiveNudge {
     if (this.nextAt === 0) {
       // 第一个空闲点只校准节奏，不立刻开口
       this.nextAt = now + randomIntervalMs(config.minMinutes, config.maxMinutes)
+      return
+    }
+    const quietMinutes = Math.max(0, Number(config.quietMinutes ?? PROACTIVE.quietMinutes))
+    if (quietMinutes > 0 && this.lastActivityAt > 0 && now - this.lastActivityAt < quietMinutes * 60000) {
+      // 对话刚结束 / 还在进行中：先安静这么久，别在会话一停就插话
       return
     }
     if (now < this.nextAt) return

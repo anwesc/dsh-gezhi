@@ -81,6 +81,7 @@ export const EDITABLE = {
   'proactive.enabled': { type: 'boolean' },
   'proactive.minMinutes': { type: 'number', min: 0, max: 1440 },
   'proactive.maxMinutes': { type: 'number', min: 0, max: 1440 },
+  'proactive.quietMinutes': { type: 'number', min: 0, max: 1440 },
   'proactive.maxPerSession': { type: 'number', min: 0, max: 50 },
   'proactive.timeWindow': {
     type: 'string',

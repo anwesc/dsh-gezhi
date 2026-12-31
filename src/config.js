@@ -134,6 +134,8 @@ export const DEFAULT_CONFIG = {
     /** 两次主动开口之间的随机间隔（分钟） */
     minMinutes: 60,
     maxMinutes: 120,
+    /** 最后一条对话结束后，至少安静多少分钟才允许主动开口；0 = 不额外等待 */
+    quietMinutes: 10,
     /** 一次会话最多开口几次；0 = 不限，只受间隔和时段约束 */
     maxPerSession: 0,
     /** 只在当地时间的这些时段里主动开口；空 = 全天，格式 HH:MM-HH:MM，可多段、可跨午夜 */
@@ -144,7 +146,7 @@ export const DEFAULT_CONFIG = {
     /** 低于这个强度的记忆不主动提 */
     minStrength: 0.35,
     /** 提过之后隔多少天再提同一条 */
-    rementionDays: 14,
+    rementionDays: 7,
     /** 会话级开关的记忆时长（天）：过期自动清掉，0 表示永不过期 */
     sessionTtlDays: 7,
   },

@@ -18,10 +18,12 @@ import { DEFAULT_CONFIG } from '../src/config.js'
 const at = (iso) => new Date(iso)
 const NOW = at('2026-11-10T12:00:00+08:00').getTime()
 
-test('主动开口默认值：60–120 分钟、不限次数、09:00–23:00', () => {
+test('主动开口默认值：60–120 分钟、会话结束后安静 10 分钟、重提间隔 7 天、不限次数、09:00–23:00', () => {
   const value = DEFAULT_CONFIG.proactive
   assert.equal(value.minMinutes, 60)
   assert.equal(value.maxMinutes, 120)
+  assert.equal(value.quietMinutes, 10)
+  assert.equal(value.rementionDays, 7)
   assert.equal(value.maxPerSession, 0)
   assert.equal(value.timeWindow, '09:00-23:00')
   assert.equal(PROACTIVE.timeWindow, value.timeWindow)
@@ -274,4 +276,70 @@ test('ProactiveNudge：没有合适记忆时保持沉默', () => {
   nudge.onTurnStopped()
   assert.equal(sent.length, 0)
   nudge.dispose()
+})
+
+test('pickRecallPage：默认重提间隔 7 天', () => {
+  const recent = new Date(NOW - 6 * 86400000).toISOString()
+  const old = new Date(NOW - 8 * 86400000).toISOString()
+  assert.equal(pickRecallPage(stateWith(page({ path: 'a', lastRecallAt: recent })), NOW, { minStrength: 0.1 }), null)
+  assert.equal(pickRecallPage(stateWith(page({ path: 'a', lastRecallAt: old })), NOW, { minStrength: 0.1 })?.path, 'a')
+})
+
+function trackedAgent() {
+  const handlers = new Map()
+  const { agent, sent } = fakeAgent({
+    ctx: {
+      on: (name, fn) => {
+        handlers.set(name, fn)
+        return () => handlers.delete(name)
+      },
+    },
+  })
+  return { agent, sent, handlers }
+}
+
+test('ProactiveNudge：会话刚结束时先安静 quietMinutes，安静满才允许开口', (t) => {
+  let now = NOW
+  const { agent, sent, handlers } = trackedAgent()
+  const { nudge } = nudgeFor(agent, { now: () => now })
+  nudge.start()
+  t.after(() => nudge.dispose())
+  nudge.nextAt = now - 1
+  handlers.get('agent/inbox/inserted')({ message: { source: { kind: 'user' } } })
+  now += 5 * 60000
+  nudge.onTurnStopped()
+  assert.equal(sent.length, 0, '安静不满默认 10 分钟不开口')
+  now += 6 * 60000
+  nudge.onTurnStopped()
+  assert.equal(sent.length, 1, '安静满 10 分钟后才开口')
+})
+
+test('ProactiveNudge：回合结束刷新安静计时，不会因计时过期而在会话一停就开口', (t) => {
+  let now = NOW
+  const { agent, sent, handlers } = trackedAgent()
+  const { nudge } = nudgeFor(agent, { now: () => now })
+  nudge.start()
+  t.after(() => nudge.dispose())
+  nudge.nextAt = now - 1
+  handlers.get('agent/inbox/inserted')({ message: { source: { kind: 'user' } } })
+  handlers.get('agent/turn-stopping')()
+  assert.equal(sent.length, 0)
+  now += 9 * 60000
+  nudge.onTurnStopped()
+  assert.equal(sent.length, 0)
+  now += 2 * 60000
+  nudge.onTurnStopped()
+  assert.equal(sent.length, 1)
+})
+
+test('ProactiveNudge：quietMinutes 可自定义，0 表示不额外等待', (t) => {
+  let now = NOW
+  const { agent, sent, handlers } = trackedAgent()
+  const { nudge } = nudgeFor(agent, { now: () => now, config: { quietMinutes: 0 } })
+  nudge.start()
+  t.after(() => nudge.dispose())
+  nudge.nextAt = now - 1
+  handlers.get('agent/inbox/inserted')({ message: { source: { kind: 'user' } } })
+  nudge.onTurnStopped()
+  assert.equal(sent.length, 1)
 })

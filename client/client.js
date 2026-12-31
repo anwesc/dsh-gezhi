@@ -268,6 +268,7 @@ window.__ModuleLoader__.load({
           { key: 'proactive.timeWindow', kind: 'text', label: '启用时段', hint: '只在这些时段主动开口（本机时间）：HH:MM-HH:MM，多段用逗号隔开，可跨午夜；留空表示全天', placeholder: '09:00-23:00', validate: 'timeWindow' },
           { key: 'proactive.minMinutes', kind: 'number', label: '最短间隔', hint: '两次主动开口之间至少隔多久', unit: '分钟', min: 0, max: 1440, step: 5 },
           { key: 'proactive.maxMinutes', kind: 'number', label: '最长间隔', hint: '实际间隔在这两个值之间随机', unit: '分钟', min: 0, max: 1440, step: 5 },
+          { key: 'proactive.quietMinutes', kind: 'number', label: '会话结束后等待', hint: '最后一条对话（你或助手说话）结束后至少安静这么久才允许主动开口；0 表示不额外等待', unit: '分钟', min: 0, max: 1440, step: 5 },
           { key: 'proactive.maxPerSession', kind: 'number', label: '主动开口上限', hint: '一次会话最多主动几次；0 表示不限', unit: '次', min: 0, max: 50, step: 1 },
           { key: 'proactive.cooldownSeconds', kind: 'number', label: '跨插件冷却', hint: '别的插件刚说过话就让一让', unit: '秒', min: 0, max: 3600, step: 30, advanced: true },
           { key: 'proactive.minStrength', kind: 'number', label: '最低记忆强度', hint: '太弱的旧事不主动提', unit: '0–1', min: 0, max: 1, step: 0.05, advanced: true },

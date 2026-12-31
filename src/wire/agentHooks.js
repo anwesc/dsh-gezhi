@@ -97,27 +97,15 @@ export function registerAgentHooks(ctx, deps) {
       ? new ActivityTracker({ agents, logger: log })
       : null
     if (trackerLocal) setTracker(trackerLocal)
+    const nudgedAgents = new WeakSet()
 
-    // 插件是热加载的，已有的会话不会再触发 agent/created，得补挂一次。
-    try {
-      for (const agent of agents?.list?.() ?? []) {
-        if (!agent) continue
-        attachAgentHooks(agent)
-        trackerLocal?.attach(agent)
-      }
-    } catch (error) {
-      log.warn?.(`[personality] 遍历已有会话失败：${error.message}`)
-    }
-
-    if (typeof ctx.on !== 'function') return () => trackerLocal?.dispose()
-    let off = () => {}
-    try {
-      off = ctx.on('agent/created', ({ agent } = {}) => {
-        try {
-          if (!agent) return
-          attachAgentHooks(agent)
-          if (!trackerLocal) return
-          trackerLocal.attach(agent)
+    /** 给一个会话挂上主动开口守卫；已挂过的不重复挂（热重载与 agent/created 可能同时遇到同一个 agent）。 */
+    function attachProactive(agent) {
+      if (!agent || !trackerLocal || nudgedAgents.has(agent)) return
+      if (typeof agent.ctx?.on !== 'function' || typeof agent.ctx?.effect !== 'function') return
+      nudgedAgents.add(agent)
+      try {
+        agent.ctx.effect(() => {
           const nudge = new ProactiveNudge(agent, {
             readConfig: () => cfg.proactive,
             getState: () => refresh().state,
@@ -132,10 +120,37 @@ export function registerAgentHooks(ctx, deps) {
             pollIntervalMs: cfg.proactive?.pollIntervalMs,
             isEnabled: () => sessionGate.proactiveEnabled(agent.id, cfg.proactive?.enabled !== false, sessionCwd(agent)),
           })
-          agent.ctx?.effect?.(() => {
-            nudge.start()
-            return () => nudge.dispose()
-          })
+          nudge.start()
+          return () => nudge.dispose()
+        })
+      } catch (error) {
+        nudgedAgents.delete(agent)
+        log.warn?.(`[personality] 挂主动开口失败：${error.message}`)
+      }
+    }
+
+    // 插件是热加载的，已有的会话不会再触发 agent/created，得补挂一次。
+    try {
+      for (const agent of agents?.list?.() ?? []) {
+        if (!agent) continue
+        attachAgentHooks(agent)
+        trackerLocal?.attach(agent)
+        attachProactive(agent)
+      }
+    } catch (error) {
+      log.warn?.(`[personality] 遍历已有会话失败：${error.message}`)
+    }
+
+    if (typeof ctx.on !== 'function') return () => trackerLocal?.dispose()
+    let off = () => {}
+    try {
+      off = ctx.on('agent/created', ({ agent } = {}) => {
+        try {
+          if (!agent) return
+          attachAgentHooks(agent)
+          if (!trackerLocal) return
+          trackerLocal.attach(agent)
+          attachProactive(agent)
         } catch (error) {
           log.warn?.(`[personality] 挂主动开口失败：${error.message}`)
         }

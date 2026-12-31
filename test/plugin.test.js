@@ -1112,3 +1112,54 @@ test('plugin: 依据变了，自己核对、自己判死', async (t) => {
   assert.ok(state.pages['work/release'].invalidAt, '页被标了失效')
   assert.match(state.pages['work/release'].invalidWhy, /改成手动打 tag 发版/)
 })
+
+test('plugin: 热重载时已存在的会话也补挂主动开口守卫', async (t) => {
+  const agentHandlers = new Map()
+  const agentDisposers = []
+  const followups = []
+  const agent = {
+    id: 'agent-existing',
+    status: 'idle',
+    session: { header: { cwd: 'D:/x' } },
+    inbox: { nextStep: [] },
+    followup(message) { followups.push(message) },
+    ctx: {
+      on(name, handler) {
+        if (!agentHandlers.has(name)) agentHandlers.set(name, [])
+        agentHandlers.get(name).push(handler)
+        return () => {
+          const list = agentHandlers.get(name) ?? []
+          const index = list.indexOf(handler)
+          if (index >= 0) list.splice(index, 1)
+        }
+      },
+      effect(fn) { agentDisposers.push(fn()) },
+    },
+  }
+  t.after(() => {
+    for (const dispose of agentDisposers) dispose?.()
+  })
+  const { ctx } = setup(t, {
+    // 间隔与安静期都设 0：两次回合结束就应开口，测试里不等真实时间
+    proactive: { minMinutes: 0, maxMinutes: 0, quietMinutes: 0, timeWindow: '' },
+  }, (fake) => {
+    fake.agents = { list: () => [agent], roots: () => [agent], get: (id) => (id === agent.id ? agent : undefined) }
+  })
+
+  // 不触发 agent/created：模拟插件热重载时已经存在的会话
+  const seed = ctx.registered.find((tool) => tool.name === 'persona_seed')
+  await seed.execute({ name: '阿鱼', user_call: '老大' })
+  const remember = ctx.registered.find((tool) => tool.name === 'persona_remember')
+  await remember.execute({ title: '旧事', content: '一起去过的地方', path: 'events/trip', salience: 1 })
+
+  const fire = (name, payload) => {
+    for (const handler of agentHandlers.get(name) ?? []) handler(payload)
+  }
+  fire('agent/inbox/inserted', { message: { source: { kind: 'user' } } })
+  fire('agent/turn-stopping') // 只校准节奏
+  fire('agent/turn-stopping') // 到点开口
+
+  assert.equal(followups.length, 1, '已有会话在热重载后也应能主动开口')
+  assert.equal(followups[0].source.kind, 'plugin:personality')
+  assert.match(followups[0].content[0].text, /旧事/)
+})
