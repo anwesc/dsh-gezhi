@@ -206,16 +206,4 @@ export function buildUserInjection(state, options = {}) {
   return `${memory}\n${USER_INJECTION_NOTE}`
 }
 
-export function injectionMeta(state, nowMs = Date.now(), options = {}) {
-  const mood = decay(state.mood, baseline(state.traits), nowMs)
-  return {
-    order: ORDER,
-    phase: state.phase,
-    band: band(mood).id,
-    bandLabel: band(mood).label,
-    mood: { v: mood.v, e: mood.e, t: mood.t },
-    name: personaName(state, options.name) || null,
-  }
-}
-
 export { ORDER as INJECTION_ORDER }

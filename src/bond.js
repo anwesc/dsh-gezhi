@@ -66,7 +66,7 @@ export const MEND = {
   clearBelow: 0.02,
 }
 
-/** 给 PROFILE 看的缓和理由 */
+/** 给 PERSONA 看的缓和理由 */
 export const MEND_LABELS = {
   'apology:user': '对方先道的歉',
   'warmth:user': '对方给了台阶',
@@ -90,10 +90,6 @@ export function defaultBond(seededAt = null) {
 
 export function bondLabel(level) {
   return (BOND_LEVELS[level] ?? BOND_LEVELS[0]).label
-}
-
-export function bondKey(level) {
-  return (BOND_LEVELS[level] ?? BOND_LEVELS[0]).key
 }
 
 /** 给人和模型看的程度词 */

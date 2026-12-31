@@ -526,10 +526,3 @@ export function fold(events = [], opts = {}) {
   state.intimacy = intimacyOf(state)
   return { state, diagnostics }
 }
-
-/** 阶段只看 seed 事件：有名字才算"出生" */
-export function computePhase(events = []) {
-  return events.some((event) => event?.kind === 'seed' && typeof event.name === 'string' && event.name.trim())
-    ? 'active'
-    : 'seed'
-}
