@@ -41,13 +41,13 @@ function unzip(buffer) {
 test('zip：能打包、能读回，中文文件名不坏', () => {
   const text = '人格导出：记忆与观察\n'.repeat(50)
   const buffer = buildZip([
-    { name: 'PROFILE.md', data: text },
+    { name: 'PERSONA.md', data: text },
     { name: 'journal/desktop/2026-11-16.jsonl', data: '{"kind":"page"}\n' },
     { name: 'empty.txt', data: '' },
   ])
   const files = unzip(buffer)
-  assert.deepEqual(files.map((file) => file.name).sort(), ['PROFILE.md', 'empty.txt', 'journal/desktop/2026-11-16.jsonl'])
-  assert.equal(files.find((file) => file.name === 'PROFILE.md').data.toString('utf8'), text)
+  assert.deepEqual(files.map((file) => file.name).sort(), ['PERSONA.md', 'empty.txt', 'journal/desktop/2026-11-16.jsonl'])
+  assert.equal(files.find((file) => file.name === 'PERSONA.md').data.toString('utf8'), text)
   assert.equal(files.find((file) => file.name === 'empty.txt').data.length, 0)
 })
 
@@ -61,7 +61,7 @@ test('zip：重名后者覆盖，空名字丢掉', () => {
   assert.equal(files[0].data.toString('utf8'), 'second')
 })
 
-test('export：清单里有 PROFILE/USER/manifest，journal 原样带上', () => {
+test('export：清单里有 PERSONA/USER/manifest，journal 原样带上', () => {
   const dir = mkdtempSync(join(tmpdir(), 'personality-bundle-'))
   const device = join(dir, 'journal', 'desktop')
   mkdirSync(device, { recursive: true })
@@ -76,7 +76,7 @@ test('export：清单里有 PROFILE/USER/manifest，journal 原样带上', () =>
   const { files, manifest } = buildExportFiles(dir, state, Date.parse('2026-11-16T02:26:00Z'))
   const names = files.map((file) => file.name)
   assert.ok(names.includes('manifest.json'))
-  assert.ok(names.includes('PROFILE.md'))
+  assert.ok(names.includes('PERSONA.md'))
   assert.ok(names.includes('USER.md'))
   assert.ok(names.includes('state/state.json'))
   assert.ok(names.includes('journal/desktop/2026-11-16.jsonl'))

@@ -1,5 +1,5 @@
 /**
- * 落盘与同步：state/PROFILE 防抖写入 → git commit 防抖 → push 防抖；
+ * 落盘与同步：state/PERSONA 防抖写入 → git commit 防抖 → push 防抖；
  * 另带向量库的异步同步。所有计时器归这里管，dispose() 统一清掉。
  */
 import { writeProfile } from '../render.js'
@@ -65,7 +65,7 @@ export function createPersistence({ cfg, dataDir, getCurrent, log, gitReady = tr
       saveState(dataDir, current.state, current.scan, { halfLifeHours: resolveHalfLifeHours(cfg.mood?.halfLifeHours) })
       writeProfile(dataDir, current.state, Date.now(), { mood: cfg.mood, name: cfg.name, userName: cfg.userName })
     } catch (error) {
-      log.warn?.(`[personality] 写入 state/PROFILE 失败：${error.message}`)
+      log.warn?.(`[personality] 写入 state/PERSONA 失败：${error.message}`)
     }
   }
 

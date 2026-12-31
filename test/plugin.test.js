@@ -352,14 +352,14 @@ test('plugin: 道歉/示好自动把疙瘩浇凉，不用调 repair', async (t) 
   assert.ok(after.bond.rift.heat < state.bond.rift.heat)
 })
 
-test('plugin: 落盘 state/state.json 和根目录 PROFILE.md，工具能读回', async (t) => {
+test('plugin: 落盘 state/state.json 和根目录 PERSONA.md，工具能读回', async (t) => {
   const { dir, ctx } = setup(t)
   const seed = ctx.registered.find((tool) => tool.name === 'persona_seed')
   await seed.execute({ name: '阿鱼', gender: '女', user_call: '老大' })
   await wait(30)
 
   assert.ok(existsSync(join(dir, 'state', 'state.json')))
-  const profile = readFileSync(join(dir, 'PROFILE.md'), 'utf8')
+  const profile = readFileSync(join(dir, 'PERSONA.md'), 'utf8')
   assert.match(profile, /# 阿鱼/)
 
   const state = ctx.registered.find((tool) => tool.name === 'persona_state')

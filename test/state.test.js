@@ -109,13 +109,13 @@ test('store: 原子写不留半截文件', () => {
     const file = join(dir, 'nested', 'x.json')
     writeJsonAtomic(file, { ok: 1 })
     assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { ok: 1 })
-    assert.equal(personaPaths(dir).profile, join(dir, 'PROFILE.md'))
+    assert.equal(personaPaths(dir).profile, join(dir, 'PERSONA.md'))
   } finally {
     cleanup()
   }
 })
 
-test('render: PROFILE.md 有人话、有六轴、标明派生', () => {
+test('render: PERSONA.md 有人话、有六轴、标明派生', () => {
   const { state } = fold([
     makeEvent('seed', 'dev-a', { name: '阿鱼', userCall: '老大' }, at('2026-11-01T10:00:00+08:00')),
     makeEvent('affect', 'dev-a', { signal: { v: 0.5, e: 0.3, t: 0 }, role: 'user' }, at('2026-11-01T10:05:00+08:00')),

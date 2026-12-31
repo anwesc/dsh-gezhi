@@ -27,7 +27,7 @@ test('git: ensureRepo 幂等，带 .gitattributes/.gitignore', { skip: SKIP }, (
     assert.match(readFileSync(join(dir, '.gitattributes'), 'utf8'), /eol=lf/)
     const ignore = readFileSync(join(dir, '.gitignore'), 'utf8')
     assert.match(ignore, /^state\/$/m)
-    assert.match(ignore, /^PROFILE\.md$/m)
+    assert.match(ignore, /^PERSONA\.md$/m)
     assert.match(ignore, /^USER\.md$/m)
     assert.match(ignore, /^exports\/$/m)
     assert.doesNotMatch(ignore, /^state\.json$/m)

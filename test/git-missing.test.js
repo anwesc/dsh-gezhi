@@ -64,7 +64,7 @@ test('persist: git 不可用时落盘照常，跳过提交/推送且不刷告警
 
   assert.deepEqual(warn, [])
   assert.ok(existsSync(join(dir, 'state', 'state.json')))
-  assert.ok(existsSync(join(dir, 'PROFILE.md')))
+  assert.ok(existsSync(join(dir, 'PERSONA.md')))
   assert.equal(existsSync(join(dir, '.git')), false)
 })
 

@@ -57,7 +57,7 @@ export function buildExportFiles(dataDir, state, nowMs, options = {}) {
   try {
     profile = options.profile ?? renderProfile(state, nowMs, options)
   } catch {
-    profile = textOf(paths.profile) ?? '# 还没有 PROFILE\n'
+    profile = textOf(paths.profile) ?? '# 还没有 PERSONA\n'
   }
   let userModel
   try {
@@ -65,7 +65,7 @@ export function buildExportFiles(dataDir, state, nowMs, options = {}) {
   } catch {
     userModel = textOf(paths.userModel) ?? '# 还没有 USER\n'
   }
-  files.push({ name: 'PROFILE.md', data: profile })
+  files.push({ name: 'PERSONA.md', data: profile })
   files.push({ name: 'USER.md', data: userModel })
 
   const stateText = textOf(paths.state)
@@ -108,7 +108,7 @@ export function buildExportFiles(dataDir, state, nowMs, options = {}) {
       turns: state?.stats?.userTurns ?? 0,
     },
     files: files.map((file) => file.name).concat('manifest.json').sort(),
-    note: '解压到 dataDir 即可：journal 是事件流，按顺序重放即可重建 state/state.json、PROFILE.md 与 USER.md；config/config.json 是可移植设置（不含本机路径、设备 id、远端与密钥）；skills/ 是个人技能原始文件。',
+    note: '解压到 dataDir 即可：journal 是事件流，按顺序重放即可重建 state/state.json、PERSONA.md 与 USER.md；config/config.json 是可移植设置（不含本机路径、设备 id、远端与密钥）；skills/ 是个人技能原始文件。',
   }
   files.unshift({ name: 'manifest.json', data: `${JSON.stringify(manifest, null, 2)}\n` })
 

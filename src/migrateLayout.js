@@ -3,8 +3,9 @@
  *
  * v1：根目录 config.json / state.json / distill.json / user-review.json，
  *     派生和导出都挤在 view/ 里。
- * v2：根目录只留 README.md、PROFILE.md、USER.md、EXPORT.md；
+ * v2：根目录只留 README.md、PERSONA.md、USER.md、EXPORT.md；
  *     JSON 进 config/、state/、runtime/，导出 zip 进 exports/。
+ * v2 早期的 PROFILE.md 也归到这里：启动时改名成 PERSONA.md。
  *
  * 规则：只移动、不覆盖；目标已存在就保留目标（新文件），旧文件原样留下。
  * 用户可能正在用旧版本插件，或者自己改过仓库；所以任何一步失败都交给调用方 warn，不阻断启动。
@@ -20,7 +21,8 @@ const FILE_MOVES = [
   ['state.json', 'state/state.json'],
   ['distill.json', 'runtime/distill.json'],
   ['user-review.json', 'runtime/user-review.json'],
-  ['view/PROFILE.md', 'PROFILE.md'],
+  ['view/PROFILE.md', 'PERSONA.md'],
+  ['PROFILE.md', 'PERSONA.md'],
   ['view/USER.md', 'USER.md'],
   ['view/EXPORT.md', 'EXPORT.md'],
 ]

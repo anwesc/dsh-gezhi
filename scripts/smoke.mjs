@@ -1,4 +1,4 @@
-// 手动冒烟：走一遍「出生 → 八轮对话 → 关系变化 → 突变 → 看注入和 PROFILE」
+// 手动冒烟：走一遍「出生 → 八轮对话 → 关系变化 → 突变 → 看注入和 PERSONA」
 import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -72,4 +72,4 @@ console.log('记忆-召回:\n' + (await recall.execute({ query: '人格' })) + '
 
 console.log('state（变动后）:\n' + (await state.execute()) + '\n')
 await new Promise((r) => setTimeout(r, 50))
-console.log('PROFILE:\n' + readFileSync(join(dir, 'view', 'PROFILE.md'), 'utf8'))
+console.log('PERSONA:\n' + readFileSync(join(dir, 'PERSONA.md'), 'utf8'))

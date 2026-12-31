@@ -51,7 +51,7 @@ test('layout: v2 路径表把 JSON 放回各自文件夹，人读 Markdown 留�
   assert.equal(paths.state, join(dir, 'state', 'state.json'))
   assert.equal(paths.distill, join(dir, 'runtime', 'distill.json'))
   assert.equal(paths.userReview, join(dir, 'runtime', 'user-review.json'))
-  assert.equal(paths.profile, join(dir, 'PROFILE.md'))
+  assert.equal(paths.profile, join(dir, 'PERSONA.md'))
   assert.equal(paths.userModel, join(dir, 'USER.md'))
   assert.equal(paths.exportDoc, join(dir, 'EXPORT.md'))
   assert.equal(paths.exports, join(dir, 'exports'))
@@ -73,7 +73,7 @@ test('布局迁移：v1 文件全部搬到 v2，空 view 被清掉，README 与 
   assert.equal(readFileSync(join(dir, 'state', 'state.json'), 'utf8'), '{"version":2}\n')
   assert.equal(readFileSync(join(dir, 'runtime', 'distill.json'), 'utf8'), '{"count":1}\n')
   assert.equal(readFileSync(join(dir, 'runtime', 'user-review.json'), 'utf8'), '{"count":2}\n')
-  assert.equal(readFileSync(join(dir, 'PROFILE.md'), 'utf8'), '# 旧档案\n')
+  assert.equal(readFileSync(join(dir, 'PERSONA.md'), 'utf8'), '# 旧档案\n')
   assert.equal(readFileSync(join(dir, 'USER.md'), 'utf8'), '# 旧用户模型\n')
   assert.equal(readFileSync(join(dir, 'EXPORT.md'), 'utf8'), '# 旧导出\n')
   assert.equal(readFileSync(join(dir, 'exports', 'old.zip'), 'utf8'), 'zip\n')
@@ -144,8 +144,38 @@ test('布局迁移：启动时先迁移，再建目录和脚手架，新写入�
 
   assert.equal(result.dataDir, dir)
   assert.deepEqual(logs, [])
-  assert.deepEqual(readdirSync(dir).sort(), ['.gitignore', 'EXPORT.md', 'PROFILE.md', 'README.md', 'USER.md', 'config', 'exports', 'journal', 'runtime', 'skills', 'state'])
+  assert.deepEqual(readdirSync(dir).sort(), ['.gitignore', 'EXPORT.md', 'PERSONA.md', 'README.md', 'USER.md', 'config', 'exports', 'journal', 'runtime', 'skills', 'state'])
   assert.ok(existsSync(join(dir, 'config', 'config.json')))
   assert.ok(existsSync(join(dir, 'state', 'state.json')))
   assert.equal(existsSync(join(dir, 'view')), false)
+})
+
+test('布局迁移：v2 早期的 PROFILE.md 改名为 PERSONA.md，旧的 .gitignore 补上 PERSONA.md', (t) => {
+  const { dir, cleanup } = tmp()
+  t.after(cleanup)
+  const oldIgnore = ['# 派生缓存，可从 journal 重放', 'state/', 'PROFILE.md', 'USER.md', 'EXPORT.md', 'exports/', '*.tmp', ''].join('\n')
+  writeFileSync(join(dir, 'PROFILE.md'), '# 旧名档案\n', 'utf8')
+  writeFileSync(join(dir, '.gitignore'), oldIgnore, 'utf8')
+
+  const result = migrateLayout(dir)
+  assert.ok(result.moved.includes('PROFILE.md → PERSONA.md'))
+  assert.equal(readFileSync(join(dir, 'PERSONA.md'), 'utf8'), '# 旧名档案\n')
+  assert.equal(existsSync(join(dir, 'PROFILE.md')), false)
+  const ignore = readFileSync(join(dir, '.gitignore'), 'utf8')
+  assert.match(ignore, /^PERSONA\.md$/m)
+  assert.doesNotMatch(ignore, /^PROFILE\.md$/m)
+  assert.match(ignore, /^USER\.md$/m)
+  assert.equal(result.gitignore, true)
+
+  // 重复执行安全
+  const again = migrateLayout(dir)
+  assert.deepEqual(again.moved, [])
+  assert.equal(again.gitignore, false)
+
+  // 已有 PERSONA.md 时保留目标文件，不动旧文件（和其它迁移冲突策略一致）
+  writeFileSync(join(dir, 'PROFILE.md'), '# 冲突旧档案\n', 'utf8')
+  writeFileSync(join(dir, 'PERSONA.md'), '# 新档案\n', 'utf8')
+  migrateLayout(dir)
+  assert.equal(readFileSync(join(dir, 'PERSONA.md'), 'utf8'), '# 新档案\n')
+  assert.equal(readFileSync(join(dir, 'PROFILE.md'), 'utf8'), '# 冲突旧档案\n')
 })

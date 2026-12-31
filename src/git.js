@@ -23,7 +23,7 @@ const GITATTRIBUTES = [
 export const GITIGNORE = [
   '# 派生缓存，可从 journal 重放',
   'state/',
-  'PROFILE.md',
+  'PERSONA.md',
   'USER.md',
   'EXPORT.md',
   'exports/',
@@ -33,7 +33,8 @@ export const GITIGNORE = [
 
 /** v1 的默认忽略表。旧仓库升级时只按行替换状态/视图这两类派生项，保留用户自己加的行。 */
 const LEGACY_IGNORE_LINES = new Set(['state.json', 'view/'])
-const IGNORE_PATTERNS = ['state/', 'PROFILE.md', 'USER.md', 'EXPORT.md', 'exports/']
+const RENAMED_IGNORE_LINES = new Map([['PROFILE.md', 'PERSONA.md']])
+const IGNORE_PATTERNS = ['state/', 'PERSONA.md', 'USER.md', 'EXPORT.md', 'exports/']
 
 /**
  * 把旧默认 .gitignore 升级成新布局（派生缓存不进 Git）。
@@ -43,7 +44,7 @@ export function upgradeGitignore(dataDir) {
   const ignore = join(dataDir, '.gitignore')
   if (!existsSync(ignore)) return false
   const before = readFileSync(ignore, 'utf8')
-  if (before === GITIGNORE) return false
+  if (before.replace(/\r\n/g, '\n') === GITIGNORE) return false
   const lines = before.replace(/\r\n/g, '\n').split('\n')
   const generated = lines.some((line) => line.trim() === '# 派生缓存，可从 journal 重放')
   const hasLegacy = lines.some((line) => LEGACY_IGNORE_LINES.has(line.trim()))
@@ -56,23 +57,30 @@ export function upgradeGitignore(dataDir) {
       if (!out.includes('state/')) out.push('state/')
       changed = true
     } else if (trimmed === 'view/') {
-      for (const pattern of ['PROFILE.md', 'USER.md', 'EXPORT.md', 'exports/']) {
+      for (const pattern of ['PERSONA.md', 'USER.md', 'EXPORT.md', 'exports/']) {
         if (!out.includes(pattern)) out.push(pattern)
       }
+      changed = true
+    } else if (RENAMED_IGNORE_LINES.has(trimmed)) {
+      const renamed = RENAMED_IGNORE_LINES.get(trimmed)
+      if (!out.includes(renamed)) out.push(renamed)
       changed = true
     } else {
       out.push(line)
     }
   }
-  if (changed) {
-    // 补齐自动生成模板里还没出现的模式（比如旧文件少了某一行）。
+  // 补齐自动生成模板里还没出现的模式（比如旧文件少了某一行，或改名后的 PERSONA.md）。
+  if (generated) {
     for (const pattern of IGNORE_PATTERNS) {
       if (!out.some((line) => line.trim() === pattern)) {
         const tempIndex = out.indexOf('*.tmp')
         if (tempIndex >= 0) out.splice(tempIndex, 0, pattern)
         else out.push(pattern)
+        changed = true
       }
     }
+  }
+  if (changed) {
     writeFileSync(ignore, out.join('\n'), 'utf8')
   }
   return changed

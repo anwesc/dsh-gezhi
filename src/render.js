@@ -1,5 +1,5 @@
 /**
- * 人看的视图：view/PROFILE.md。
+ * 人看的视图：根目录的 PERSONA.md（旧名 PROFILE.md，启动时自动迁移）。
  * 派生文件，每次状态变化重写；**不要手改**（下次重放就覆盖了）。
  */
 import { AXES, AXIS_LABELS } from './traits.js'
