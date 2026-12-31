@@ -174,6 +174,16 @@ window.__ModuleLoader__.load({
         ],
       },
       {
+        id: 'growth',
+        title: '性格成长',
+        hint: '后台每 N 轮或空闲 M 分钟后，用宿主当前默认模型从最近对话里找「长期成立」的性格证据。每次最多一根轴 ±0.03、每天每轴最多 0.06；证据必须能在用户原话里逐字找到，找不到就不写。',
+        rows: [
+          { key: 'growthReview.enabled', kind: 'switch', label: '自动梳理性格', hint: '开着才会按轮次/空闲自动找成长证据；关掉后仍可在对话里用 persona_grow 手动记慢成长、persona_shift 记重大突变，或让助手用 persona_growth_review 立刻跑一次' },
+          { key: 'growthReview.everyTurns', kind: 'number', label: '每多少轮', hint: '距上次整理又聊了这么多轮就整理一次；0 表示不按轮次', unit: '轮', min: 0, max: 500, step: 1 },
+          { key: 'growthReview.idleMinutes', kind: 'number', label: '空闲多久后', hint: '对话安静这么久后整理一次；0 表示不按空闲', unit: '分钟', min: 0, max: 1440, step: 1 },
+        ],
+      },
+      {
         id: 'index',
         title: '记忆索引',
         hint: '每轮只带一小段目录：按字数预算装，重要的常驻，不重要的自己淡出。',
@@ -287,7 +297,7 @@ window.__ModuleLoader__.load({
     // 页签内的小标题顺序。高级设置照着这个顺序排，找参数时和所在页签对得上。
     const TAB_SECTIONS = [
       ['basic', 'mood', 'relationship', 'prompt'],
-      ['userModel', 'review'],
+      ['userModel', 'review', 'growth'],
       ['index', 'nudge', 'recall', 'fold', 'distill', 'basis'],
       ['proactive'],
       ['storage', 'journal'],

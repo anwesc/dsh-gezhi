@@ -84,6 +84,8 @@ test('plugin: 注册了 prompt 上下文和 session/event 监听', async (t) => 
     'persona_digest',
     'persona_export',
     'persona_forget',
+    'persona_grow',
+    'persona_growth_review',
     'persona_invalidate',
     'persona_observe',
     'persona_pin',

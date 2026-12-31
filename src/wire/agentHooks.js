@@ -9,12 +9,13 @@ import { ActivityTracker, ProactiveNudge } from '../proactive.js'
  * @param {any} ctx
  * @param {{ cfg: any, log: any, worklogBuffer: any, episodeBuffer: any,
  *   flushWorklog: Function, writeEpisode: Function, getConsolidation: () => any, getUserReview?: () => any,
+ *   getGrowthReview?: () => any,
  *   refresh: Function, record: Function, sessionGate: any, sessionCwd: Function,
  *   setTracker: (tracker: any) => void }} deps
  */
 export function registerAgentHooks(ctx, deps) {
   const {
-    cfg, log, worklogBuffer, episodeBuffer, flushWorklog, writeEpisode, getConsolidation, getUserReview,
+    cfg, log, worklogBuffer, episodeBuffer, flushWorklog, writeEpisode, getConsolidation, getUserReview, getGrowthReview,
     refresh, record, sessionGate, sessionCwd, setTracker,
   } = deps
   const hookedAgents = new WeakSet()
@@ -56,9 +57,14 @@ export function registerAgentHooks(ctx, deps) {
             }
             getConsolidation()?.onTurnEnd()
             try {
-              getUserReview?.()?.onTurnEnd?.()
+              getUserReview?.()?.onTurnEnd?.(target)
             } catch (error) {
               log.warn?.(`[personality] 用户模型整理计时失败：${error.message}`)
+            }
+            try {
+              getGrowthReview?.()?.onTurnEnd?.(target)
+            } catch (error) {
+              log.warn?.(`[personality] 性格成长计时失败：${error.message}`)
             }
           })
         } catch (error) {

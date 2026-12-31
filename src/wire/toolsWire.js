@@ -7,12 +7,13 @@ import { writeExportZip } from '../bundle.js'
 import { renderProfile, writeUserModel } from '../render.js'
 import { writeFileAtomic } from '../store.js'
 import { registerPersonaTools } from '../tools.js'
+import { growthTodayTotal } from '../growth.js'
 
 /**
  * @param {{ ctx: any, toolFactory: Function, cfg: object, dataDir: string, deviceId: string, paths: { exportDoc: string },
  *   refresh: Function, record: Function, recallContext: any, findAgent: Function, sessionCwd: Function, projectId?: Function, log: any }} deps
  */
-export function registerToolsWire({ ctx, toolFactory, cfg, dataDir, deviceId, paths, refresh, record, recallContext, findAgent, sessionCwd, projectId, log }) {
+export function registerToolsWire({ ctx, toolFactory, cfg, dataDir, deviceId, paths, refresh, record, recallContext, findAgent, sessionCwd, projectId, log, reviewGrowth }) {
   const view = () => ({ mood: cfg.mood, name: cfg.name, userName: cfg.userName })
   const repoOf = id => id ? recallContext.peek(id)?.cwd ?? sessionCwd(findAgent(id)) : undefined
   try {
@@ -35,8 +36,10 @@ export function registerToolsWire({ ctx, toolFactory, cfg, dataDir, deviceId, pa
       getRecallDebug: recallContext.readDebug,
       writeExportZip: (state) => writeExportZip(dataDir, state, Date.now(), view()),
       userName: () => cfg.userName,
+      growthToday: (axis) => growthTodayTotal(refresh().scan?.events ?? [], axis, Date.now()),
+      reviewGrowth,
     })
-    log.info?.('[personality] 工具已注册：persona_state / persona_seed / persona_pin / persona_bond / persona_shift / persona_remember / persona_observe / persona_recall / persona_digest / persona_forget / persona_reset / persona_export')
+    log.info?.('[personality] 工具已注册：persona_state / persona_seed / persona_pin / persona_bond / persona_grow / persona_growth_review / persona_shift / persona_remember / persona_observe / persona_recall / persona_digest / persona_forget / persona_reset / persona_export')
   } catch (error) {
     log.warn?.('[personality] 工具注册失败：' + error.message)
   }

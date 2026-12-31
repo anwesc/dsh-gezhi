@@ -5,7 +5,7 @@
  *
  *   对话 ──appraise──▶ affect 事件 ──replay──▶ state ──prompt──▶ 这一轮怎么说话
  *                          │                    │
- *                          │                    └── PROFILE.md（人看）
+ *                          │                    └── PERSONA.md（人看；旧名 PROFILE.md）
  *                          └── journal/<device>/YYYY-MM.jsonl（git 同步）
  *
  * 设计红线（改代码前先读一遍）：
@@ -27,6 +27,7 @@ import { registerAgentHooks } from './src/wire/agentHooks.js'
 import { registerConversation } from './src/wire/conversation.js'
 import { createBondSettler } from './src/wire/bondGrowth.js'
 import { createUserReview } from './src/wire/userReview.js'
+import { createGrowthReview } from './src/wire/growthReview.js'
 import { registerCommands } from './src/wire/commands.js'
 import { registerSettingsApis } from './src/wire/settingsApi.js'
 import { createConsolidation } from './src/wire/consolidate.js'
@@ -166,6 +167,8 @@ export function apply(ctx, inlineConfig = {}) {
 
   // ── 用户模型整理：每 N 轮 / 空闲 M 分钟后，从最近对话里抽有原话的观察（见 src/wire/userReview.js）──
   const userReview = createUserReview(ctx, { cfg, dataDir, refresh, record, log })
+  // ── 性格成长整理：每 N 轮 / 空闲 M 分钟后，从最近对话里找有原话证据的长期倾向（见 src/wire/growthReview.js）──
+  const growthReview = createGrowthReview(ctx, { cfg, dataDir, refresh, record, log })
 
   // ── 对话索引（见 src/wire/sessionIndex.js）──────────────────────────
   const { recallFor, flushWorklog, recordMessage, writeEpisode } = createSessionIndex({
@@ -183,7 +186,8 @@ export function apply(ctx, inlineConfig = {}) {
   // ── 主动开口 / 回合收口（见 src/wire/agentHooks.js）──────────────────────
   registerAgentHooks(ctx, {
     cfg, log, worklogBuffer, episodeBuffer, flushWorklog, writeEpisode,
-    getConsolidation: () => consolidation, getUserReview: () => userReview, refresh, record, sessionGate, sessionCwd,
+    getConsolidation: () => consolidation, getUserReview: () => userReview, getGrowthReview: () => growthReview,
+    refresh, record, sessionGate, sessionCwd,
     setTracker: (next) => { tracker = next },
   })
 
@@ -209,9 +213,12 @@ export function apply(ctx, inlineConfig = {}) {
 
   // ── 工具（见 src/wire/toolsWire.js）──────────────────────────────────
   const toolFactory = defineToolOverride ?? hostDefineTool ?? localDefineTool
-  registerToolsWire({ ctx, toolFactory, cfg, dataDir, deviceId, paths, refresh, record, recallContext, findAgent, sessionCwd, projectId, log })
+  registerToolsWire({
+    ctx, toolFactory, cfg, dataDir, deviceId, paths, refresh, record, recallContext, findAgent, sessionCwd, projectId, log,
+    reviewGrowth: (agent) => growthReview.run({ manual: true, trigger: 'manual', agent }),
+  })
 
-  // 启动时把已有 journal 落成 state + PROFILE（首次运行会生成 view/PROFILE.md）
+  // 启动时把已有 journal 落成 state + PERSONA（首次运行会生成根目录 PERSONA.md）
   persistNow()
   vectors.schedule(3000)
   scheduleCommit(1_500)
@@ -219,6 +226,7 @@ export function apply(ctx, inlineConfig = {}) {
   ctx.effect?.(() => () => {
     consolidation.dispose()
     userReview.dispose()
+    growthReview.dispose()
     vectors.dispose()
     persistence.dispose()
     projectId.clear?.()

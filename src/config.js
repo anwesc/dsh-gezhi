@@ -19,6 +19,7 @@ import { expandPath } from './paths.js'
 import { legacyRepoConfigPath, repoConfigPath } from './layout.js'
 import { BOND } from './bond.js'
 import { USER_REVIEW } from './userReview.js'
+import { GROWTH_REVIEW } from './growth.js'
 
 /** 旧版默认存储仓库：默认目录改名后只用于一次性迁移与迁移失败时的回退 */
 export const LEGACY_DEFAULT_DATA_DIR = join(homedir(), '.personality')
@@ -75,6 +76,12 @@ export const DEFAULT_CONFIG = {
     idleMinutes: USER_REVIEW.idleMinutes,
     pruneEnabled: USER_REVIEW.pruneEnabled,
     pruneStaleDays: USER_REVIEW.pruneStaleDays,
+  },
+  /** 性格的日常慢成长：后台从最近对话里找长期证据，小步推动哪根轴；护栏见 traits.js */
+  growthReview: {
+    enabled: GROWTH_REVIEW.enabled,
+    everyTurns: GROWTH_REVIEW.everyTurns,
+    idleMinutes: GROWTH_REVIEW.idleMinutes,
   },
   memory: {
     /** 强度减半天数 */

@@ -6,8 +6,6 @@
  *
  * 只通过 record() 写事件；模型不可用就安静退出，绝不写半条。
  */
-import { join } from 'node:path'
-
 import { BASIS, buildReviewPrompt, checkBasis, parseReview, pickChecks } from '../basis.js'
 import { DISTILL, buildDistillPrompt, buildFoldDraft, canRun, nextCounter, parseDistill, pickCandidates } from '../distill.js'
 import {
@@ -22,25 +20,44 @@ import { unfoldCandidates } from '../unfold.js'
 const MODEL_TIMEOUT_MS = 60 * 1000
 const DEFRAG_COOLDOWN_MS = 30 * 60_000
 
-/** 宿主默认模型；拿不到就返回 null */
-export function pickModel(ctx) {
+/**
+ * 取后台任务用的模型：优先当前会话正在用的模型，取不到再退回宿主默认模型。
+ * 默认模型可能没配好或不可用，而主会话能跑说明会话自己的选择是通的。
+ */
+export function pickModel(ctx, agent) {
   const llm = ctx.get?.('llm')
-  const selection = ctx.get?.('agentDefaultModel')?.currentSelection?.()
+  let selection
+  try {
+    selection = agent?.model?.current?.()
+  } catch {
+    selection = undefined
+  }
+  if (!selection) selection = ctx.get?.('agentDefaultModel')?.currentSelection?.()
   const provider = selection?.provider ?? selection?.selection?.provider
   const model = selection?.model ?? selection?.selection?.model
+  const reasoningEffort = selection?.reasoningEffort ?? selection?.selection?.reasoningEffort
   if (!llm?.stream || !provider || !model) return null
-  return { llm, provider, model }
+  return { llm, provider, model, ...(reasoningEffort !== undefined ? { reasoningEffort } : {}) }
 }
 
-/** 流式跑一次，拼出全文；超时由 AbortController 兜底 */
-export async function complete(target, { system, user, maxTokens, temperature, purpose }) {
+/**
+ * 流式跑一次，拼出正文与诊断信息；超时由 AbortController 兜底。
+ * 带推理的模型会先发 reasoning-delta 再发 text-delta；这里只把 text-delta 当正文，
+ * 但记下 reasoningChars / finish，方便后台任务排查「为什么一个字都没拿到」。
+ */
+export async function completeWithMeta(target, { system, user, maxTokens, temperature, purpose }) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), MODEL_TIMEOUT_MS)
   try {
     let text = ''
+    let reasoningChars = 0
+    let finish = null
+    let failure = null
+    const chunkTypes = {}
     for await (const chunk of target.llm.stream({
       provider: target.provider,
       model: target.model,
+      ...(target.reasoningEffort !== undefined ? { reasoningEffort: target.reasoningEffort } : {}),
       system,
       messages: [{ role: 'user', content: [{ type: 'text', text: user }] }],
       maxTokens,
@@ -48,12 +65,33 @@ export async function complete(target, { system, user, maxTokens, temperature, p
       signal: controller.signal,
       purpose,
     })) {
-      if (chunk?.type === 'text-delta') text += chunk.text ?? ''
+      const type = chunk?.type ?? 'unknown'
+      chunkTypes[type] = (chunkTypes[type] ?? 0) + 1
+      if (type === 'text-delta') text += chunk.text ?? ''
+      else if (type === 'reasoning-delta') reasoningChars += String(chunk.text ?? '').length
+      else if (type === 'finish') {
+        finish = chunk.reason?.kind ?? chunk.reason ?? null
+        failure = chunk.reason?.failure ?? null
+      }
     }
-    return text
+    if (finish === 'error' || finish === 'aborted') {
+      const reason = failure?.message ?? failure?.code ?? '未知原因'
+      const code = failure?.code ?? finish
+      const error = new Error(`模型流结束于 ${finish}：${reason}（${code}）`)
+      error.code = code
+      if (failure?.status !== undefined) error.status = failure.status
+      error.failure = failure
+      throw error
+    }
+    return { text, reasoningChars, finish, chunkTypes }
   } finally {
     clearTimeout(timer)
   }
+}
+
+/** 只要正文的调用方（观察整理 / 自动巩固 / 依据核对）走这里。 */
+export async function complete(target, options) {
+  return (await completeWithMeta(target, options)).text
 }
 
 /**

@@ -74,7 +74,7 @@ test('define-tool: 人格工具都能编译成合法定义', () => {
     writeExportZip: () => '',
     userName: () => '老大',
   })
-  assert.equal(tools.size, 14)
+  assert.equal(tools.size, 16)
   const debug = tools.get('persona_recall_debug').parameters
   assert.equal(debug.properties.session_id.type, 'string')
   assert.equal(debug.properties.previous.type, 'boolean')

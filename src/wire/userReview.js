@@ -21,6 +21,8 @@ export function createUserReview(ctx, { cfg, dataDir, refresh, record, log }) {
   const counterFile = layoutPaths(dataDir).userReview
   let timer = null
   let busy = false
+  /** 最近一次触发整理的会话：优先用它的模型，别依赖可能没配好的默认模型。 */
+  let lastAgent = null
   // 还没有 user-review.json 时的内存游标：第一次 onTurnEnd 只记下当前回合数，不翻旧账；
   // 不能每次都取当前回合数，否则永远不会"比上次多聊了几轮"。
   let fallbackLastTurn = null
@@ -106,8 +108,9 @@ export function createUserReview(ctx, { cfg, dataDir, refresh, record, log }) {
     timer.unref?.()
   }
 
-  function onTurnEnd() {
+  function onTurnEnd(agent) {
     try {
+      if (agent) lastAgent = agent
       const current = options()
       if (!current.enabled) return
       const snapshot = refresh()
@@ -125,9 +128,10 @@ export function createUserReview(ctx, { cfg, dataDir, refresh, record, log }) {
     }
   }
 
-  async function run({ manual = false, trigger = 'manual' } = {}) {
+  async function run({ manual = false, trigger = 'manual', agent } = {}) {
     if (busy) return { ok: false, code: 'busy', reason: '正在整理中，请稍后再试。' }
     clearTimer()
+    if (agent) lastAgent = agent
 
     const now = Date.now()
     const current = options()
@@ -156,7 +160,7 @@ export function createUserReview(ctx, { cfg, dataDir, refresh, record, log }) {
       return summarize({ ok: true, added: 0, promoted: 0, skipped: 0, message: '最近没有用户发言，没整理。', trigger })
     }
 
-    const target = pickModel(ctx)
+    const target = pickModel(ctx, lastAgent)
     if (!target) {
       const reason = '没有可用的模型（或还没选默认模型）'
       log.warn?.(`[personality] 用户模型整理跳过：${reason}`)

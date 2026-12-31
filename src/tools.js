@@ -6,7 +6,7 @@
  * - 能给用户看的，一律返回人话 + 路径；不返回 JSON 大对象。
  * - reset 要 confirm=true，避免模型顺手把人格清了。
  */
-import { AXES, AXIS_LABELS, SHIFT, checkShift, clamp01, isAxis } from './traits.js'
+import { AXES, AXIS_LABELS, GROWTH, SHIFT, checkGrowth, checkShift, clamp01, isAxis } from './traits.js'
 import { bondLabel, checkBond, riftLevelLabel } from './bond.js'
 import { baseline, decay, moodLabel } from './mood.js'
 import { describeTraits } from './prompt.js'
@@ -14,7 +14,7 @@ import { isVisible, memoryStats, normalizeLinks, normalizeTags, searchPages, sub
 import { pageScope } from './scope.js'
 import { OBSERVATION, normalizeObservationKey, observationStats } from './observations.js'
 import { checkWrite, gateConfig } from './gate.js'
-import { basisLabel, parseBasis } from './basis.js'
+import { parseBasis } from './basis.js'
 import { personaName, userCall } from './call.js'
 
 const SHIFT_MAX = SHIFT.maxDelta
@@ -126,6 +126,7 @@ export function registerPersonaTools(ctx, defineTool, rt) {
       const selfMemory = memoryStats(state, 'self')
       const userMemory = memoryStats(state, 'user')
       const observed = observationStats(state)
+      const growthTotal = AXES.reduce((sum, axis) => sum + (Number(state.traits[axis]?.n) || 0), 0)
       const lines = [
         `名字：${personaName(state, rt.getConfig?.()?.name) || state.profile?.name || '（还没起名字）'}${rt.getConfig?.()?.userName || state.profile?.userCall ? `；称呼对方「${userCall(state, rt.getConfig?.()?.userName ?? rt.userName?.())}」` : ''}`,
         `性格：${describeTraits(state.traits)}`,
@@ -133,6 +134,7 @@ export function registerPersonaTools(ctx, defineTool, rt) {
         `心情：${moodLine(state, Date.now(), rt.getConfig?.()?.mood?.halfLifeHours)}`,
         `相处：${state.stats.userTurns} 轮 · 亲密度 ${fmt(state.intimacy)} · ${state.stats.events} 条事件`,
         `记忆：${selfMemory.visible} 条在册${selfMemory.folded ? `（${selfMemory.folded} 条整理页）` : ''}${selfMemory.isolated ? `，${selfMemory.isolated} 条还没有互链` : ''}${userMemory.visible || observed.count ? ` · 关于${userCall(state, rt.userName?.())} ${userMemory.visible} 条页 / ${observed.count} 条观察` : ''}${memory.forgotten ? `，忘了 ${memory.forgotten} 条` : ''}`,
+        growthTotal ? `成长：${growthTotal} 次` : null,
         state.shifts?.length ? `突变：${state.shifts.length} 次` : null,
         pinned.length ? `固定：${pinned.join('、')}` : null,
       ].filter(Boolean)
@@ -220,7 +222,7 @@ export function registerPersonaTools(ctx, defineTool, rt) {
       axis: { type: 'string', required: true, description: `轴名：${AXES.join(' / ')}` },
       delta: { type: 'number', required: true, description: `变化量，±${SHIFT_MAX} 以内；涨为正、跌为负` },
       evidence: { type: 'string', required: true, description: '用户原话里的一段，逐字抄（≥6 字）' },
-      gist: { type: 'string', description: '一句话：为什么变（会显示在 PROFILE 里）' },
+      gist: { type: 'string', description: '一句话：为什么变（会显示在 PERSONA.md 里）' },
     },
     output: TEXT_OUTPUT,
     execute(args, exec) {
@@ -234,6 +236,43 @@ export function registerPersonaTools(ctx, defineTool, rt) {
       if (!verdict.ok) return Promise.resolve(`没有执行：${verdict.message}（${verdict.code}）`)
       const before = state.traits[axis]?.v ?? 0.5
       rt.record({ kind: 'shift', axis, delta, evidence, gist })
+      const after = rt.refresh().state
+      return Promise.resolve(`记下了：${AXIS_LABELS[axis]} ${fmt(before)} → ${fmt(after.traits[axis].v)}。`)
+    },
+  }))
+
+  tools.push(defineTool({
+    name: 'persona_grow',
+    description: `性格的日常慢成长（不是突发改变）：某根轴被长期相处反复印证时，小步推一下（|delta|≤${GROWTH.maxDelta}，越往高处阻力越大）。出生满 ${GROWTH.minTurns} 轮且满 1 天后才允许；单日每轴累计 ≤${GROWTH.maxDaily}；evidence 必须是用户原话里的一小段。只有某件事真的改变了什么，才用 persona_shift。`,
+    parameters: {
+      axis: { type: 'string', required: true, description: `轴名：${AXES.join(' / ')}` },
+      delta: { type: 'number', required: true, description: `变化量，±${GROWTH.maxDelta} 以内；涨为正、跌为负` },
+      evidence: { type: 'string', required: true, description: `用户原话里的一段，逐字抄（≥${SHIFT.minEvidenceChars} 字）` },
+      gist: { type: 'string', description: '一句话：为什么这样变（会显示在档案里）' },
+    },
+    output: TEXT_OUTPUT,
+    execute(args, exec) {
+      const { state } = rt.refresh()
+      const axis = String(args?.axis ?? '')
+      const delta = Number(args?.delta)
+      const evidence = String(args?.evidence ?? '').trim()
+      const gist = args?.gist ? String(args.gist).trim() : null
+      if (evidence.length < SHIFT.minEvidenceChars) {
+        return Promise.resolve(`没有执行：成长必须给 evidence——抄一段用户原话（至少 ${SHIFT.minEvidenceChars} 字）。`)
+      }
+      if (rt.verifyEvidence && !rt.verifyEvidence(evidence, exec?.agent?.id)) {
+        return Promise.resolve('没有执行：这段证据在最近的对话里找不到原话，不能拿它当理由。')
+      }
+      const todayTotal = rt.growthToday?.(axis) ?? 0
+      const verdict = checkGrowth(state, {
+        axis,
+        delta,
+        evidence: [{ quote: evidence }],
+        todayTotal,
+      }, { nowMs: Date.now() })
+      if (!verdict.ok) return Promise.resolve(`没有执行：${verdict.message}（${verdict.code}）`)
+      const before = state.traits[axis]?.v ?? 0.5
+      rt.record({ kind: 'growth', axis, delta, evidence: [{ quote: evidence }], gist, why: 'tool' })
       const after = rt.refresh().state
       return Promise.resolve(`记下了：${AXIS_LABELS[axis]} ${fmt(before)} → ${fmt(after.traits[axis].v)}。`)
     },
@@ -315,6 +354,25 @@ export function registerPersonaTools(ctx, defineTool, rt) {
       return Promise.resolve(
         `${existed ? '更新了' : '记下了'}「${title}」（${path}${subject === 'user' ? `，关于${userCall(state, rt.userName?.())}` : ''}${salience === 1 ? '，永远记得' : ''}${related}）。${miss}`,
       )
+    },
+  }))
+
+  tools.push(defineTool({
+    name: 'persona_growth_review',
+    description: '立即整理一次性格成长：从当前证据窗口（最近 7 天最多 60 条用户消息）里找有原话证据的长期倾向，按成长护栏小步改轴。手动整理不受轮次/每日自动整理上限限制；返回改了哪些轴或为什么没改。用户要求马上看一次成长整理效果时调用。',
+    parameters: {},
+    output: TEXT_OUTPUT,
+    execute(_args, exec) {
+      if (typeof rt.reviewGrowth !== 'function') return Promise.resolve('当前没有可用的性格成长整理功能。')
+      return Promise.resolve(rt.reviewGrowth(exec?.agent)).then((result) => {
+        if (!result?.ok) return `没有整理：${result?.reason ?? result?.code ?? '未知原因'}`
+        const lines = [String(result.message ?? '整理完成。')]
+        const skipped = Array.isArray(result.lastReview?.skipped) ? result.lastReview.skipped : []
+        const reasons = [...new Set(skipped.map((item) => item.reason).filter(Boolean))]
+        if (reasons.length) lines.push(`跳过原因：${reasons.join('、')}`)
+        if (result.lastReview?.windowMessages != null) lines.push(`证据窗口：${result.lastReview.windowMessages} 条用户消息`)
+        return lines.join('\n')
+      }).catch((error) => `整理失败：${error.message}`)
     },
   }))
 
@@ -484,7 +542,7 @@ export function registerPersonaTools(ctx, defineTool, rt) {
 
   tools.push(defineTool({
     name: 'persona_export',
-    description: '导出当前格·记忆：markdown 给人看，另打一个 zip（含 journal、state、PROFILE、USER）方便整个拿走或换机导入。返回文件路径。',
+    description: '导出当前格·记忆：markdown 给人看，另打一个 zip（含 journal、state、PERSONA、USER）方便整个拿走或换机导入。返回文件路径。',
     parameters: {},
     output: TEXT_OUTPUT,
     execute() {
