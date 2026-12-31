@@ -5,6 +5,7 @@ import { DEFAULT_CONFIG } from '../src/config.js'
 import { makeEvent } from '../src/journal.js'
 import { emptyState, fold } from '../src/replay.js'
 import {
+  USER_INJECTION_NOTE,
   buildInjection,
   buildInjectionWithBudget,
   CUSTOM_MAX_CHARS,
@@ -184,4 +185,20 @@ test('prompt 预览：用户模型上限 0 表示关掉，超限会在末尾加�
   assert.equal(tight.budget.user.used, 24)
   assert.ok(tight.budget.user.originalChars > 24)
   assert.equal(tight.budget.user.truncated, true)
+})
+
+test('prompt 预览：用户模型上限紧时先压观察，保留可执行的用途说明', () => {
+  const state = activeState()
+  const tight = buildPromptPreview({ cfg: config({ userMaxChars: 130 }), state, now: T0.getTime() })
+  assert.ok(tight.user.length <= 130)
+  assert.ok(tight.user.includes(USER_INJECTION_NOTE), '用途说明不能被上限裁掉')
+  assert.match(tight.user, /^【关于老大】你观察到的事（不是他自己说的）：/)
+  assert.match(tight.user, /…/, '观察放不下时截断并标省略号')
+  assert.equal(tight.budget.user.truncated, true)
+  assert.ok(tight.budget.user.originalChars > tight.budget.user.used)
+
+  // 上限小到连说明都放不下时才整体硬截
+  const tiny = buildPromptPreview({ cfg: config({ userMaxChars: 24 }), state, now: T0.getTime() })
+  assert.equal(tiny.user.length, 24)
+  assert.ok(tiny.user.endsWith('…'))
 })

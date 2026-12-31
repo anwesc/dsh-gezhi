@@ -86,7 +86,7 @@ export function selectReviewWindow(events, options = {}) {
     if (event.role !== 'user' && event.role !== 'assistant') continue
     const text = String(event.text ?? '')
     if (!text.trim() || text.trim().startsWith('[已过滤')) continue
-    list.push({ id: event.id, role: event.role, text, at: event.at })
+    list.push({ id: event.id, role: event.role, text, at: event.at, session: event.session ?? null })
   }
   return list.slice(-Math.max(1, cfg.recentMessages))
 }
@@ -124,7 +124,7 @@ export function buildUserReviewPrompt({ state, events = [], nowMs = Date.now(), 
     'value 是一句不超过 120 字的事实描述，不要写成整段叙事。',
     'evidence 必须是上面「用户」消息里逐字出现的一段原话（至少 4 个字），不能改写、不能拼接不同消息、不能用助手的转述。',
     '',
-    '已有的观察不要重复提；如果某一条已经比较确定，也不要再提。',
+    '已有的观察如果已经比较确定（置信度 ≥ 50%），不要再提；如果还不太确定（低于 50%），且这次有新的、不重复的用户原话再次支持它，可以用同一个 key 再提一次，让它升级。',
     '一次最多提 3 条；没有值得记的就返回空数组。宁缺毋滥。',
     '',
     '只输出一个 JSON 对象，不要解释、不要 Markdown 代码围栏，格式严格如下：',
@@ -145,7 +145,7 @@ export function buildUserReviewPrompt({ state, events = [], nowMs = Date.now(), 
   return { system, user, window }
 }
 
-function parseJsonObject(text) {
+export function parseJsonObject(text) {
   let raw = String(text ?? '').trim()
   if (!raw) return null
   raw = raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```\s*$/i, '')

@@ -196,12 +196,14 @@ export function buildInjection(state, nowMs = Date.now(), options = {}) {
  * 用户模型块：关于老大的观察，单独一段、单独预算。
  * 只喂「通常怎样」，不进格的叙事；并要求模型别拿它编共鸣。
  */
+export const USER_INJECTION_NOTE = '注意：这是你长期观察到的事（不是他自己贴的标签），用来调整你的做法：他偏好先看方案就先给方案、偏好点选步骤就写点选步骤，以此类推。别逐条复述，也别说"我懂你"；和当前明确要求冲突时以当前要求为准，拿不准就别硬套。'
+
 export function buildUserInjection(state, options = {}) {
   if (!state || state.phase === 'seed') return ''
   const memory = String(options.memory ?? '').trim()
   // 空态：还没有任何观察/记忆页时，给一句可执行的提醒，鼓励模型在遇到稳定偏好时调用 persona_observe
   if (!memory) return String(options.emptyHint ?? '').trim()
-  return `${memory}\n注意：这是观察，只用来判断情境（深夜就短一点、赶工时别铺垫），不要拿它编"我懂你"，也别当成他的自我描述复述。`
+  return `${memory}\n${USER_INJECTION_NOTE}`
 }
 
 export function injectionMeta(state, nowMs = Date.now(), options = {}) {

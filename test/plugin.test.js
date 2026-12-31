@@ -462,6 +462,7 @@ test('plugin: 关于用户还没有观察时，注入提示要求遇到稳定偏
   assert.match(await observe.execute({ key: '作息', value: '晚上写代码', evidence: '每天晚上都写代码' }), /记下了观察/)
   await wait(30)
   assert.match(block.text(), /作息：晚上写代码/)
+  assert.match(block.text(), /【关于老大】你观察到的事（不是他自己说的）：\n- 作息：晚上写代码/, '只有观察、没有用户记忆页时也要有自己的标题')
   assert.ok(!/还没有形成关于老大的稳定观察/.test(block.text()), '写入观察后不再显示空态提示')
 })
 

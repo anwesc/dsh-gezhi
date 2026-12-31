@@ -1,4 +1,4 @@
-import { buildInjection, buildInjectionWithBudget, buildUserInjection } from '../prompt.js'
+import { USER_INJECTION_NOTE, buildInjection, buildInjectionWithBudget, buildUserInjection } from '../prompt.js'
 import { observationLines } from '../observations.js'
 import { userCall } from '../call.js'
 import { memoryIndex } from '../memory.js'
@@ -18,23 +18,43 @@ function aboutUserBudget({ state, cfg, now, cue = '', cwd, workspace, scope }) {
   // 设置页和 README 都说 0 表示关掉；之前这里只判断 cap > 0 再截，0 反而变成不限制。
   if (!(cap > 0)) return { text: '', maxChars: 0, used: 0, originalChars: 0, truncated: false, off: true }
   const call = userCall(state, cfg.userName)
+  const header = aboutUserHeader(call)
+  const lines = observationLines(state)
   const index = memoryIndex(state, now, cue, {
     ...cfg.memory,
     cwd,
     workspace,
     ...(scope ? { scope } : {}),
     subject: 'user',
-    header: aboutUserHeader(call),
+    // 观察单独成段时自己带标题；没有观察才让索引带标题，避免同一块里重复出现两次
+    header: lines.length ? '' : header,
   })
-  const memory = [observationLines(state).join('\n'), index.text].filter(Boolean).join('\n')
-  const text = buildUserInjection(state, { memory, emptyHint: aboutUserEmptyHint(call) })
-  const truncated = cap > 0 && text.length > cap
-  const clipped = truncated ? `${text.slice(0, Math.max(1, cap - 1))}…` : text
+  const pageText = String(index.text ?? '').replace(/^\n+/, '').trimEnd()
+  const parts = []
+  if (lines.length) parts.push(`${header}\n${lines.join('\n')}`)
+  if (pageText) parts.push(pageText)
+  let memory = parts.join('\n').trim()
+  const emptyHint = aboutUserEmptyHint(call)
+  const fullText = buildUserInjection(state, { memory, emptyHint })
+  let text = fullText
+  let memoryCut = false
+  if (memory) {
+    // 用途说明永远保留：先把观察与记忆压到剩余预算内，说明本身不被上限切掉；
+    // 上限小到连说明都放不下时才退回普通硬截。
+    const room = cap - USER_INJECTION_NOTE.length - 1
+    if (room >= 2 && memory.length > room) {
+      memory = `${memory.slice(0, room - 1).trimEnd()}…`
+      memoryCut = true
+      text = buildUserInjection(state, { memory, emptyHint })
+    }
+  }
+  if (text.length > cap) text = `${text.slice(0, Math.max(1, cap - 1))}…`
+  const truncated = memoryCut || text !== fullText
   return {
-    text: clipped,
+    text,
     maxChars: cap,
-    used: clipped.length,
-    originalChars: text.length,
+    used: text.length,
+    originalChars: fullText.length,
     truncated,
   }
 }

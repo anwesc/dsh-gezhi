@@ -312,7 +312,8 @@ test('prompt: 用户模型块单独成段，带用途限定；没有观察时为
   assert.equal(buildUserInjection({ phase: 'seed' }), '')
   const text = buildUserInjection({ phase: 'active' }, { memory: '【关于老大】你观察到的事（不是他自己说的）：\n- 爱打游戏' })
   assert.match(text, /爱打游戏/)
-  assert.match(text, /不要拿它编/)
+  assert.match(text, /用来调整你的做法/)
+  assert.match(text, /别逐条复述/)
   assert.equal(buildUserInjection({ phase: 'active' }, { memory: '   ' }), '')
 })
 
