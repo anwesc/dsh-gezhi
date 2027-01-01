@@ -2,6 +2,12 @@
 
 按时间倒序排列，最新在上。项目说明见 [README.md](README.md)。
 
+### v1.0.5 — 2027-01-01 — 概述改由 docs/DETAIL 提供
+
+- **插件页概述走 detail 文档**：`locale/zh.json` 的 `meta.detail` 指向 `docs/DETAIL.zh.md`，`locale/en.json` 指向 `docs/DETAIL.md`；插件管理页的「概述」标签改为渲染对应语言的 DETAIL 文档，不再回退到 README。
+- 新增精简版 `docs/DETAIL.md`（英文）与 `docs/DETAIL.zh.md`（中文）：它能做什么、快速开始、数据与边界、手册与更新记录链接；README 继续作为仓库/ npm 首页摘要，详细内容在 `docs/MANUAL.md`。
+- 打包清单加入 `docs/DETAIL.md` 与 `docs/DETAIL.zh.md`；无代码行为改动。
+
 ### v1.0.4 — 2027-01-01 — 概述与详细手册拆分
 
 - **插件页概述只留摘要**：`README.md` 现在只保留「它能做什么 / 快速开始 / 数据与边界」与手册链接；安装、配置、记忆、性格、关系、主动开口、工具与排障等详细章节移到 `docs/MANUAL.md`，并随 npm 包发布。
