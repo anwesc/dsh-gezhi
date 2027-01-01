@@ -63,7 +63,7 @@ test('scope: workspaceKeys 认新 id 和旧目录名；allowedScopes 覆盖四�
 
   assert.deepEqual(allowedScopes({ scope: 'global' }), { global: true, workspaces: new Set() })
   assert.equal(allowedScopes({ scope: 'all' }), null)
-  assert.equal(allowedScopes({ scope: 'workspace' }), null)
+  assert.deepEqual(allowedScopes({ scope: 'workspace' }), { global: false, workspaces: new Set() }, '只要工作区但没有上下文时不能退化成全库')
   assert.equal(pageAllowed(page('a', ws(WS_A)), {}, allowedScopes({ scope: 'workspace', workspace: WS_B })), false)
   assert.equal(pageAllowed(page('a', { scope: 'global' }), {}, allowedScopes({ scope: 'workspace', workspace: WS_B })), false)
 

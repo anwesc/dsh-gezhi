@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
@@ -17,10 +17,12 @@ import {
   installGraphApi,
   installSettingsApi,
   installUserModelApi,
+  isSameOrigin,
   mergeIntoFile,
   pickEditable,
   restartKeys,
   sanitizePatch,
+  validateDataDir,
   writeConfigFile,
 } from '../src/settings.js'
 import { SessionGate } from '../src/sessions.js'
@@ -40,7 +42,8 @@ function tempFile(initial) {
 function fakeRequest({ method = 'GET', headers = {}, body } = {}) {
   const request = new EventEmitter()
   request.method = method
-  request.headers = headers
+  // 真实请求一定带 Host；单测默认当成回环来源，专门测拒绝的用例自己覆盖
+  request.headers = { host: '127.0.0.1:1', ...headers }
   if (body !== undefined) {
     const text = typeof body === 'string' ? body : JSON.stringify(body)
     queueMicrotask(() => {
@@ -183,6 +186,22 @@ test('settings: 性格轴接口落 pin 事件，状态、重放与参数校验�
     loadState(dataDir, { forceRebuild: true }).scan.events.filter((event) => event.kind === 'pin').map((event) => [event.axis, event.pinned]),
     [['rigor', true], ['rigor', false]],
   )
+})
+
+test('settings: 存储目录只接受空目录或格·记忆仓库；Host 必须是回环', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'personality-datadir-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  assert.equal(validateDataDir(dir).ok, true, '空目录可以')
+  writeFileSync(join(dir, 'random.txt'), 'x', 'utf8')
+  assert.equal(validateDataDir(dir).ok, false, '普通目录被拒绝')
+  mkdirSync(join(dir, 'journal'))
+  assert.equal(validateDataDir(dir).ok, true, '已像格·记忆仓库的目录可以')
+  assert.equal(validateDataDir(join(dir, 'brand-new')).ok, true, '不存在的目录会自动创建')
+
+  assert.equal(isSameOrigin({ headers: { host: '127.0.0.1:1', origin: 'http://127.0.0.1:1' } }), true)
+  assert.equal(isSameOrigin({ headers: { host: 'localhost:1', origin: 'http://localhost:1' } }), true)
+  assert.equal(isSameOrigin({ headers: { host: 'evil.example', origin: 'http://evil.example' } }), false, 'DNS 重绑定域名不算同源')
+  assert.equal(isSameOrigin({ headers: { host: 'example.com:1' } }), false, '非回环 Host 不留无 Origin 的缺口')
 })
 
 test('settings: 白名单只放行认识的键，未知键明确报错', () => {

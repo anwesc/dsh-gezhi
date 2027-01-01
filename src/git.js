@@ -27,6 +27,8 @@ export const GITIGNORE = [
   'USER.md',
   'EXPORT.md',
   'exports/',
+  'runtime/',
+  'index/vectors.json',
   '*.tmp',
   '',
 ].join('\n')
@@ -34,7 +36,7 @@ export const GITIGNORE = [
 /** v1 的默认忽略表。旧仓库升级时只按行替换状态/视图这两类派生项，保留用户自己加的行。 */
 const LEGACY_IGNORE_LINES = new Set(['state.json', 'view/'])
 const RENAMED_IGNORE_LINES = new Map([['PROFILE.md', 'PERSONA.md']])
-const IGNORE_PATTERNS = ['state/', 'PERSONA.md', 'USER.md', 'EXPORT.md', 'exports/']
+const IGNORE_PATTERNS = ['state/', 'PERSONA.md', 'USER.md', 'EXPORT.md', 'exports/', 'runtime/', 'index/vectors.json']
 
 /**
  * 把旧默认 .gitignore 升级成新布局（派生缓存不进 Git）。
@@ -152,6 +154,12 @@ export function ensureRepo(dataDir, { remote } = {}) {
   const ignore = join(dataDir, '.gitignore')
   if (!existsSync(ignore)) writeFileSync(ignore, GITIGNORE, 'utf8')
   upgradeGitignore(dataDir)
+  // 旧仓库可能已经跟踪了本机运行计数/向量缓存，取消跟踪但不删磁盘文件
+  try {
+    git(dataDir, ['rm', '--cached', '-r', '--ignore-unmatch', '--', 'runtime', 'index/vectors.json'])
+  } catch {
+    // 没有这些文件/还不是仓库都不影响后续
+  }
   git(dataDir, ['config', 'core.autocrlf', 'false'])
   git(dataDir, ['config', 'core.safecrlf', 'false'])
   if (remote) {
@@ -197,7 +205,11 @@ export function changedPaths(dataDir) {
 /** 本地提交。没有改动不算失败。 */
 export function commitAll(dataDir, message) {
   if (!isRepo(dataDir)) return { ok: false, code: 'no-repo', message: '还不是 git 仓库' }
-  const add = git(dataDir, ['add', '-A'])
+  // 只提交这个仓库该有的内容，不把用户顺手放进来的其它文件一并 add/commit
+  const paths = ['journal', 'config', 'skills', 'README.md', '.gitignore', '.gitattributes']
+    .filter((path) => existsSync(join(dataDir, path)))
+  if (!paths.length) return { ok: true, code: 'nothing', message: '没有改动' }
+  const add = git(dataDir, ['add', '-A', '--', ...paths])
   if (!add.ok) return { ok: false, code: 'add-failed', message: add.stderr }
   const st = status(dataDir)
   if (st.ok && !st.dirty) return { ok: true, code: 'nothing', message: '没有改动' }

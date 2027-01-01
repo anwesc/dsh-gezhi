@@ -107,7 +107,8 @@ export function allowedScopes(options = {}) {
   if (mode === 'global') return { global: true, workspaces: new Set() }
   const keys = workspaceKeys(options.workspace, options.cwd)
   if (mode === 'workspace') {
-    if (!keys.size) return null
+    // 显式只要工作区但没有上下文时，不能退化成“不过滤”（会把所有工作区和全局都搜出来）
+    if (!keys.size) return { global: false, workspaces: new Set() }
     return { global: false, workspaces: keys }
   }
   if (!keys.size) return null

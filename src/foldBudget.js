@@ -6,7 +6,7 @@
  * - 旧版混范围摘要的自动拆回用 src/unfold.js 的候选判断。
  */
 import { HEALTH } from './health.js'
-import { isVisible, memoryStats, strengthOf, truncate } from './memory.js'
+import { isActive, isVisible, memoryStats, strengthOf, subjectOf, truncate } from './memory.js'
 import { pageScope, scopeKeyOf } from './scope.js'
 
 export const FOLD_BUDGET = {
@@ -47,9 +47,9 @@ export function pickFoldMerge(state, nowMs = Date.now(), options = {}) {
   const cfg = { ...FOLD_BUDGET, ...options }
   const buckets = new Map()
   for (const page of Object.values(state?.pages ?? {})) {
-    if (!isVisible(page) || page.kind !== 'fold') continue
+    if (!isActive(page) || page.kind !== 'fold') continue
     if (page.salience === 1 || page.pinned) continue
-    const key = scopeKeyOf(pageScope(page, state.pages))
+    const key = `${scopeKeyOf(pageScope(page, state.pages))}|${subjectOf(page)}`
     const list = buckets.get(key) ?? []
     list.push(page)
     buckets.set(key, list)
@@ -57,7 +57,8 @@ export function pickFoldMerge(state, nowMs = Date.now(), options = {}) {
   const groups = [...buckets.entries()]
     .filter(([, pages]) => pages.length >= Math.max(2, Number(cfg.minGroup) || 2))
     .map(([key, pages]) => ({
-      key,
+      key: key.slice(0, key.lastIndexOf('|')),
+      subject: key.slice(key.lastIndexOf('|') + 1),
       pages: pages.sort((a, b) => {
         const left = strengthOf(a, nowMs)
         const right = strengthOf(b, nowMs)
@@ -68,7 +69,7 @@ export function pickFoldMerge(state, nowMs = Date.now(), options = {}) {
     .sort((a, b) => b.pages.length - a.pages.length || a.key.localeCompare(b.key))
   const group = groups[0]
   if (!group) return null
-  return { key: group.key, pages: group.pages.slice(0, Math.max(2, Number(cfg.maxPerRun) || 2)) }
+  return { key: group.key, subject: group.subject, pages: group.pages.slice(0, Math.max(2, Number(cfg.maxPerRun) || 2)) }
 }
 
 /** 不调模型的确定性合并：把各条整理页的内容行去掉前缀、去重、截短后拼起来。 */

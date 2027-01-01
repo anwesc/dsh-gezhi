@@ -64,7 +64,7 @@ test('persist: 最短提交间隔内攒成一条，到点提交；force 立即�
     assert.match(spawnSync('git', ['-C', dir, 'log', '-1', '--format=%s'], { encoding: 'utf8' }).stdout, /^gezhi: /)
 
     // force（设置页保存）不受间隔约束，立即提交
-    writeFileSync(join(dir, 'pending.txt'), 'three\n', 'utf8')
+    writeFileSync(deviceJournal, 'one\ntwo\nthree\n', 'utf8')
     persistence.scheduleCommit(0, true)
     await sleep(80)
     assert.equal(commitCount(dir), 3)

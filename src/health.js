@@ -106,12 +106,14 @@ export function buildHealth(state, nowMs = Date.now(), options = {}) {
     else if (days <= 90) freshness.quarter += 1
     else freshness.older += 1
   }
-  const freshShare = visible.length ? Math.min(1, (freshness.today + freshness.week + freshness.month) / visible.length) : 0
+  const freshShare = visible.length
+    ? Math.min(1, (freshness.today + freshness.week + freshness.month + freshness.quarter) / visible.length)
+    : 0
   checks.push({
     id: 'fresh',
     label: '新鲜度',
     ok: freshShare >= 0.5,
-    detail: `90 天内更新过的占 ${pct(freshShare)}，更早的 ${freshness.older + freshness.quarter} 页。`,
+    detail: `90 天内更新过的占 ${pct(freshShare)}，更早的 ${freshness.older} 页。`,
   })
 
   // 4) 整理页别占太多 —— 折叠是为了省预算，不是为了把记忆压成渣。

@@ -471,6 +471,12 @@ test('tools: persona_grow 核验证据与日上限，通过后写 growth 事件'
   assert.match(await tool.execute({ axis: 'directness', delta: 0.02, evidence: '嗯' }), /至少 6 字/)
   assert.match(await tool.execute({ axis: 'directness', delta: 0.02, evidence: '你从没这么说过啊' }), /找不到原话/)
   assert.match(await tool.execute({ axis: 'directness', delta: 0.05, evidence: '你就直接说，别绕弯子' }), /delta-too-large/)
+  assert.match(await tool.execute({ axis: 'directness', delta: 0.02, evidence: 'password: abc123' }), /敏感信息/)
+  assert.equal(recorded.length, 0)
+  const remember = tools.get('persona_remember')
+  assert.match(await remember.execute({ title: '密钥', content: 'API_KEY=abc123' }), /敏感信息/)
+  const observe = tools.get('persona_observe')
+  assert.match(await observe.execute({ key: '密码', value: '记一下', evidence: 'password: abc123' }), /敏感信息/)
   assert.equal(recorded.length, 0)
 })
 

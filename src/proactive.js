@@ -15,6 +15,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { isVisible, strengthOf, subjectOf } from './memory.js'
+import { allowedScopes, pageAllowed } from './scope.js'
 
 export const PROACTIVE = {
   /** 两次主动开口之间的随机间隔（分钟） */
@@ -98,10 +99,12 @@ export function pickRecallPage(state, nowMs = Date.now(), options = {}) {
   const minStrength = Number(options.minStrength ?? PROACTIVE.minStrength)
   const rementionMs = Math.max(0, Number(options.rementionDays ?? PROACTIVE.rementionDays)) * 86400000
   const strengthOptions = options.memory ?? {}
+  const allowed = allowedScopes({ scope: 'auto', workspace: options.workspace ?? null, cwd: options.cwd ?? null })
   const candidates = []
   for (const page of Object.values(state?.pages ?? {})) {
     // 只主动提「我自己的记忆」；用户模型是观察，不适合拿来当寒暄素材
     if (!isVisible(page) || subjectOf(page) !== 'self') continue
+    if (!pageAllowed(page, state?.pages ?? {}, allowed)) continue
     const strength = strengthOf(page, nowMs, strengthOptions)
     if (strength < minStrength) continue
     const lastSeen = Date.parse(page.lastRecallAt ?? '')
@@ -233,6 +236,7 @@ export class ProactiveNudge {
     this.readConfig = options.readConfig ?? (() => PROACTIVE)
     this.getState = options.getState ?? (() => undefined)
     this.getMemory = options.getMemory ?? (() => ({}))
+    this.workspace = options.workspace ?? null
     this.userName = options.userName ?? (() => '')
     this.agentName = options.agentName ?? (() => '')
     this.record = options.record
@@ -335,7 +339,7 @@ export class ProactiveNudge {
     if (now < this.nextAt) return
 
     const state = this.getState()
-    const page = pickRecallPage(state, now, { ...config, memory: this.getMemory?.() ?? {} })
+    const page = pickRecallPage(state, now, { ...config, memory: this.getMemory?.() ?? {}, workspace: this.workspace })
     if (!page) return
 
     const claim = claimProactiveLock({

@@ -64,11 +64,17 @@ test('replay: reset all 回到出生前', () => {
   const { state } = fold([
     makeEvent('seed', 'dev-a', { name: '阿鱼' }, at('2026-11-01T10:00:00+08:00')),
     makeEvent('growth', 'dev-a', { axis: 'rigor', delta: 0.03 }, at('2026-11-02T10:00:00+08:00')),
+    makeEvent('affect', 'dev-a', { signal: { v: 0.5, e: 0.3, t: 0 }, role: 'user', why: ['chat'] }, at('2026-11-02T10:30:00+08:00')),
+    makeEvent('episode', 'dev-a', { id: 'ep-1', startAt: '2026-11-02T10:00:00+08:00', title: '旧情节' }, at('2026-11-02T11:00:00+08:00')),
     makeEvent('reset', 'dev-a', { scope: 'all' }, at('2026-11-03T10:00:00+08:00')),
   ])
   assert.equal(state.phase, 'seed')
   assert.equal(state.profile.name, null)
   assert.equal(state.traits.rigor.v, 0.5)
+  assert.equal(state.stats.userTurns, 0, '轮次门槛不继承旧人生')
+  assert.equal(state.stats.seededAt, null)
+  assert.deepEqual(state.episodes, {}, '旧情节不再召回')
+  assert.ok(state.intimacy < 0.2, `亲密度应回到起点，实际 ${state.intimacy}`)
 })
 
 test('replay: 亲密度随轮次上升但有上限', () => {

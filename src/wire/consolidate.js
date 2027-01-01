@@ -222,11 +222,15 @@ export function createConsolidation(ctx, { cfg, dataDir, refresh, record, log })
           const text = await complete(target, { system, user, maxTokens: 200, temperature: 0, purpose: 'personality-basis' })
           const verdict = parseReview(text)
           if (verdict.decision === 'keep') {
-            record({ kind: 'basis-check', path: page.path, state: 'ok' })
+            // 记下“这次文件状态已经复核过”：更新依据时间点，下一轮才不会把同一页当成 changed 反复送审
+            record({ kind: 'basis-check', path: page.path, state: 'ok', basis: { ...page.basis, at: Date.now() } })
           } else if (verdict.decision === 'update') {
             record({ kind: 'basis-check', path: page.path, state: 'ok', basis: { ...verdict.basis, repo: page.basis.repo } })
           } else if (verdict.decision === 'drop') {
             record({ kind: 'invalidate', path: page.path, why: `依据没了：${verdict.why}`.slice(0, 200) })
+          } else {
+            // 模型没给出可解析的结论：只更新核对时间，不改依据
+            record({ kind: 'basis-check', path: page.path, state: checked.state })
           }
           log.info?.(`[personality] 核对依据：${page.path} → ${verdict.decision}`)
         } catch (error) {

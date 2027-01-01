@@ -100,7 +100,7 @@ export function checkBasis(page, options = {}) {
   return { state: changed ? 'changed' : 'ok', file, snippet, label: basisLabel(basis) }
 }
 
-// 哪些页该查：可见、有依据、不是整理页、刚写的先放过
+  // 哪些页该查：还有效、有依据、不是整理页、刚写的先放过
 export function pickChecks(state, nowMs = Date.now(), options = {}) {
   const limits = { ...BASIS, ...options }
   const minAgeMs = Math.max(0, Number(limits.minAgeMinutes) || 0) * 60 * 1000
@@ -108,7 +108,7 @@ export function pickChecks(state, nowMs = Date.now(), options = {}) {
   for (const page of Object.values(state?.pages ?? {})) {
     if (!page?.basis?.path) continue
     if (options.requireBound && !resolveBasisFile(page.basis)) continue
-    if (page.forgottenAt || page.supersededBy) continue
+    if (page.forgottenAt || page.supersededBy || page.invalidAt) continue
     if (page.kind === 'fold' || page.source === 'digest') continue
     const written = Number(page.basis.at) || Number(Date.parse(page.updatedAt ?? page.at ?? '')) || 0
     if (written && nowMs - written < minAgeMs) continue

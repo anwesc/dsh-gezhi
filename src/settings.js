@@ -10,7 +10,7 @@
  * 为什么不让客户端直接读文件：客户端跑在浏览器里，没有 fs；而且写配置要原子、
  * 要校验类型，放在宿主侧做一次比在 UI 里散着做可靠。
  */
-import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 
@@ -30,7 +30,7 @@ export const EDITABLE = {
   debug: { type: 'boolean' },
   'journal.git': { type: 'boolean', restart: true },
   'journal.push': { type: 'boolean' },
-  'journal.remote': { type: 'string', maxLength: 400 },
+  'journal.remote': { type: 'string', maxLength: 400, restart: true },
   'journal.pullTimeoutMs': { type: 'number', min: 1000, max: 300_000 },
   'journal.commitDebounceMs': { type: 'number', min: 0, max: 120_000 },
   'journal.commitIntervalMinutes': { type: 'number', min: 0, max: 1440 },
@@ -218,6 +218,21 @@ export function validateDataDir(value, env = process.env) {
     const dir = resolveDataDir(value, env)
     mkdirSync(dir, { recursive: true })
     if (!statSync(dir).isDirectory()) return { ok: false, error: `存储仓库不是目录：${dir}` }
+    const entries = readdirSync(dir)
+    if (entries.length > 0) {
+      // 已有目录必须先像一个格·记忆仓库，避免把普通目录 init 成仓库后整目录被提交
+      const marker = ['journal', 'PERSONA.md', 'config'].some((name) => entries.includes(name))
+        || (() => {
+          try {
+            return readFileSync(join(dir, 'README.md'), 'utf8').includes('格·记忆')
+          } catch {
+            return false
+          }
+        })()
+      if (!marker) {
+        return { ok: false, error: '存储仓库目录不是空目录，也不像格·记忆仓库；请换一个空目录或已有仓库' }
+      }
+    }
     return { ok: true, path: dir }
   } catch (error) {
     return { ok: false, error: `存储仓库路径不可用：${error?.message ?? error}` }
@@ -290,14 +305,23 @@ function loopbackAuthority(hostHeader) {
   return host.split(':')[0]
 }
 
+function isLoopbackAuthority(hostHeader) {
+  const host = loopbackAuthority(hostHeader)
+  return host === '127.0.0.1' || host === 'localhost' || host === '[::1]'
+}
+
 /** 只信本机回环：DSH 的桌面/网页壳都从 127.0.0.1 发请求。 */
 export function isSameOrigin(request, strict = false) {
   try {
     const origin = request?.headers?.origin
     const hostHeader = request?.headers?.host ?? ''
+    // 桌面壳的自定义协议不参与浏览器同源策略，保持原来放行
+    if (origin && new URL(origin).protocol === 'dsh-app:') return true
+    // Host 本身必须是回环：防止 DNS rebinding 把 evil.example 指向 127.0.0.1 后冒充同源
+    if (!isLoopbackAuthority(hostHeader)) return false
     if (!origin) return true
     const url = new URL(origin)
-    if (url.protocol === 'dsh-app:') return true
+    if (!isLoopbackAuthority(url.host)) return false
     if (strict) {
       const protocol = request.socket?.encrypted ? 'https:' : 'http:'
       return url.origin === new URL(`${protocol}//${hostHeader}`).origin

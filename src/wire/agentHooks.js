@@ -19,6 +19,9 @@ export function registerAgentHooks(ctx, deps) {
     refresh, record, sessionGate, sessionCwd, setTracker,
   } = deps
   const hookedAgents = new WeakSet()
+  // 跨插件实例的挂载记录：热重载时新实例先解掉旧监听/旧定时器，再挂自己的一份
+  const HOOKS_KEY = Symbol.for('dsh-gezhi.agent-hooks')
+  const PROACTIVE_KEY = Symbol.for('dsh-gezhi.proactive-nudge')
 
   /** 给一个 agent 挂上回合收口（工作记录 / 情节 / 自动巩固）。 */
   function attachAgentHooks(agent) {
@@ -26,9 +29,38 @@ export function registerAgentHooks(ctx, deps) {
     if (typeof agent.ctx?.on !== 'function') return
     hookedAgents.add(agent)
     try {
+      const stale = agent[HOOKS_KEY]
+      if (stale && typeof stale.dispose === 'function') {
+        try {
+          stale.dispose()
+        } catch {
+          // 旧实例已经清干净就算了
+        }
+      }
+      let offTool = () => {}
+      let offStop = () => {}
+      const hooks = { dispose: null }
+      hooks.dispose = () => {
+        try {
+          offTool?.()
+        } catch {
+          // 已经断了就算了
+        }
+        try {
+          offStop?.()
+        } catch {
+          // 已经断了就算了
+        }
+        if (agent[HOOKS_KEY] === hooks) {
+          try {
+            delete agent[HOOKS_KEY]
+          } catch {
+            // 删不掉也不影响
+          }
+        }
+      }
+      agent[HOOKS_KEY] = hooks
       const install = () => {
-        let offTool = () => {}
-        let offStop = () => {}
         try {
           offTool = agent.ctx.on('tools/result', (exec) => {
             try {
@@ -70,18 +102,7 @@ export function registerAgentHooks(ctx, deps) {
         } catch (error) {
           log.warn?.(`[personality] 订阅 agent/turn-stopping 失败：${error.message}`)
         }
-        return () => {
-          try {
-            offTool?.()
-          } catch {
-            // 已经断了就算了
-          }
-          try {
-            offStop?.()
-          } catch {
-            // 已经断了就算了
-          }
-        }
+        return hooks.dispose
       }
       // 正常走 effect 拿清理函数；个别会话上下文没有 effect 时直接挂，别让收口静默失效
       if (typeof agent.ctx.effect === 'function') agent.ctx.effect(install)
@@ -105,11 +126,20 @@ export function registerAgentHooks(ctx, deps) {
       if (typeof agent.ctx?.on !== 'function' || typeof agent.ctx?.effect !== 'function') return
       nudgedAgents.add(agent)
       try {
+        const stale = agent[PROACTIVE_KEY]
+        if (stale && typeof stale.dispose === 'function') {
+          try {
+            stale.dispose()
+          } catch {
+            // 旧实例已经清干净就算了
+          }
+        }
         agent.ctx.effect(() => {
           const nudge = new ProactiveNudge(agent, {
             readConfig: () => cfg.proactive,
             getState: () => refresh().state,
             getMemory: () => cfg.memory,
+            workspace: sessionCwd(agent) ?? null,
             agentName: () => cfg.name,
             userName: () => cfg.userName,
             record,
@@ -121,7 +151,19 @@ export function registerAgentHooks(ctx, deps) {
             isEnabled: () => sessionGate.proactiveEnabled(agent.id, cfg.proactive?.enabled !== false, sessionCwd(agent)),
           })
           nudge.start()
-          return () => nudge.dispose()
+          const guard = { dispose: null }
+          guard.dispose = () => {
+            nudge.dispose()
+            if (agent[PROACTIVE_KEY] === guard) {
+              try {
+                delete agent[PROACTIVE_KEY]
+              } catch {
+                // 删不掉也不影响
+              }
+            }
+          }
+          agent[PROACTIVE_KEY] = guard
+          return guard.dispose
         })
       } catch (error) {
         nudgedAgents.delete(agent)

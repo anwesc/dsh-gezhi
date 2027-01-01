@@ -4,7 +4,7 @@
  * 规则是"冷、旧、不重"。模型只负责改写文字，选谁、什么时候动手、
  * 一天最多几次，全在代码里定死，不交给模型判断。
  */
-import { isVisible, strengthOf, truncate } from './memory.js'
+import { isActive, strengthOf, subjectOf, truncate } from './memory.js'
 import { pageScope, parseTargetScope, scopeKeyOf } from './scope.js'
 
 export const DISTILL = {
@@ -67,27 +67,28 @@ export function pickCandidates(state, nowMs = Date.now(), options = {}) {
   const cfg = { ...DISTILL, ...options }
   const buckets = new Map()
   for (const page of Object.values(state?.pages ?? {})) {
-    if (!isVisible(page)) continue
+    if (!isActive(page)) continue
     if (page.kind === 'fold' || page.source === 'digest') continue
     if (page.salience === 1 || page.pinned) continue
     const anchor = Date.parse(page.updatedAt ?? page.at ?? '')
     if (!Number.isFinite(anchor)) continue
     if ((nowMs - anchor) / DAY_MS < cfg.minAgeDays) continue
     if (strengthOf(page, nowMs) >= cfg.maxStrength) continue
-    const key = scopeKeyOf(pageScope(page, state.pages))
+    // 范围和主体都要分桶：自我记忆和“关于你的记忆”不能折进同一条摘要
+    const key = `${scopeKeyOf(pageScope(page, state.pages))}|${subjectOf(page)}`
     if (!buckets.has(key)) buckets.set(key, [])
     buckets.get(key).push({ page, anchor })
   }
   // 一次整理只动一个范围（全局或某个工作区），不同范围不混在一条摘要里
-  const groups = [...buckets.entries()].map(([key, list]) => ({
-    key,
-    list: list.sort((a, b) => a.anchor - b.anchor),
-  }))
+  const groups = [...buckets.entries()].map(([key, list]) => {
+    const split = key.lastIndexOf('|')
+    return { key, scopeKey: key.slice(0, split), list: list.sort((a, b) => a.anchor - b.anchor) }
+  })
   // 手动指定范围时只取那个范围；否则还是挑候选最多的一个范围
   const only = parseTargetScope(options.scope, options.workspace)
   let picked
   if (only) {
-    picked = groups.find((group) => group.key === only.key)?.list ?? []
+    picked = groups.find((group) => group.scopeKey === only.key)?.list ?? []
   } else {
     groups.sort((a, b) => b.list.length - a.list.length || a.list[0].anchor - b.list[0].anchor)
     picked = groups[0]?.list ?? []
@@ -161,6 +162,13 @@ function sharedScope(state, pages) {
   return info?.scope === 'workspace' ? info : { scope: 'global', workspace: null }
 }
 
+/** 一批页必须同一边：self（我的记忆）或 user（关于你的记忆），混了就不合并 */
+function sharedSubject(pages) {
+  const subjects = new Set((pages ?? []).map(subjectOf))
+  if (subjects.size > 1) throw new Error('不同主体的记忆不能合并成一条摘要')
+  return subjects.has('user') ? 'user' : 'self'
+}
+
 /** 给模型的两段话：只让它改写，不让它决定留谁 */
 export function buildDistillPrompt(pages, options = {}) {
   const cfg = { ...DISTILL, ...options }
@@ -207,6 +215,7 @@ export function parseDistill(text, options = {}) {
 export function buildFoldDraft(state, pages, lines, nowMs = Date.now(), options = {}) {
   const cfg = { ...DISTILL, ...options }
   const scope = sharedScope(state, pages)
+  const subject = sharedSubject(pages)
   const text = (lines ?? []).map((line) => `- ${line}`).join('\n')
   const tag = dominantTag(pages)
   return {
@@ -221,6 +230,7 @@ export function buildFoldDraft(state, pages, lines, nowMs = Date.now(), options 
     source: 'digest',
     auto: true,
     maxChars: cfg.contentMaxChars,
+    subject,
     scope: scope.scope,
     workspace: scope.scope === 'workspace' ? scope.workspace : null,
   }

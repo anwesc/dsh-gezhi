@@ -16,6 +16,7 @@ import { OBSERVATION, normalizeObservationKey, observationStats } from './observ
 import { checkWrite, gateConfig } from './gate.js'
 import { parseBasis } from './basis.js'
 import { personaName, userCall } from './call.js'
+import { hasSensitive } from './remind.js'
 
 const SHIFT_MAX = SHIFT.maxDelta
 
@@ -231,6 +232,9 @@ export function registerPersonaTools(ctx, defineTool, rt) {
       const delta = Number(args?.delta)
       const evidence = String(args?.evidence ?? '').trim()
       const gist = args?.gist ? String(args.gist).trim() : null
+      if (hasSensitive(evidence) || hasSensitive(gist ?? '')) {
+        return Promise.resolve('没有执行：证据里有敏感信息（密钥/令牌等），不写进 journal。')
+      }
       const verified = rt.verifyEvidence ? rt.verifyEvidence(evidence, exec?.agent?.id) : true
       const verdict = checkShift(state, { axis, delta, evidence, gist }, { verified, nowMs: Date.now() })
       if (!verdict.ok) return Promise.resolve(`没有执行：${verdict.message}（${verdict.code}）`)
@@ -259,6 +263,9 @@ export function registerPersonaTools(ctx, defineTool, rt) {
       const gist = args?.gist ? String(args.gist).trim() : null
       if (evidence.length < SHIFT.minEvidenceChars) {
         return Promise.resolve(`没有执行：成长必须给 evidence——抄一段用户原话（至少 ${SHIFT.minEvidenceChars} 字）。`)
+      }
+      if (hasSensitive(evidence) || hasSensitive(gist ?? '')) {
+        return Promise.resolve('没有执行：证据里有敏感信息（密钥/令牌等），不写进 journal。')
       }
       if (rt.verifyEvidence && !rt.verifyEvidence(evidence, exec?.agent?.id)) {
         return Promise.resolve('没有执行：这段证据在最近的对话里找不到原话，不能拿它当理由。')
@@ -302,6 +309,9 @@ export function registerPersonaTools(ctx, defineTool, rt) {
       const content = cleanText(args?.content, 2000)
       if (!title) return Promise.resolve('没有记：title 不能为空。')
       if (!content) return Promise.resolve('没有记：content 不能为空。')
+      if (hasSensitive(title) || hasSensitive(content) || hasSensitive(args?.gist ?? '')) {
+        return Promise.resolve('没有记：内容里有敏感信息（密钥/令牌等），不写进长期记忆。')
+      }
       const gate = checkWrite({
         subject,
         title,
@@ -393,6 +403,9 @@ export function registerPersonaTools(ctx, defineTool, rt) {
       const evidence = String(args?.evidence ?? '').trim()
       if (!key) return Promise.resolve(`没有记：key 是 1–${OBSERVATION.maxKeyChars} 字的短标签，如「作息」。`)
       if (!value) return Promise.resolve('没有记：value 不能为空。')
+      if (hasSensitive(value) || hasSensitive(evidence)) {
+        return Promise.resolve('没有记：观察或证据里有敏感信息（密钥/令牌等），不写进用户模型。')
+      }
       if (evidence.length < OBSERVATION.minEvidenceChars) {
         return Promise.resolve(`没有记：evidence 要抄一段用户原话（至少 ${OBSERVATION.minEvidenceChars} 字），没证据的观察会变成瞎猜。`)
       }
@@ -480,6 +493,10 @@ export function registerPersonaTools(ctx, defineTool, rt) {
       const scopeKeys = new Set(scopes.map((info) => (info.scope === 'workspace' ? `workspace:${info.workspace}` : 'global')))
       if (scopeKeys.size > 1) {
         return Promise.resolve('没有整理：这几条不在同一个范围（全局 / 工作区）里，分别整理。')
+      }
+      const subjectKeys = new Set(pages.map((page) => (page.subject === 'user' ? 'user' : 'self')))
+      if (subjectKeys.size > 1) {
+        return Promise.resolve('没有整理：这几条不在同一边（我的记忆 / 关于你的记忆），分别整理。')
       }
       const folded = scopes[0]
       const tag = cleanText(args?.tag, 20) || (pages[0].tags ?? [])[0] || null

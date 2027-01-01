@@ -305,6 +305,13 @@ export function applyEvent(state, event, opts = {}) {
       const into = typeof event.into === 'string' ? event.into : ''
       const from = Array.isArray(event.from) ? event.from.filter((path) => typeof path === 'string' && path) : []
       if (!into || !from.length) return false
+      const present = from.map((path) => state.pages[path]).filter((page) => page && !page.forgottenAt && page.path !== into)
+      if (!present.length) return false
+      const subjects = new Set(present.map((page) => (page.subject === 'user' ? 'user' : 'self')))
+      if (subjects.size > 1) return false
+      const subject = subjects.has('user') ? 'user' : 'self'
+      const prev = state.pages[into] ?? {}
+      if (prev.path && (prev.subject === 'user' ? 'user' : 'self') !== subject) return false
       const sources = []
       const inherited = []
       for (const path of from) {
@@ -315,13 +322,10 @@ export function applyEvent(state, event, opts = {}) {
         sources.push(path)
       }
       if (!sources.length) return false
-      const prev = state.pages[into] ?? {}
       const merged = [...new Set([...(prev.sources ?? []), ...sources])]
       const links = normalizeLinks([...(prev.links ?? []), ...inherited]).filter(
         (link) => link !== into && isVisible(state.pages[link]),
       )
-      const subjects = new Set(sources.map((path) => (state.pages[path]?.subject === 'user' ? 'user' : 'self')))
-      const subject = subjects.size === 1 ? (subjects.has('user') ? 'user' : 'self') : (prev.subject ?? 'self')
       // 折叠页继承来源的范围：显式事件 > 所有来源一致的范围 > 全局。
       let nextScope = eventScope(event)
       if (!nextScope) {
@@ -437,9 +441,14 @@ export function applyEvent(state, event, opts = {}) {
         state.pages = {}
         state.indexOverrides = {}
         state.observations = {}
+        state.episodes = {}
         state.milestones = []
         state.bond = defaultBond(null)
         state.shifts = []
+        state.stats.userTurns = 0
+        state.stats.seededAt = null
+        state.stats.firstEventAt = null
+        state.stats.lastEventAt = null
         state.profile.name = null
         state.profile.gender = null
         state.profile.userCall = null

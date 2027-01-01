@@ -30,6 +30,8 @@ test('git: ensureRepo 幂等，带 .gitattributes/.gitignore', { skip: SKIP }, (
     assert.match(ignore, /^PERSONA\.md$/m)
     assert.match(ignore, /^USER\.md$/m)
     assert.match(ignore, /^exports\/$/m)
+    assert.match(ignore, /^runtime\/$/m)
+    assert.match(ignore, /^index\/vectors\.json$/m)
     assert.doesNotMatch(ignore, /^state\.json$/m)
     assert.doesNotMatch(ignore, /^view\/$/m)
 
@@ -44,7 +46,7 @@ test('git: commitAll 提交一次，没改动返回 nothing', { skip: SKIP }, ()
   const { dir, cleanup } = tmp()
   try {
     ensureRepo(dir)
-    writeFileSync(join(dir, 'x.jsonl'), '{"a":1}\n', { encoding: 'utf8', flag: 'w' })
+    writeFileSync(join(dir, 'README.md'), '格·记忆仓库\n', { encoding: 'utf8', flag: 'w' })
     const first = commitAll(dir, 'gezhi: test')
     assert.equal(first.ok, true)
     assert.equal(first.code, 'committed')

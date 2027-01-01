@@ -105,3 +105,15 @@ test('buildFoldDraft：一条 fold 事件，把原条目挂到摘要页下面', 
   assert.equal(distillTitle(pages), '项目·早期记忆（2 条）')
   assert.equal(distillPath(state, pages, NOW), draft.into)
 })
+
+test('distill: self/user 分桶，失效页不进候选，混合主体不能合并', () => {
+  const self = { ...page('self/a'), subject: 'self' }
+  const user = { ...page('user/a'), subject: 'user' }
+  const invalid = { ...page('self/b'), subject: 'self', invalidAt: at(1) }
+  const state = stateOf(self, user, invalid)
+  const picked = pickCandidates(state, NOW, { maxPerRun: 10 })
+  assert.ok(!picked.some((item) => item.path === 'self/b'), '已失效的页不再参与蒸馏')
+  assert.ok(!(picked.some((item) => item.subject === 'user') && picked.some((item) => item.subject !== 'user')), '一次只整理同一边')
+  assert.throws(() => buildFoldDraft(state, [self, user], ['- 要点'], NOW), /不同主体/)
+  assert.equal(buildFoldDraft(state, [user], ['- 要点'], NOW).subject, 'user')
+})
