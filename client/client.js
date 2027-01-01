@@ -1893,6 +1893,17 @@ window.__ModuleLoader__.load({
      */
     const TRAITS_API = '/dsh-personality/traits'
 
+    /** 锁图标：未固定是开锁，固定后是闭锁；用 SVG 跟界面主题走，不依赖 emoji 字体。 */
+    function lockGlyph(locked) {
+      return h('svg', {
+        width: 13, height: 13, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+        strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round',
+        'aria-hidden': 'true', focusable: 'false', style: { display: 'block', flex: '0 0 auto' },
+      },
+        h('rect', { x: 4, y: 11, width: 16, height: 10, rx: 2 }),
+        h('path', { d: locked ? 'M8 11V7a4 4 0 0 1 8 0v4' : 'M8 11V7a4 4 0 0 1 7.5-1.9' }))
+    }
+
     function TraitsCard({ status, wide = true, defaultOpen, onChanged }) {
       const [open, setOpen] = React.useState(defaultOpen ?? wide)
       const [busy, setBusy] = React.useState('')
@@ -1952,13 +1963,16 @@ window.__ModuleLoader__.load({
                 h('span', { style: { textAlign: 'right', color: INK_2, fontVariantNumeric: 'tabular-nums' } }, pct === null ? '—' : `${pct}%`),
                 h('button', {
                   type: 'button',
-                  style: { ...S.miniButton, ...(busy === axis ? S.buttonDisabled : null) },
+                  style: {
+                    ...S.miniButton, padding: '4px 6px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                    ...(busy === axis ? S.buttonDisabled : null),
+                  },
                   disabled: Boolean(busy),
                   'aria-pressed': locked,
                   'aria-label': `${locked ? '解固' : '固定'}${label}`,
                   title: locked ? `解固「${label}」：允许它继续慢慢变` : `固定「${label}」：不再成长或突变`,
                   onClick: () => void togglePin(axis, !locked),
-                }, locked ? '解固' : '固定'))
+                }, lockGlyph(locked)))
             })),
           error ? h('p', { style: { ...S.error, marginTop: 8 } }, `没改成：${error}`) : null) : null,
       )
