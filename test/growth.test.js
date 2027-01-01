@@ -12,6 +12,7 @@ import {
   growthTodayTotal,
   growthTodayTotals,
   parseGrowthReview,
+  recentGrowthEvidence,
   selectGrowthWindow,
   usedGrowthEvidence,
 } from '../src/growth.js'
@@ -41,17 +42,22 @@ test('growth: prompt 带当前六轴与最近对话，要求严格 JSON 与原�
   const events = [
     { kind: 'message', role: 'user', text: '你就直接说，别绕弯子', at: '2026-11-02T10:00:00.000Z', id: 'm1' },
     { kind: 'message', role: 'assistant', text: '好，我直接说。', at: '2026-11-02T10:00:01.000Z', id: 'm2' },
+    { kind: 'growth', axis: 'warmth', delta: 0.02, evidence: [{ quote: '之前用过的那句话' }], at: '2026-11-02T09:00:00.000Z' },
   ]
   const prompt = buildGrowthReviewPrompt({ state, events, nowMs: new Date('2026-11-02T10:00:05.000Z').getTime() })
   assert.ok(prompt)
-  assert.match(prompt.user, /直接\(directness\) 当前 0\.50/)
+  assert.match(prompt.user, /直接\(directness\) 当前 0\.50，已长过 0 次，今日已动 0\.00/)
+  assert.match(prompt.user, /温度\(warmth\) 当前 0\.50，已长过 0 次，今日已动 0\.02/)
   assert.match(prompt.user, /用户：你就直接说，别绕弯子/)
   assert.match(prompt.user, /最近 7 天的用户消息/)
   assert.match(prompt.user, /最多 60 条/)
+  assert.match(prompt.user, /【已经用过的原话】[\s\S]*之前用过的那句话/)
   assert.match(prompt.system, /只输出一个 JSON 对象/)
   assert.match(prompt.system, /"growth"/)
   assert.match(prompt.system, /逐字出现/)
-  assert.match(prompt.system, /之前用过的证据不要重复使用/)
+  assert.match(prompt.system, /逐根检查这六根轴/)
+  assert.match(prompt.system, /每根轴最多提 1 条、一次最多提 6 条/)
+  assert.match(prompt.system, /之前用过的原话不能再作为证据/)
   assert.equal(buildGrowthReviewPrompt({ state, events: [{ kind: 'message', role: 'assistant', text: '收到' }] }), null)
 })
 
@@ -193,6 +199,24 @@ test('growth: pinned、每日上限、未满门槛都挡住', () => {
   assert.deepEqual(limited.skipped.map((item) => item.reason), ['limit'])
 })
 
+test('growth: 默认一次可推动多根轴，同一根轴只收第一条', () => {
+  const state = agedState()
+  const window = [
+    { role: 'user', text: '你就直接说，别绕弯子', id: 'm1', session: 's1' },
+    { role: 'user', text: '回复别写太长', id: 'm2', session: 's1' },
+  ]
+  const parsed = parseGrowthReview(JSON.stringify({
+    growth: [
+      { axis: 'directness', delta: 0.02, evidence: '别绕弯子', gist: '喜欢直说' },
+      { axis: 'directness', delta: 0.02, evidence: '回复别写太长', gist: '同一根轴第二条' },
+      { axis: 'warmth', delta: 0.03, evidence: '回复别写太长', gist: '更温和' },
+    ],
+  }), { window, state, nowMs: T0.getTime() })
+  assert.deepEqual(parsed.writes.map((write) => write.axis), ['directness', 'warmth'])
+  assert.deepEqual(parsed.skipped, [{ reason: 'duplicate-axis', axis: 'directness' }])
+  assert.ok(Math.abs(parsed.writes[1].estimated - 0.03) < 1e-9)
+})
+
 test('growth: 今日累计与已用证据能从事件里算出来，配置越界值回落默认', () => {
   const today = '2026-11-02T10:00:00+08:00'
   const events = [
@@ -206,12 +230,18 @@ test('growth: 今日累计与已用证据能从事件里算出来，配置越界
   assert.equal(growthTodayTotal(events, 'rigor', now), 0)
   assert.equal(Math.round(growthTodayTotals(events, now).warmth * 100) / 100, 0.04)
   assert.deepEqual([...usedGrowthEvidence(events)].sort(), ['回复别写太长', '别绕弯子'].sort())
+  const recent = recentGrowthEvidence([
+    { kind: 'growth', axis: 'warmth', delta: 0.02, evidence: [{ quote: '旧的' }], at: '2026-11-01T09:00:00+08:00' },
+    { kind: 'growth', axis: 'rigor', delta: 0.02, evidence: '新的', at: '2026-11-02T09:00:00+08:00' },
+    { kind: 'shift', axis: 'rigor', delta: 0.05, evidence: '不是成长', at: '2026-11-03T09:00:00+08:00' },
+  ], 1)
+  assert.deepEqual(recent.map((item) => item.quote), ['新的'])
   assert.equal(growthTodayTotal([{ kind: 'growth', axis: 'warmth', delta: '坏数据' }], 'warmth', now), 0)
 
   const cfg = growthReviewConfig({ everyTurns: -5, idleMinutes: 99999, maxPerRun: 100, maxPerDay: 0, messageMaxChars: 1 })
   assert.equal(cfg.everyTurns, 0)
   assert.equal(cfg.idleMinutes, 1440)
-  assert.equal(cfg.maxPerRun, 3)
+  assert.equal(cfg.maxPerRun, 6)
   assert.equal(cfg.maxPerDay, 1)
   assert.equal(cfg.messageMaxChars, 100)
 })
@@ -286,6 +316,9 @@ test('growth: 后台整理写入 growth 事件并计数，没有模型时安静�
   assert.equal(again.ok, true)
   assert.equal(again.changed, 0)
   assert.equal(recorded.length, 1)
+  const afterAgain = JSON.parse(readFileSync(join(dir, 'runtime', 'growth-review.json'), 'utf8'))
+  assert.equal(afterAgain.count, 1, '零写入的整理不占当天额度')
+  assert.equal(afterAgain.lastTurn, 25)
 
   const noModel = createGrowthReview({ get: () => undefined }, {
     cfg: { growthReview: {} },

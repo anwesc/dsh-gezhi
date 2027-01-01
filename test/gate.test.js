@@ -53,5 +53,6 @@ test('gateConfig 从扁平配置读开关', () => {
 
 test('两套准则文案', () => {
   assert.match(gateGuide('self'), /一次性的事/)
+  assert.match(gateGuide('self'), /persona_grow/)
   assert.match(gateGuide('user'), /原话/)
 })

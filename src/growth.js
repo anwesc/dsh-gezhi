@@ -1,6 +1,6 @@
 /**
  * 性格的日常慢成长（growth）：从最近对话里找出「长期成立的倾向」的原话证据，
- * 每次最多推动一根轴 ±0.03，还要过 traits.js 的成长护栏（轮次/天数/日上限/pin）。
+ * 每根轴每次最多推动一条 ±0.03、一次最多六条，还要过 traits.js 的成长护栏（轮次/天数/日上限/pin）。
  *
  * 这里只放纯逻辑：选窗口、组 prompt、解析并核验模型输出；
  * 调模型、计时、写 journal 在 wire/growthReview.js。
@@ -20,8 +20,8 @@ export const GROWTH_REVIEW = Object.freeze({
   everyTurns: 20,
   /** 对话安静这么久后整理一次 */
   idleMinutes: 20,
-  /** 一次最多提几条 */
-  maxPerRun: 1,
+  /** 一次最多提几条（每根轴最多一条，默认六根轴都能各提一条） */
+  maxPerRun: 6,
   /** 一天最多自动整理几次 */
   maxPerDay: 2,
   /** 喂给模型的用户消息条数上限（窗口内超出时均匀抽样） */
@@ -36,6 +36,9 @@ export const GROWTH_REVIEW = Object.freeze({
   maxEvidenceChars: 200,
 })
 
+/** 提示词里最多回显多少条已用过的原话，避免模型反复提同一句。 */
+const USED_EVIDENCE_SHOWN = 20
+
 function boundedInt(value, fallback, min, max) {
   const number = Number(value)
   if (!Number.isFinite(number)) return fallback
@@ -49,7 +52,7 @@ export function growthReviewConfig(raw) {
     enabled: input.enabled !== false,
     everyTurns: boundedInt(input.everyTurns, GROWTH_REVIEW.everyTurns, 0, 500),
     idleMinutes: boundedInt(input.idleMinutes, GROWTH_REVIEW.idleMinutes, 0, 1440),
-    maxPerRun: boundedInt(input.maxPerRun, GROWTH_REVIEW.maxPerRun, 1, 3),
+    maxPerRun: boundedInt(input.maxPerRun, GROWTH_REVIEW.maxPerRun, 1, AXES.length),
     maxPerDay: boundedInt(input.maxPerDay, GROWTH_REVIEW.maxPerDay, 1, 10),
     recentMessages: boundedInt(input.recentMessages, GROWTH_REVIEW.recentMessages, 2, 200),
     maxAgeDays: boundedInt(input.maxAgeDays, GROWTH_REVIEW.maxAgeDays, 1, 60),
@@ -84,7 +87,7 @@ export function growthEvidenceText(event) {
   return ''
 }
 
-/** 已有成长事件用过的证据（归一化空白），避免同一句原话反复推动同一根轴。 */
+/** 已有成长事件用过的证据（归一化空白）；同一句原话全局只算一次，避免被反复拿来推动任何一根轴。 */
 export function usedGrowthEvidence(events = []) {
   const used = new Set()
   for (const event of Array.isArray(events) ? events : []) {
@@ -93,6 +96,20 @@ export function usedGrowthEvidence(events = []) {
     if (text) used.add(text)
   }
   return used
+}
+
+/** 最近用过的成长证据（按时间从新到旧），给提示词用来避开重复引用。 */
+export function recentGrowthEvidence(events = [], limit = USED_EVIDENCE_SHOWN) {
+  const rows = []
+  for (const event of Array.isArray(events) ? events : []) {
+    if (event?.kind !== 'growth') continue
+    const quote = growthEvidenceText(event)
+    if (!quote) continue
+    const at = Date.parse(event.at)
+    rows.push({ quote, axis: event.axis, at: Number.isFinite(at) ? at : 0 })
+  }
+  rows.sort((a, b) => b.at - a.at)
+  return rows.slice(0, Math.max(1, Number(limit) || USED_EVIDENCE_SHOWN))
 }
 
 /** 本地今天这根轴已经累计成长了多少（绝对值）。 */
@@ -154,29 +171,38 @@ export function buildGrowthReviewPrompt({ state, events = [], nowMs = Date.now()
   const window = selectGrowthWindow(events, { nowMs, options: cfg })
   if (!window.length) return null
 
+  const todayTotals = growthTodayTotals(events, nowMs)
   const traits = AXES.map((axis) => {
     const slot = state?.traits?.[axis] ?? { v: 0.5, n: 0, pinned: false }
     const value = Number.isFinite(slot.v) ? Number(slot.v).toFixed(2) : '0.50'
-    return `${AXIS_LABELS[axis]}(${axis}) 当前 ${value}${slot.pinned ? '（已锁定）' : ''}`
+    const grew = Number(slot.n) || 0
+    const moved = Math.abs(Number(todayTotals[axis]) || 0)
+    return `${AXIS_LABELS[axis]}(${axis}) 当前 ${value}，已长过 ${grew} 次，今日已动 ${moved.toFixed(2)}${slot.pinned ? '（已锁定）' : ''}`
   }).join('；')
   const transcript = window
     .map((message) => `${formatStamp(message.at)} 用户：${clip(message.text, cfg.messageMaxChars)}`)
     .join('\n')
+  const used = recentGrowthEvidence(events, USED_EVIDENCE_SHOWN)
+  const usedLines = used.length
+    ? used.map((item) => `- ${AXIS_LABELS[item.axis] ?? item.axis}：${item.quote}`).join('\n')
+    : '（还没有）'
+  const maxPerRun = Math.min(cfg.maxPerRun, AXES.length)
 
   const system = [
     '你是「格」的性格整理助手。你的任务是从下面的对话里判断：有没有哪根性格轴，被用户长期相处中的反馈或他一再表现出的偏好印证了。',
     '',
     `六根轴：${AXES.map((axis) => `${AXIS_LABELS[axis]}(${axis})`).join('、')}。每根 0–1，0.5 是起点，越高越明显。`,
     '只记录长期倾向，不记录一次性情绪、当下请求或某个项目里的技术偏好。',
-    `下面给的是最近 ${cfg.maxAgeDays} 天里最多 ${cfg.recentMessages} 条用户消息（超出时均匀抽样，按时间从旧到新），不只是刚才那几句。`,
-    `一次最多提 ${cfg.maxPerRun} 条；没有足够证据就返回空数组，宁缺毋滥。`,
+    `下面给的是最近 ${cfg.maxAgeDays} 天里最多 ${cfg.recentMessages} 条用户消息（超出时均匀抽样，按时间从旧到新），不只是刚才那几句；每根轴还标了当前值、已长过几次与今日已动多少。`,
+    `逐根检查这六根轴：只有足够证据的轴才提，每根轴最多提 1 条、一次最多提 ${maxPerRun} 条；没有足够证据就跳过该轴，全部没有就返回空数组，宁缺毋滥。`,
+    `标了“已锁定”的轴、以及今日已动达到 ${GROWTH.maxDaily} 的轴不要再提；已经长过的轴可以继续，但必须换一条新的原话。`,
     `单次变化量 |delta| 不超过 ${GROWTH.maxDelta}，涨为正、跌为负；不要提议把某轴推到 0 或 1。`,
     '只有用户的话和反馈能作为证据；助手自己的猜测不算。',
     'evidence 必须是上面「用户」消息里逐字出现的一段原话（至少 4 个字），不能改写、不能拼接不同消息、不能用助手的转述。',
-    '之前用过的证据不要重复使用。',
+    '之前用过的原话不能再作为证据；已用过的清单在用户消息末尾，必须换一条新的原话。',
     '',
     '只输出一个 JSON 对象，不要解释、不要 Markdown 代码围栏，格式严格如下：',
-    '{"growth":[{"axis":"warmth","delta":0.02,"evidence":"用户说的至少四个字原话","gist":"一句话为什么这样变"}]}',
+    '{"growth":[{"axis":"warmth","delta":0.02,"evidence":"用户说的至少四个字原话","gist":"一句话为什么这样变"},{"axis":"rigor","delta":0.02,"evidence":"另一条至少四个字的用户原话","gist":"为什么这样变"}]}',
     '没有就输出：{"growth":[]}',
   ].join('\n')
 
@@ -186,6 +212,9 @@ export function buildGrowthReviewPrompt({ state, events = [], nowMs = Date.now()
     '',
     `【最近 ${cfg.maxAgeDays} 天的用户消息】（最多 ${cfg.recentMessages} 条，按时间从旧到新；超出时均匀抽样）`,
     transcript,
+    '',
+    '【已经用过的原话】（不能再用，必须引用另一条用户原话）',
+    usedLines,
     '',
     '【任务】请按系统说明，只输出 JSON。',
   ].join('\n')
@@ -249,6 +278,10 @@ export function parseGrowthReview(text, {
     const gist = clip(item.gist, 120) || null
     if (!isAxis(axis)) {
       skipped.push({ reason: 'unknown-axis', axis })
+      continue
+    }
+    if (writes.some((write) => write.axis === axis)) {
+      skipped.push({ reason: 'duplicate-axis', axis })
       continue
     }
     if (!Number.isFinite(delta) || delta === 0 || Math.abs(delta) > GROWTH.maxDelta + 1e-9) {

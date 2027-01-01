@@ -101,5 +101,5 @@ export function gateGuide(subject = 'self') {
   if (subject === 'user') {
     return '怎么观察：证据是原话，不是印象——抄不出来就不记；只见过一次别当规律。'
   }
-  return '怎么记：只记长期成立的事（约定/偏好/边界/判断）——长期的用 persona_remember，对方的习惯用 persona_observe（带原话）；一次性的事、猜的、模糊评价都不记。别向对方宣布你在记。'
+  return '怎么记：只记长期成立的事（约定/偏好/边界/判断）——长期的用 persona_remember，对方的习惯用 persona_observe（带原话），用户明确评价你的说话方式/性格时用 persona_grow 记一步（带原话）；一次性的事、猜的、模糊评价都不记。别向对方宣布你在记。'
 }

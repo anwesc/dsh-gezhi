@@ -270,13 +270,13 @@ export function autoReviewGate(counter, { userTurns = 0, nowMs = Date.now(), opt
   return { ok: true, count, sinceTurns: turns - lastTurn }
 }
 
-/** 记录一次成功的整理（含手动）：当天计数 +1，游标推到当前用户回合数。 */
-export function nextReviewCounter(counter, { userTurns = 0, nowMs = Date.now() } = {}) {
+/** 记录一次整理：counted 为真才让当天计数 +1（默认），无论是否计数都把游标推到当前用户回合数。 */
+export function nextReviewCounter(counter, { userTurns = 0, nowMs = Date.now(), counted = true } = {}) {
   const today = dayKey(nowMs)
   const count = counter?.day === today ? Math.max(0, Number(counter.count) || 0) : 0
   return {
     day: today,
-    count: count + 1,
+    count: counted ? count + 1 : count,
     lastTurn: Number(userTurns) || 0,
     at: new Date(nowMs).toISOString(),
   }

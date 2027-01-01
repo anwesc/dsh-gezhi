@@ -130,7 +130,7 @@ export function createGrowthReview(ctx, { cfg, dataDir, refresh, record, log }) 
         meta = await completeWithMeta(target, {
           system: prompt.system,
           user: prompt.user,
-          maxTokens: 1200,
+          maxTokens: 2400,
           temperature: 0,
           purpose: 'personality-growth',
         })
@@ -176,7 +176,8 @@ export function createGrowthReview(ctx, { cfg, dataDir, refresh, record, log }) 
       }
       try {
         writeJsonAtomic(counterFile, {
-          ...nextReviewCounter(counter, { userTurns: turns, nowMs: now }),
+          // 只有真的写进了成长事件才占当天额度；零写入也推进回合游标，避免原地反复白跑。
+          ...nextReviewCounter(counter, { userTurns: turns, nowMs: now, counted: writes.length > 0 }),
           lastReview,
         })
       } catch (error) {
