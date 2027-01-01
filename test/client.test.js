@@ -278,11 +278,23 @@ test('client: 性格卡在「格与心情」页签单独成卡，六轴用整行
   assert.match(json, /52%/)
   assert.doesNotMatch(json, /· 锁/, '轴名后不再加「· 锁」，锁只体现在图标的开闭上')
   assert.match(json, /已成长 3 次/)
+  assert.match(json, /已成长 3 次 · 已锁 1 根/, '卡片头显示已锁根数')
   assert.match(json, /严谨：已固定/)
   assert.match(json, /温度：观察 2 次/)
   assert.match(json, /六轴慢变量/)
   assert.match(json, /固定温度/, '未固定的轴有「固定」按钮')
   assert.match(json, /解固严谨/, '已固定的轴有「解固」按钮')
+  assert.match(json, /"gridTemplateColumns":"3em minmax\(0, 1fr\) 4ch 92px"/, '右列固定宽度，锁住不挤动进度条')
+  const chips = []
+  let lockedRow = null
+  walkTree(card, (node) => {
+    if (node.type === 'span' && node.children?.[0] === '已锁定') chips.push(node)
+    if (typeof node.props?.title === 'string' && node.props.title.startsWith('严谨：')) lockedRow = node
+  })
+  assert.equal(chips.length, 1, '只有锁住的轴有「已锁定」胶囊')
+  assert.ok(lockedRow, '找到锁住的那一行')
+  assert.match(lockedRow.props.style.background, /color-mix/)
+  assert.match(lockedRow.props.style.borderLeft, /^2px solid var\(/)
 
   const narrow = JSON.stringify(TraitsCard({ status: { phase: 'active', name: '小鱼', traits }, wide: false }))
   assert.match(narrow, /性格/)

@@ -1911,6 +1911,8 @@ window.__ModuleLoader__.load({
       if (!status || status.phase !== 'active' || !status.traits) return null
       const traits = status.traits
       const growthCount = TRAIT_AXES.reduce((sum, [axis]) => sum + (Number(traits[axis]?.n) || 0), 0)
+      const lockedCount = TRAIT_AXES.filter(([axis]) => traits[axis]?.pinned).length
+      const headerCount = `${growthCount ? `已成长 ${growthCount} 次` : '尚未成长'}${lockedCount ? ` · 已锁 ${lockedCount} 根` : ''}`
       const togglePin = async (axis, pinned) => {
         if (busy) return
         setBusy(axis)
@@ -1940,9 +1942,9 @@ window.__ModuleLoader__.load({
             'span',
             { style: S.cardText },
             h('span', { style: S.cardTitle }, '性格'),
-            h('span', { style: S.cardHint }, '六轴慢变量：有原话证据才小步变；点「固定」锁住一根轴，锁住后不再成长或突变。'),
+            h('span', { style: S.cardHint }, '六轴慢变量：有原话证据才小步变；点右侧锁图标固定一根轴，锁住后不再成长或突变。'),
           ),
-          h('span', { style: S.cardCount }, growthCount ? `已成长 ${growthCount} 次` : '尚未成长'),
+          h('span', { style: S.cardCount }, headerCount),
           h('span', { style: { ...S.caret, ...(open ? S.caretOpen : null) } }, '▶'),
         ),
         open ? h(
@@ -1956,23 +1958,46 @@ window.__ModuleLoader__.load({
               const note = locked
                 ? `${label}：已固定（不再成长或突变）`
                 : `${label}：观察 ${Number(slot.n) || 0} 次`
-              return h('div', { key: axis, title: note, style: { display: 'grid', gridTemplateColumns: '3em 1fr 4ch auto', alignItems: 'center', gap: 12, fontSize: 12 } },
-                h('span', null, label),
-                h('div', { 'aria-hidden': true, style: { height: 6, borderRadius: 6, background: alpha(14) } },
+              return h('div', {
+                key: axis,
+                title: note,
+                'data-locked': locked ? 'true' : 'false',
+                style: {
+                  display: 'grid', gridTemplateColumns: '3em minmax(0, 1fr) 4ch 92px', alignItems: 'center', gap: 12, fontSize: 12,
+                  padding: '5px 8px 5px 7px', borderRadius: 8,
+                  borderLeft: `2px solid ${locked ? ACCENT : 'transparent'}`,
+                  background: locked ? `color-mix(in srgb, ${ACCENT} 11%, transparent)` : 'transparent',
+                  transition: 'background .2s ease',
+                },
+              },
+                h('span', { style: { fontWeight: locked ? 600 : 400 } }, label),
+                h('div', { 'aria-hidden': true, style: { height: 6, borderRadius: 6, background: alpha(14), opacity: locked ? 0.55 : 1, transition: 'opacity .2s ease' } },
                   h('div', { style: { height: '100%', borderRadius: 6, background: TRAIT_COLORS[axis], width: `${pct ?? 0}%`, transition: 'width .25s ease' } })),
-                h('span', { style: { textAlign: 'right', color: INK_2, fontVariantNumeric: 'tabular-nums' } }, pct === null ? '—' : `${pct}%`),
-                h('button', {
-                  type: 'button',
-                  style: {
-                    ...S.miniButton, padding: '4px 6px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                    ...(busy === axis ? S.buttonDisabled : null),
-                  },
-                  disabled: Boolean(busy),
-                  'aria-pressed': locked,
-                  'aria-label': `${locked ? '解固' : '固定'}${label}`,
-                  title: locked ? `解固「${label}」：允许它继续慢慢变` : `固定「${label}」：不再成长或突变`,
-                  onClick: () => void togglePin(axis, !locked),
-                }, lockGlyph(locked)))
+                h('span', { style: { textAlign: 'right', color: INK_2, opacity: locked ? 0.55 : 1, fontVariantNumeric: 'tabular-nums' } }, pct === null ? '—' : `${pct}%`),
+                h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 6, minWidth: 0 } },
+                  locked ? h('span', {
+                    style: {
+                      fontSize: 10.5, lineHeight: 1.4, padding: '2px 6px', borderRadius: 999, whiteSpace: 'nowrap',
+                      color: ACCENT, background: `color-mix(in srgb, ${ACCENT} 14%, transparent)`,
+                      border: `1px solid color-mix(in srgb, ${ACCENT} 32%, transparent)`, fontWeight: 600,
+                    },
+                  }, '已锁定') : null,
+                  h('button', {
+                    type: 'button',
+                    style: {
+                      ...S.miniButton, padding: '4px 6px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                      ...(locked ? {
+                        background: ACCENT, borderColor: ACCENT, color: ON_ACCENT,
+                        boxShadow: `0 2px 8px color-mix(in srgb, ${ACCENT} 30%, transparent)`,
+                      } : null),
+                      ...(busy === axis ? S.buttonDisabled : null),
+                    },
+                    disabled: Boolean(busy),
+                    'aria-pressed': locked,
+                    'aria-label': `${locked ? '解固' : '固定'}${label}`,
+                    title: locked ? `解固「${label}」：允许它继续慢慢变` : `固定「${label}」：不再成长或突变`,
+                    onClick: () => void togglePin(axis, !locked),
+                  }, lockGlyph(locked))))
             })),
           error ? h('p', { style: { ...S.error, marginTop: 8 } }, `没改成：${error}`) : null) : null,
       )
