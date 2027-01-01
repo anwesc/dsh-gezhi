@@ -17,6 +17,7 @@ import { randomBytes } from 'node:crypto'
 import { resolveDataDir } from './config.js'
 import { parseTimeWindow } from './proactive.js'
 import { parseTargetScope } from './scope.js'
+import { AXES, AXIS_LABELS, isAxis } from './traits.js'
 
 /** 可配项白名单：类型、范围、（是否）重启生效。没列在这里的键，设置页改不了。 */
 export const EDITABLE = {
@@ -115,6 +116,7 @@ export const RENAME_PATH = '/dsh-personality/rename'
 const SESSION_PATH = '/dsh-personality/session'
 const GRAPH_PATH = '/dsh-personality/graph'
 const USER_MODEL_PATH = '/dsh-personality/user-model'
+const TRAITS_PATH = '/dsh-personality/traits'
 export const MEMORY_INDEX_PATH = '/dsh-personality/memory-index'
 const BODY_LIMIT_BYTES = 64 * 1024
 const isPlain = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -612,6 +614,57 @@ export function installUserModelApi(ctx, { getModel, dropObservation, clearObser
       }
     }
     if (typeof host.effect === 'function') host.effect(mount, 'personality: user model api')
+    else mount()
+  })
+  return true
+}
+
+/**
+ * 注册性格轴开关接口：`POST /dsh-personality/traits` 只收 `{ action:'pin', axis, pinned }`。
+ * 落一条 pin 事件进 journal，重放后生效——不直接改 state 文件，和对话里的 persona_pin 同一条路。
+ */
+export function installTraitsApi(ctx, { pin, log } = {}) {
+  if (typeof ctx?.inject !== 'function' || typeof pin !== 'function') return false
+  const handle = async (request, response) => {
+    if (!isSameOrigin(request)) return sendJson(response, 403, { error: '来源不被信任（只允许本机）' })
+    const method = String(request?.method ?? 'GET').toUpperCase()
+    try {
+      if (method !== 'POST') return sendJson(response, 405, { error: '不支持的方法' })
+      const body = JSON.parse((await readBody(request)) || '{}')
+      const action = String(body?.action ?? '')
+      if (action !== 'pin') return sendJson(response, 400, { error: `不认识的操作：${JSON.stringify(action)}` })
+      const axis = typeof body?.axis === 'string' ? body.axis.trim() : ''
+      if (!isAxis(axis)) return sendJson(response, 400, { error: `没有这根轴：${axis || '(空)'}。可选 ${AXES.join(' / ')}` })
+      if (typeof body?.pinned !== 'boolean') return sendJson(response, 400, { error: 'pinned 必须是 true 或 false' })
+      pin(axis, body.pinned)
+      return sendJson(response, 200, {
+        ok: true,
+        axis,
+        pinned: body.pinned,
+        message: `${AXIS_LABELS[axis]}已${body.pinned ? '固定' : '解固'}。`,
+      })
+    } catch (error) {
+      log?.warn?.(`[personality] 性格轴开关失败：${error.message}`)
+      return sendJson(response, 400, { error: String(error?.message ?? error) })
+    }
+  }
+  ctx.inject(['webServer'], (host) => {
+    const server = host?.webServer
+    if (!server || typeof server.register !== 'function') {
+      log?.warn?.('[personality] webServer 不可用，性格轴开关没挂上')
+      return
+    }
+    const mount = () => {
+      const dispose = server.register({ kind: 'exact', path: TRAITS_PATH, handler: handle })
+      return () => {
+        try {
+          dispose?.()
+        } catch {
+          /* 宿主卸载时路由可能已经没了 */
+        }
+      }
+    }
+    if (typeof host.effect === 'function') host.effect(mount, 'personality: traits api')
     else mount()
   })
   return true

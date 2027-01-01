@@ -142,6 +142,49 @@ test('settings: 仅已出生的人格可改名，日志重放与新提示词一�
   assert.equal((await status()).name, name)
 })
 
+test('settings: 性格轴接口落 pin 事件，状态、重放与参数校验一致', async (t) => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'personality-traits-api-'))
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }))
+  const routes = new Map()
+  const ctx = { inject(_, callback) {
+    callback({ webServer: { register({ path, handler }) { routes.set(path, handler) } } })
+  } }
+  const deps = { ctx, dataDir, cfg: {}, deviceId: 'dev', log: {} }
+  const core = createStateCore(deps)
+  registerSettingsApis({ ...deps, ...core })
+  const host = '127.0.0.1:1234'
+  async function call(path, body, method = 'POST', origin = `http://${host}`) {
+    const res = fakeResponse()
+    await routes.get(path)(fakeRequest({ method, headers: { host, origin }, body }), res)
+    return res
+  }
+  const status = async () => (await call('/dsh-personality/config', undefined, 'GET')).json().status
+
+  core.record({ kind: 'seed', name: '鱼' })
+  assert.equal((await status()).traits.rigor.pinned, false)
+  assert.equal((await call('/dsh-personality/traits', undefined, 'GET')).status, 405)
+  assert.equal((await call('/dsh-personality/traits', { action: 'pin', axis: 'rigor', pinned: true }, 'POST', 'https://evil.example')).status, 403)
+  assert.equal((await call('/dsh-personality/traits', { action: 'nope', axis: 'rigor', pinned: true })).status, 400)
+  assert.equal((await call('/dsh-personality/traits', { action: 'pin', axis: 'nope', pinned: true })).status, 400)
+  assert.equal((await call('/dsh-personality/traits', { action: 'pin', axis: 'rigor', pinned: 'yes' })).status, 400)
+  assert.equal((await status()).traits.rigor.pinned, false)
+
+  const pinned = await call('/dsh-personality/traits', { action: 'pin', axis: 'rigor', pinned: true })
+  assert.equal(pinned.status, 200)
+  assert.deepEqual(pinned.json(), { ok: true, axis: 'rigor', pinned: true, message: '严谨已固定。' })
+  assert.equal((await status()).traits.rigor.pinned, true)
+  assert.equal(loadState(dataDir, { forceRebuild: true }).state.traits.rigor.pinned, true, '重放 journal 后仍是锁住的')
+
+  const unpinned = await call('/dsh-personality/traits', { action: 'pin', axis: 'rigor', pinned: false })
+  assert.equal(unpinned.status, 200)
+  assert.equal(unpinned.json().message, '严谨已解固。')
+  assert.equal((await status()).traits.rigor.pinned, false)
+  assert.deepEqual(
+    loadState(dataDir, { forceRebuild: true }).scan.events.filter((event) => event.kind === 'pin').map((event) => [event.axis, event.pinned]),
+    [['rigor', true], ['rigor', false]],
+  )
+})
+
 test('settings: 白名单只放行认识的键，未知键明确报错', () => {
   const { entries, unknown } = flattenPatch({ mood: { halfLifeHours: 8 }, nope: 1, journal: { git: false } })
   assert.deepEqual(entries, [['mood.halfLifeHours', 8], ['journal.git', false]])

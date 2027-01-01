@@ -281,6 +281,8 @@ test('client: 性格卡在「格与心情」页签单独成卡，六轴用整行
   assert.match(json, /严谨：已固定/)
   assert.match(json, /温度：观察 2 次/)
   assert.match(json, /六轴慢变量/)
+  assert.match(json, /固定温度/, '未固定的轴有「固定」按钮')
+  assert.match(json, /解固严谨/, '已固定的轴有「解固」按钮')
 
   const narrow = JSON.stringify(TraitsCard({ status: { phase: 'active', name: '小鱼', traits }, wide: false }))
   assert.match(narrow, /性格/)
@@ -293,6 +295,53 @@ test('client: 性格卡在「格与心情」页签单独成卡，六轴用整行
   assert.equal(basic.type, TraitsCard, '性格卡挂到格与心情页签')
   assert.equal(basic.props.wide, true)
   assert.equal(cardsGoFirst('basic'), true, '性格卡在格与心情页签的设置项上方')
+})
+
+test('client: 性格卡的固定/解固按钮走 traits 接口并刷新状态', async () => {
+  const traits = {
+    warmth: { v: 0.5, n: 0, pinned: false },
+    initiative: { v: 0.5, n: 0, pinned: false },
+    rigor: { v: 0.55, n: 3, pinned: true },
+    liveliness: { v: 0.5, n: 0, pinned: false },
+    directness: { v: 0.5, n: 0, pinned: false },
+    attachment: { v: 0.5, n: 0, pinned: false },
+  }
+  const calls = []
+  let changed = 0
+  const client = loadClient({
+    react: reactWithStates([true, '', '']),
+    fetchImpl: async (url, opts) => {
+      calls.push([url, opts])
+      return { ok: true, status: 200, json: async () => ({ ok: true }) }
+    },
+  })
+  const tree = client.__test.TraitsCard({
+    status: { phase: 'active', traits },
+    wide: true,
+    onChanged: () => { changed += 1 },
+  })
+  const buttons = []
+  walkTree(tree, (node) => {
+    if (node.type === 'button' && typeof node.props?.['aria-label'] === 'string') buttons.push(node)
+  })
+  assert.equal(buttons.length, 6, '每根轴一个开关按钮')
+  const pin = buttons.find((button) => button.props['aria-label'] === '固定温度')
+  assert.ok(pin)
+  assert.equal(pin.props['aria-pressed'], false)
+  pin.props.onClick()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0][0], '/dsh-personality/traits')
+  assert.equal(calls[0][1].method, 'POST')
+  assert.deepEqual(JSON.parse(calls[0][1].body), { action: 'pin', axis: 'warmth', pinned: true })
+  assert.equal(changed, 1, '固定成功后刷新设置状态')
+
+  const unpin = buttons.find((button) => button.props['aria-label'] === '解固严谨')
+  assert.ok(unpin)
+  assert.equal(unpin.props['aria-pressed'], true)
+  unpin.props.onClick()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.deepEqual(JSON.parse(calls[1][1].body), { action: 'pin', axis: 'rigor', pinned: false })
 })
 
 test('client: 称呼控件低调嵌在顶部名片里，设置页文案不再写死「老大」', () => {

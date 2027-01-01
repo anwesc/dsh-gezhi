@@ -101,7 +101,7 @@ export function checkGrowth(state, input) {
   }
   const gate = growthGate(state)
   if (!gate.ok) return gate
-  if (state.traits?.[axis]?.pinned) return { ok: false, code: 'pinned', message: `${AXIS_LABELS[axis]}被 pin 住了，先 /persona unpin ${axis}` }
+  if (state.traits?.[axis]?.pinned) return { ok: false, code: 'pinned', message: `${AXIS_LABELS[axis]}被固定住了，先在设置页「性格」卡里解固` }
   const todayTotal = Math.abs(input.todayTotal ?? 0) + Math.abs(delta)
   if (todayTotal > GROWTH.maxDaily + 1e-9) {
     return { ok: false, code: 'daily-cap', message: `今天这根轴已经动了 ${(input.todayTotal ?? 0).toFixed(3)}，超过日上限 ${GROWTH.maxDaily}` }

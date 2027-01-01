@@ -20,7 +20,7 @@ import { normalizeRename } from '../replay.js'
 import { AXES } from '../traits.js'
 import { buildPromptPreview } from './prompt.js'
 import {
-  installGraphApi, installMemoryApi, installSessionApi, installSettingsApi, installUserModelApi, mergeIntoFile,
+  installGraphApi, installMemoryApi, installSessionApi, installSettingsApi, installTraitsApi, installUserModelApi, mergeIntoFile,
 } from '../settings.js'
 
 /**
@@ -148,6 +148,11 @@ export function registerSettingsApis({
     clearObservations: () => record({ kind: 'observation-clear' }),
     forgetPage: (path) => record({ kind: 'forget', path, why: '用户模型里删除' }),
     review: typeof reviewUserModel === 'function' ? () => reviewUserModel() : undefined,
+    log,
+  })
+
+  installTraitsApi(ctx, {
+    pin: (axis, pinned) => record({ kind: 'pin', axis, pinned }),
     log,
   })
 

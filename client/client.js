@@ -1878,7 +1878,7 @@ window.__ModuleLoader__.load({
           h(PromptPreviewCard, { preview: snapshot?.preview, defaultOpen: wide }),
           h(GraphCard))
       }
-      if (groupId === 'basic') return h(TraitsCard, { status: snapshot?.status, wide })
+      if (groupId === 'basic') return h(TraitsCard, { status: snapshot?.status, wide, onChanged })
       if (groupId === 'userModel') return h(UserModelCard)
       if (groupId === 'memory') {
         return h(HealthCard, { health: snapshot?.status?.health, onChanged })
@@ -1889,12 +1889,36 @@ window.__ModuleLoader__.load({
     /**
      * 性格卡：和心情一样用整行进度条展示六轴，放在「格与心情」页签的设置上方。
      * 宽屏默认展开，窄屏默认折叠，别挡住下面的设置项。
+     * 每轴右侧一个「固定 / 解固」按钮，走 /dsh-personality/traits，落 pin 事件。
      */
-    function TraitsCard({ status, wide = true, defaultOpen }) {
+    const TRAITS_API = '/dsh-personality/traits'
+
+    function TraitsCard({ status, wide = true, defaultOpen, onChanged }) {
       const [open, setOpen] = React.useState(defaultOpen ?? wide)
+      const [busy, setBusy] = React.useState('')
+      const [error, setError] = React.useState('')
       if (!status || status.phase !== 'active' || !status.traits) return null
       const traits = status.traits
       const growthCount = TRAIT_AXES.reduce((sum, [axis]) => sum + (Number(traits[axis]?.n) || 0), 0)
+      const togglePin = async (axis, pinned) => {
+        if (busy) return
+        setBusy(axis)
+        setError('')
+        try {
+          const response = await fetch(TRAITS_API, {
+            method: 'POST',
+            headers: { accept: 'application/json', 'content-type': 'application/json' },
+            body: JSON.stringify({ action: 'pin', axis, pinned }),
+          })
+          const body = await response.json().catch(() => null)
+          if (!response.ok) throw new Error(body?.error ?? `HTTP ${response.status}`)
+          if (typeof onChanged === 'function') await onChanged()
+        } catch (err) {
+          setError(String(err?.message ?? err))
+        } finally {
+          setBusy('')
+        }
+      }
       return h(
         'div',
         { style: S.card },
@@ -1905,7 +1929,7 @@ window.__ModuleLoader__.load({
             'span',
             { style: S.cardText },
             h('span', { style: S.cardTitle }, '性格'),
-            h('span', { style: S.cardHint }, '六轴慢变量：有原话证据才小步变；标「锁」的轴不动。'),
+            h('span', { style: S.cardHint }, '六轴慢变量：有原话证据才小步变；点「固定」锁住一根轴，锁住后不再成长或突变。'),
           ),
           h('span', { style: S.cardCount }, growthCount ? `已成长 ${growthCount} 次` : '尚未成长'),
           h('span', { style: { ...S.caret, ...(open ? S.caretOpen : null) } }, '▶'),
@@ -1916,14 +1940,27 @@ window.__ModuleLoader__.load({
           h('div', { style: { display: 'grid', gap: 7 } },
             ...TRAIT_AXES.map(([axis, label]) => {
               const slot = traits[axis] ?? {}
+              const locked = Boolean(slot.pinned)
               const pct = moodPercent(slot.v)
-              const note = slot.pinned ? `${label}：已固定` : `${label}：观察 ${Number(slot.n) || 0} 次`
-              return h('div', { key: axis, title: note, style: { display: 'grid', gridTemplateColumns: 'auto 1fr 4ch', alignItems: 'center', gap: 12, fontSize: 12 } },
-                h('span', null, slot.pinned ? `${label} · 锁` : label),
+              const note = locked
+                ? `${label}：已固定（不再成长或突变）`
+                : `${label}：观察 ${Number(slot.n) || 0} 次`
+              return h('div', { key: axis, title: note, style: { display: 'grid', gridTemplateColumns: 'auto 1fr 4ch auto', alignItems: 'center', gap: 12, fontSize: 12 } },
+                h('span', null, locked ? `${label} · 锁` : label),
                 h('div', { 'aria-hidden': true, style: { height: 6, borderRadius: 6, background: alpha(14) } },
                   h('div', { style: { height: '100%', borderRadius: 6, background: TRAIT_COLORS[axis], width: `${pct ?? 0}%`, transition: 'width .25s ease' } })),
-                h('span', { style: { textAlign: 'right', color: INK_2, fontVariantNumeric: 'tabular-nums' } }, pct === null ? '—' : `${pct}%`))
-            }))) : null,
+                h('span', { style: { textAlign: 'right', color: INK_2, fontVariantNumeric: 'tabular-nums' } }, pct === null ? '—' : `${pct}%`),
+                h('button', {
+                  type: 'button',
+                  style: { ...S.miniButton, ...(busy === axis ? S.buttonDisabled : null) },
+                  disabled: Boolean(busy),
+                  'aria-pressed': locked,
+                  'aria-label': `${locked ? '解固' : '固定'}${label}`,
+                  title: locked ? `解固「${label}」：允许它继续慢慢变` : `固定「${label}」：不再成长或突变`,
+                  onClick: () => void togglePin(axis, !locked),
+                }, locked ? '解固' : '固定'))
+            })),
+          error ? h('p', { style: { ...S.error, marginTop: 8 } }, `没改成：${error}`) : null) : null,
       )
     }
 
