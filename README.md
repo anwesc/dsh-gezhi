@@ -2,7 +2,7 @@
 
 **格·记忆**是给 DeepSeek Harness 的事件溯源人格与记忆插件：从名字开始，随长期相处慢慢长出脾气、心情、关系和记忆。性格是慢变量，心情是快变量，语气是它们的投影。
 
-安装并重载 DSH 后，日常对话里自动工作；所有设置都集中在主界面左侧「插件」正下方的「格·记忆」页。当前版本 **v1.0.3**，版本变化见 [更新记录](CHANGELOG.md)。完整手册（安装、配置、各功能细节与排障）见 [docs/MANUAL.md](https://github.com/anwesc/dsh-gezhi/blob/main/docs/MANUAL.md)。
+安装并重载 DSH 后，日常对话里自动工作；所有设置都集中在主界面左侧「插件」正下方的「格·记忆」页。当前版本 **v1.0.4**，版本变化见 [更新记录](CHANGELOG.md)。完整手册（安装、配置、各功能细节与排障）见 [docs/MANUAL.md](https://github.com/anwesc/dsh-gezhi/blob/main/docs/MANUAL.md)。
 
 ## 它能做什么
 
