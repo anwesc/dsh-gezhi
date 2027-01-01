@@ -1956,8 +1956,8 @@ window.__ModuleLoader__.load({
               const note = locked
                 ? `${label}：已固定（不再成长或突变）`
                 : `${label}：观察 ${Number(slot.n) || 0} 次`
-              return h('div', { key: axis, title: note, style: { display: 'grid', gridTemplateColumns: 'auto 1fr 4ch auto', alignItems: 'center', gap: 12, fontSize: 12 } },
-                h('span', null, locked ? `${label} · 锁` : label),
+              return h('div', { key: axis, title: note, style: { display: 'grid', gridTemplateColumns: '3em 1fr 4ch auto', alignItems: 'center', gap: 12, fontSize: 12 } },
+                h('span', null, label),
                 h('div', { 'aria-hidden': true, style: { height: 6, borderRadius: 6, background: alpha(14) } },
                   h('div', { style: { height: '100%', borderRadius: 6, background: TRAIT_COLORS[axis], width: `${pct ?? 0}%`, transition: 'width .25s ease' } })),
                 h('span', { style: { textAlign: 'right', color: INK_2, fontVariantNumeric: 'tabular-nums' } }, pct === null ? '—' : `${pct}%`),

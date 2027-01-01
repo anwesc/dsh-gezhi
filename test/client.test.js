@@ -276,7 +276,7 @@ test('client: 性格卡在「格与心情」页签单独成卡，六轴用整行
   const json = JSON.stringify(card)
   for (const label of ['性格', '温度', '主动', '严谨', '活泼', '直接', '依恋']) assert.match(json, new RegExp(label))
   assert.match(json, /52%/)
-  assert.match(json, /严谨 · 锁/, '固定的轴要有标记')
+  assert.doesNotMatch(json, /· 锁/, '轴名后不再加「· 锁」，锁只体现在图标的开闭上')
   assert.match(json, /已成长 3 次/)
   assert.match(json, /严谨：已固定/)
   assert.match(json, /温度：观察 2 次/)
