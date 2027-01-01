@@ -28,6 +28,7 @@
     "src",
     "client",
     "docs/storage.md",
+    "docs/MANUAL.md",
     "locale",
     "icon.svg",
     "cordis.patch.yml",
