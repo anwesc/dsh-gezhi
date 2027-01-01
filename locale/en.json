@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Ge · Memory",
-    "description": "Ge · Memory starts with a name and grows into itself: traits drift with long-term company, the bond has steps and rifts, mood shifts every turn and colors how it speaks; memories get indexed, recalled, and slowly forgotten. Every knob lives on the Ge · Memory page, just below Plugins in DSH's main sidebar."
+    "description": "An event-sourced personality and memory plugin for DeepSeek Harness: it starts from a name and grows traits, mood, a relationship, and memories over time. Traits move in small evidence-backed steps across six axes (pin or unpin each one from the Personality card in settings); mood shifts each turn and colors how it speaks, and the bond has steps, rifts, and repair. Memories get indexed, recalled, folded, and forgotten; the plugin also gathers observations about you and can bring up old memories on its own. Everything is configured on the Ge · Memory page just below Plugins in DSH's main sidebar. Data lives locally in ~/.gezhi by default; git sync is optional."
   }
 }
