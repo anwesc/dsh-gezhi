@@ -19,10 +19,10 @@ CI 和发版都跑在 GitHub Actions 里，配置在 `.github/workflows/`。
 2. 打 annotated tag，**tag 的说明就是 GitHub Release 的正文**，然后 push：
 
    ```bash
-   git tag -a v0.5.2 -m "release v0.5.2
+   git tag -a v1.0.0 -m "release v1.0.0
 
    - 一两句这一版改了什么"
-   git push origin v0.5.2
+   git push origin v1.0.0
    ```
 
 3. workflow 依次：`npm ci` → `npm test` → 校验 tag 与 `package.json` 版本一致 → 这个版本已经发过就跳过 → `npm publish --access public`（自动带 provenance）→ 用 tag 说明建 GitHub Release。同一个 tag 重跑是幂等的。

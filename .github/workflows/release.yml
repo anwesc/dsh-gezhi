@@ -78,7 +78,7 @@ jobs:
         if: (github.event_name == 'push' || inputs.dry_run == false) && steps.published.outputs.skip != 'true'
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: npm publish --access public
+        run: npm publish --access public --provenance
 
       # 用 annotated tag 的说明当 Release 正文；轻量 tag 退回 commit message。
       - name: Create GitHub Release from tag notes

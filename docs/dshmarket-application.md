@@ -10,8 +10,8 @@
 | `package.json` 有 `dsh.bundle`（`cordis.patch.yml`）和真实可用代码 | ✅ 有完整测试套件 |
 | `package.json` 的 `repository.url` 指向本仓库 | ✅ |
 | 仓库有 `dsh-plugin` topic | ✅ 已打 `dsh-plugin`（另有 `dsh`、`deepseek-harness`、`memory`、`persona`） |
-| npm 上已有 `dsh-gezhi` | ✅ `npm view dsh-gezhi version` 为 `0.6.0`，与 `latest` 一致且 tarball 可下载（npm 发布是推荐项，不是收录硬门槛，但条目有 npm 才完整） |
-| 工具数量 | ✅ `src/tools.js` 注册 14 个 `persona_*` 工具，`test/plugin.test.js` 按 14 个断言（PR 正文不要写旧的 11 个） |
+| npm 上已有 `dsh-gezhi` | ✅ `npm view dsh-gezhi version` 为 `1.0.0`，与 `latest` 一致且 tarball 可下载（npm 发布是推荐项，不是收录硬门槛，但条目有 npm 才完整） |
+| 工具数量 | ✅ `src/tools.js` 注册 16 个 `persona_*` 工具（PR 正文不要写旧的 11/14 个） |
 | 本地过一遍条目校验 | ✅ 用 `generate-readme.mjs` 在本地校验 `anwesc__dsh-gezhi.yml` 通过；列表里无重复条目 |
 | `icon` 字段 | 不写。仓库只有 `icon.svg`，列表的 `icon` 只收 GitHub 托管的位图；缺省用 GitHub 头像 |
 

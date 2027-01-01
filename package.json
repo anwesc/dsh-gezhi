@@ -1,6 +1,6 @@
 {
   "name": "dsh-gezhi",
-  "version": "0.9.0",
+  "version": "1.0.0",
   "repository": { "type": "git", "url": "git+https://github.com/anwesc/dsh-gezhi.git" },
   "homepage": "https://github.com/anwesc/dsh-gezhi#readme",
   "bugs": { "url": "https://github.com/anwesc/dsh-gezhi/issues" },
@@ -26,9 +26,8 @@
   "files": [
     "index.js",
     "src",
-    "scripts",
     "client",
-    "docs",
+    "docs/storage.md",
     "locale",
     "icon.svg",
     "cordis.patch.yml",
