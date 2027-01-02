@@ -118,6 +118,7 @@ const GRAPH_PATH = '/dsh-personality/graph'
 const USER_MODEL_PATH = '/dsh-personality/user-model'
 const TRAITS_PATH = '/dsh-personality/traits'
 export const MEMORY_INDEX_PATH = '/dsh-personality/memory-index'
+export const BACKGROUND_MODEL_PATH = '/dsh-personality/background-model'
 const BODY_LIMIT_BYTES = 64 * 1024
 const isPlain = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 
@@ -689,6 +690,49 @@ export function installTraitsApi(ctx, { pin, log } = {}) {
       }
     }
     if (typeof host.effect === 'function') host.effect(mount, 'personality: traits api')
+    else mount()
+  })
+  return true
+}
+
+/**
+ * 注册后台模型偏好接口：`GET /dsh-personality/background-model` 读当前选择与可选模型；
+ * `POST` 传 `{ model, reasoningEffort? }` 改 DSH 的 auxiliary-model-gezhi-background 偏好行。
+ * 只做参数形状校验与可用模型校验，真正的写入交给宿主 configEditor，由它负责 reconcile 与回滚。
+ */
+export function installBackgroundModelApi(ctx, { read, save, log } = {}) {
+  if (typeof ctx?.inject !== 'function' || typeof read !== 'function' || typeof save !== 'function') return false
+  const handle = async (request, response) => {
+    if (!isSameOrigin(request)) return sendJson(response, 403, { error: '来源不被信任（只允许本机）' })
+    const method = String(request?.method ?? 'GET').toUpperCase()
+    try {
+      if (method === 'GET') return sendJson(response, 200, await read())
+      if (method !== 'POST') return sendJson(response, 405, { error: '不支持的方法' })
+      const body = JSON.parse((await readBody(request)) || '{}')
+      const saved = await save(body)
+      return sendJson(response, 200, { ok: true, saved: true, ...saved })
+    } catch (error) {
+      log?.warn?.(`[personality] 后台模型设置失败：${error.message}`)
+      return sendJson(response, 400, { error: String(error?.message ?? error) })
+    }
+  }
+  ctx.inject(['webServer'], (host) => {
+    const server = host?.webServer
+    if (!server || typeof server.register !== 'function') {
+      log?.warn?.('[personality] webServer 不可用，后台模型设置接口没挂上')
+      return
+    }
+    const mount = () => {
+      const dispose = server.register({ kind: 'exact', path: BACKGROUND_MODEL_PATH, handler: handle })
+      return () => {
+        try {
+          dispose?.()
+        } catch {
+          /* 宿主卸载时路由可能已经没了 */
+        }
+      }
+    }
+    if (typeof host.effect === 'function') host.effect(mount, 'personality: background model api')
     else mount()
   })
   return true

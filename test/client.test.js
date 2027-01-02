@@ -12,7 +12,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
  * 不能 import 本地模块。这里用最小的 window + React 桩把它跑起来，
  * 只测工厂导出、slot 注册和纯函数（布局 / 投影 / 飞行角度 / 搜索匹配）。
  */
-function loadClient({ react, fetchImpl } = {}) {
+function loadClient({ react, fetchImpl, storage } = {}) {
   const source = readFileSync(join(ROOT, 'client', 'client.js'), 'utf8')
   let captured = null
   const window = {
@@ -21,7 +21,7 @@ function loadClient({ react, fetchImpl } = {}) {
         captured = definition
       },
     },
-    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    localStorage: storage ?? { getItem: () => null, setItem() {}, removeItem() {} },
     devicePixelRatio: 1,
   }
   const createElement = (type, props, ...children) => ({ type, props: props ?? {}, children })
@@ -113,36 +113,35 @@ test('client: 导出 name/inject，设置挂在左侧「插件」正下方的独
 test('client: 设置分组覆盖全部界面字段且不重复，概览只读，高级默认收起', () => {
   const client = loadClient()
   const { groupOrder, advancedKeys, rowKeys } = client.__test
-  assert.deepEqual(groupOrder(), ['overview', 'basic', 'userModel', 'memory', 'proactive', 'journal', 'advanced'])
+  assert.deepEqual(groupOrder(), ['overview', 'basic', 'userModel', 'memory', 'models', 'proactive', 'journal'])
+  assert.deepEqual(client.__test.matchingGroups('').map(g => g.title), ['概览', '关于格', '关于你', '记忆', '模型与用量', '主动开口', '数据与同步'])
   const groups = client.__test.matchingGroups('')
   const byId = Object.fromEntries(groups.map(group => [group.id, group]))
   assert.deepEqual(byId.overview.rows, [], '概览页只放展示卡片，不放配置项')
   assert.ok(byId.basic.rows.some(row => row.key === 'prompt.custom'))
   assert.ok(!byId.basic.rows.some(row => row.key === 'prompt.userMaxChars'))
   assert.ok(!byId.basic.rows.some(row => row.key === 'userName'), '默认称呼已挪到顶部名片，不再占页签设置项')
-  assert.ok(byId.userModel.rows.some(row => row.key === 'prompt.userMaxChars'))
+  assert.ok(byId.basic.rows.some(row => row.key === 'growthReview.enabled'))
+  assert.ok(byId.models.rows.some(row => row.key === 'prompt.userMaxChars'))
   assert.ok(byId.userModel.rows.some(row => row.key === 'userReview.everyTurns'))
   assert.ok(byId.memory.rows.some(row => row.key === 'memory.nudgeEnabled'))
   assert.ok(byId.memory.rows.some(row => row.key === 'memory.gateEnabled'))
-  assert.ok(byId.memory.rows.some(row => row.key === 'memory.indexMaxChars'), '索引字数应该放回记忆页签主区')
-  assert.ok(byId.memory.rows.some(row => row.key === 'memory.globalMaxChars'), '全局索引字数应该放回记忆页签主区')
+  assert.ok(byId.models.rows.some(row => row.key === 'memory.indexMaxChars'))
+  assert.ok(byId.models.rows.some(row => row.key === 'memory.globalMaxChars'))
   assert.ok(byId.memory.rows.some(row => row.key === 'distill.enabled'), '自动巩固属于记忆页签')
   assert.ok(byId.memory.rows.some(row => row.key === 'basis.enabled'), '依据核对属于记忆页签')
   assert.ok(!byId.journal.rows.some(row => row.key.startsWith('distill.') || row.key.startsWith('basis.')),
     '自动巩固和依据核对不该留在日记与同步下')
   assert.deepEqual(byId.proactive.rows.map(row => row.key).filter(key => !key.startsWith('proactive.')), [])
-  const advanced = client.__test.matchingGroups('').at(-1)
-  assert.equal(advanced.open, false)
-  assert.deepEqual(advanced.rows.map(row => row.key), advancedKeys())
+  const all = Object.values(byId).flatMap(g => g.rows.map(row => row.key))
+  assert.equal(new Set(all).size, all.length)
   assert.ok(advancedKeys().includes('memory.strongThreshold'))
-  assert.ok(advancedKeys().includes('prompt.maxChars'), '注入上限应该在高级设置里')
+  assert.ok(byId.models.rows.some(row => row.key === 'prompt.maxChars' && !row.advanced))
   assert.ok(!advancedKeys().includes('memory.indexMaxChars'), '索引字数预算是主设置，不该只在高级设置里')
   assert.ok(!advancedKeys().includes('memory.globalMaxChars'))
   assert.ok(!advancedKeys().includes('distill.enabled'), '自动巩固的主开关放回记忆页签')
   assert.ok(!advancedKeys().includes('basis.enabled'), '依据核对的主开关放回记忆页签')
-  assert.ok(advanced.rows.every(row => row.advanced), '高级设置里只该有标了 advanced 的项')
-  assert.deepEqual([...new Set(advanced.rows.map(row => row.section))],
-    ['基本', '心情', '注入', '记忆索引', '写记忆提醒', '对话检索', '整理旧记忆', '主动开口', '日记与同步'])
+  assert.ok(byId.memory.rows.some(row => row.advanced && row.key === 'memory.strongThreshold'))
   const keys = rowKeys()
   assert.deepEqual(keys.sort(), Object.keys(EDITABLE).filter(key => key !== 'deviceId').sort())
   assert.ok(!keys.includes('memory.foldMaxPrompts'), '整理提醒上限应该删掉')
@@ -168,9 +167,53 @@ test('client: 存储仓库在「日记与同步」组里可改，且标为重启
 test('client: 搜索只返回匹配的导航和字段，包括折叠的高级参数', () => {
   const { matchingGroups } = loadClient().__test
   const groups = matchingGroups('常驻阈值')
-  assert.deepEqual(groups.map(g => g.id), ['advanced'])
+  assert.deepEqual(groups.map(g => g.id), ['memory'])
   assert.deepEqual(groups[0].rows.map(row => row.key), ['memory.strongThreshold'])
   assert.deepEqual(matchingGroups('没有这个字段'), [])
+  assert.ok(matchingGroups('推理强度').some(g => g.id === 'models' && g.showModelCard))
+})
+
+test('client: 高级栏显示摘要和分区改动数，独立记住展开状态，搜索直接展示字段', () => {
+  const saved = new Map()
+  const { AdvancedBar, Card, Row, matchingGroups } = loadClient({ storage: {
+    getItem: k => saved.get(k), setItem: (k, v) => saved.set(k, v),
+  } }).__test
+  const render = filter => Card({ filter, alwaysOpen: true, draft: {},
+    group: matchingGroups(filter).find(g => g.id === 'memory'),
+    changedCount: g => g.rows.filter(r => r.key === 'memory.strongThreshold').length,
+  })
+  const bars = []
+  walkTree(render(''), n => { if (n.type === AdvancedBar) bars.push(n) })
+  const bar = bars.find(n => n.props.changed === 1)
+  const draw = props => AdvancedBar({ ...bar.props, children: bar.children[0], ...props })
+  const button = draw().children[0]
+  assert.equal(button.props['aria-expanded'], false)
+  assert.match(JSON.stringify(button), /1 项未保存/)
+  assert.equal(button.props.title, bar.props.rows.map(r => r.label).join('、'))
+  assert.match(button.props.title, /常驻阈值/)
+  button.props.onClick()
+  assert.equal(draw().children[0].props['aria-expanded'], true)
+  assert.equal(draw().children[1].length, bar.props.rows.length)
+  assert.equal(draw({ section: '其他' }).children[0].props['aria-expanded'], false)
+  draw().children[0].props.onClick()
+  assert.equal(draw().children[1], null)
+  const narrow = Card({ group: matchingGroups('').find(g => g.id === 'memory'),
+    draft: {}, changedCount: () => 0, wide: false, expandAll: true })
+  const forced = []
+  walkTree(narrow, n => { if (n.type === AdvancedBar) forced.push(n) })
+  assert.equal(forced.length, bars.length)
+  for (const n of forced) {
+    const expanded = AdvancedBar({ ...n.props, children: n.children[0] })
+    assert.equal(expanded.children[0].props.disabled, true)
+    assert.equal(expanded.children[1].length, n.props.rows.length)
+  }
+  assert.equal(draw().children[1], null, '全局展开不覆盖原来的分组状态')
+  const hits = []
+  walkTree(render('常驻阈值'), n => {
+    assert.notEqual(n.type, AdvancedBar)
+    if (n.type === Row) hits.push(n.props.row.key)
+  })
+  assert.deepEqual(hits, ['memory.strongThreshold'])
 })
 
 test('client: 保存期间保留新编辑，底栏优先显示未保存，补丁只含新改动', () => {
@@ -735,11 +778,12 @@ test('client: 提示词预览展开后按人格块组成逐块显示字数与裁
 })
 
 test('client: 信息卡各归其位：概览只读，用户模型卡与记忆健康卡回到各自页签', () => {
-  const { GroupCards, PromptPreviewCard, UserModelCard, GraphCard, HealthCard, TraitsCard, groupOrder, cardsGoFirst } = loadClient().__test
+  const { GroupCards, BackgroundModelCard, PromptPreviewCard, UserModelCard, GraphCard, HealthCard, TraitsCard, groupOrder, cardsGoFirst } = loadClient().__test
 
   const overview = GroupCards({ groupId: 'overview', snapshot: { preview: { persona: '人格内容' } }, wide: true })
   assert.equal(overview.type, 'Fragment')
   assert.deepEqual(overview.children.map((item) => item.type), [PromptPreviewCard, GraphCard])
+  assert.equal(GroupCards({ groupId: 'models' }).type, BackgroundModelCard)
   assert.equal(overview.children[0].props.defaultOpen, true, '宽屏概览默认展开提示词预览')
   const narrowOverview = GroupCards({ groupId: 'overview', snapshot: { preview: { persona: '人格内容' } }, wide: false })
   assert.equal(narrowOverview.children[0].props.defaultOpen, false, '窄屏预览保持折叠，别挡住下面的设置')
@@ -758,7 +802,7 @@ test('client: 信息卡各归其位：概览只读，用户模型卡与记忆健
   assert.equal(cardsGoFirst('basic'), true, '性格卡在格与心情页签的设置项上方')
 
   for (const id of groupOrder()) {
-    if (id === 'overview' || id === 'basic' || id === 'userModel' || id === 'memory') continue
+    if (id === 'overview' || id === 'basic' || id === 'userModel' || id === 'memory' || id === 'models') continue
     assert.equal(GroupCards({ groupId: id, snapshot: {} }), null, `${id} 分组不该挂信息卡`)
   }
 })
@@ -856,12 +900,12 @@ test('client: 用户模型展开后是统计块 + 带原话的观察卡 + 关联
   const client = loadClient({ react: reactWithStates([model, '', '', '', true, '', '']) })
   const tree = client.__test.UserModelCard()
   const text = JSON.stringify(tree)
-  // 卡片标题叫「关于你」，别再叫「用户模型」，免得和页签重名。
+  // 卡片标题具体说明内容，避免与页签重名。
   const cardTitles = []
   walkTree(tree, (node) => {
-    if (node.type === 'span' && node.children?.[0] === '关于你') cardTitles.push(node)
+    if (node.type === 'span' && node.children?.[0] === '观察与关联记忆') cardTitles.push(node)
   })
-  assert.equal(cardTitles.length, 1, '「用户模型」页签里的卡片标题是「关于你」')
+  assert.equal(cardTitles.length, 1, '「关于你」页签展示观察与关联记忆')
   assert.match(text, /它眼里的你：观察必须带原话/)
   assert.match(text, /条观察/)
   assert.match(text, /条较确定/)
@@ -999,6 +1043,72 @@ test('client: 记忆索引自选编辑与保存：列出可选页、按勾选顺
   assert.deepEqual(JSON.parse(calls[1][1].body), {
     action: 'set-index', scope: 'workspace', workspace: 'ws1', paths: [],
   })
+})
+
+test('client: 后台模型卡片用主题化菜单列出可选模型和推理强度', () => {
+  const data = {
+    ok: true, available: true, editable: true,
+    current: { model: 'primary', reasoningEffort: null },
+    primary: { provider: 'deepseek-official', model: 'deepseek-flash' },
+    providers: [
+      { id: 'deepseek-official', name: 'DeepSeek', models: [
+        { id: 'deepseek-flash', name: 'DeepSeek-V4.1-Flash', efforts: [{ id: 'low', name: '低' }, { id: 'high', name: '高' }] },
+      ] },
+      { id: 'yowoapic', name: 'Yowo', models: [
+        { id: 'gpt-6.3-astra', name: 'gpt-6.3-astra', efforts: [] },
+      ] },
+    ],
+    efforts: [{ id: 'low', name: '低' }, { id: 'high', name: '高' }],
+  }
+  const client = loadClient({ react: reactWithStates([true, data, 'primary', '', false, '', '']) })
+  const tree = client.__test.BackgroundModelCard({ defaultOpen: true })
+  const menus = []
+  const buttons = []
+  walkTree(tree, (node) => {
+    if (node.type === client.__test.InlineMenu) menus.push(node)
+    if (node.type === 'button') buttons.push(node)
+  })
+  assert.equal(menus.length, 2)
+  const modelOptions = menus[0].props.options.map((item) => item.label)
+  assert.ok(modelOptions.includes('跟随会话模型（默认）'))
+  assert.ok(modelOptions.includes('跟随共用辅助模型'))
+  assert.ok(modelOptions.includes('DeepSeek-V4.1-Flash · deepseek-flash'))
+  assert.equal(menus[0].props.searchable, true, '模型很多时要能搜')
+  assert.equal(menus[0].props.label, '跟随会话模型（默认）')
+  const effortOptions = menus[1].props.options.map((item) => item.label)
+  assert.ok(effortOptions.includes('低'))
+  assert.ok(effortOptions.includes('高'))
+  assert.match(JSON.stringify(tree), /后台模型/)
+  const save = buttons.find((button) => button.children?.[0] === '保存模型')
+  assert.ok(save)
+  assert.equal(save.props.disabled, true, '没改动时保存按钮不可用')
+})
+
+test('client: 主题化下拉菜单按提供方分组，选中项打勾，可搜索可滚动', () => {
+  const options = [
+    { value: 'primary', label: '跟随会话模型（默认）' },
+    { value: 'route:0', label: 'DeepSeek-V4.1-Flash · deepseek-flash', group: 'DeepSeek API' },
+    { value: 'route:1', label: 'DeepSeek-V4-Pro · deepseek-v4-pro', group: 'DeepSeek API' },
+    { value: 'route:2', label: 'claude-opus-5-5', group: 'yowoapic' },
+  ]
+  const client = loadClient({ react: reactWithStates([true, '', '']) })
+  const tree = client.__test.InlineMenu({
+    value: 'route:1', options, searchable: true, ariaLabel: '后台模型', onChange: () => {},
+  })
+  const text = JSON.stringify(tree)
+  assert.match(text, /role":"listbox"/)
+  assert.match(text, /DeepSeek API/)
+  assert.match(text, /yowoapic/)
+  assert.match(text, /搜模型或提供方/)
+  assert.match(text, /maxHeight":280/)
+  assert.ok(text.includes('✓'), '当前选中项要打勾')
+  // 收起时不渲染弹层：listbox 不出现，只留触发按钮
+  const closed = loadClient({ react: reactWithStates([false, '', '']) }).__test.InlineMenu({
+    value: 'route:1', options, searchable: true, ariaLabel: '后台模型', onChange: () => {},
+  })
+  assert.doesNotMatch(JSON.stringify(closed), /"role":"listbox"/)
+  assert.doesNotMatch(JSON.stringify(closed), /"role":"option"/)
+  assert.match(JSON.stringify(closed), /DeepSeek-V4-Pro · deepseek-v4-pro/)
 })
 
 test('client: 打开自选时先勾上当前索引的页，取消勾选保存即可移出索引', async () => {

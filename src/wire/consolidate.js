@@ -16,6 +16,7 @@ import { readJson, writeJsonAtomic } from '../store.js'
 import { layoutPaths } from '../layout.js'
 import { pageScope, parseTargetScope, scopeKeyOf } from '../scope.js'
 import { unfoldCandidates } from '../unfold.js'
+import { backgroundModelSlotOf } from './modelSlot.js'
 
 const MODEL_TIMEOUT_MS = 60 * 1000
 const DEFRAG_COOLDOWN_MS = 30 * 60_000
@@ -37,7 +38,44 @@ export function pickModel(ctx, agent) {
   const model = selection?.model ?? selection?.selection?.model
   const reasoningEffort = selection?.reasoningEffort ?? selection?.selection?.reasoningEffort
   if (!llm?.stream || !provider || !model) return null
-  return { llm, provider, model, ...(reasoningEffort !== undefined ? { reasoningEffort } : {}) }
+  const slot = backgroundModelSlotOf(ctx)
+  return {
+    llm, provider, model,
+    ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
+    ...(slot ? { slot } : {}),
+  }
+}
+
+/**
+ * 准备一次后台调用：有辅助模型槽位时按槽位选出来的路由和推理强度走
+ * （prepareCall 解析模型能力并落定推理等级），没有槽位就用原样的会话/默认模型。
+ */
+async function prepareTargetCall(target, { maxTokens, temperature, signal }) {
+  const route = {
+    provider: target.provider,
+    model: target.model,
+    ...(target.reasoningEffort !== undefined ? { reasoningEffort: target.reasoningEffort } : {}),
+  }
+  const controls = {
+    ...(maxTokens !== undefined ? { maxTokens } : {}),
+    ...(temperature !== undefined ? { temperature } : {}),
+  }
+  if (target.slot && typeof target.slot.resolve === 'function' && typeof target.llm?.prepareCall === 'function') {
+    const selected = await target.slot.resolve(route, signal)
+    const call = await target.llm.prepareCall(
+      { ...selected.route, ...controls },
+      signal,
+      selected.configure,
+    )
+    return {
+      config: { ...call.config, ...(temperature !== undefined ? { temperature } : {}) },
+      stream: (options) => call.stream(options),
+    }
+  }
+  return {
+    config: { ...route, ...controls },
+    stream: (options) => target.llm.stream(options),
+  }
 }
 
 /**
@@ -54,14 +92,11 @@ export async function completeWithMeta(target, { system, user, maxTokens, temper
     let finish = null
     let failure = null
     const chunkTypes = {}
-    for await (const chunk of target.llm.stream({
-      provider: target.provider,
-      model: target.model,
-      ...(target.reasoningEffort !== undefined ? { reasoningEffort: target.reasoningEffort } : {}),
+    const prepared = await prepareTargetCall(target, { maxTokens, temperature, signal: controller.signal })
+    for await (const chunk of prepared.stream({
+      ...prepared.config,
       system,
       messages: [{ role: 'user', content: [{ type: 'text', text: user }] }],
-      maxTokens,
-      temperature,
       signal: controller.signal,
       purpose,
     })) {
@@ -105,6 +140,8 @@ export function createConsolidation(ctx, { cfg, dataDir, refresh, record, log })
   let basisTimer = null
   let basisBusy = false
   let lastAutoDefragAt = 0
+  /** 最近一个回合结束的会话：整理任务优先用它在用的模型，取不到才退回宿主默认模型。 */
+  let lastAgent = null
 
   /** 旧标签合并用的确定性摘要行（不调模型） */
   function defragLines(pages) {
@@ -214,7 +251,7 @@ export function createConsolidation(ctx, { cfg, dataDir, refresh, record, log })
         if (checked.state === 'gone' || checked.state === 'changed') dirty.push({ page, checked })
       }
       if (!dirty.length) return
-      const target = pickModel(ctx)
+      const target = pickModel(ctx, lastAgent)
       if (!target) return
       for (const { page, checked } of dirty.slice(0, Math.max(1, Number(options.maxReviews) || 1))) {
         try {
@@ -305,7 +342,7 @@ export function createConsolidation(ctx, { cfg, dataDir, refresh, record, log })
    * counter 传 null 表示手动整理，不占自动巩固的每日次数。
    */
   async function distillPages(pages, options, now, counter) {
-    const target = pickModel(ctx)
+    const target = pickModel(ctx, lastAgent)
     if (!target) {
       return { ok: false, code: 'no-model', message: '没有可用的模型，当前无法生成摘要' }
     }
@@ -352,7 +389,7 @@ export function createConsolidation(ctx, { cfg, dataDir, refresh, record, log })
       return
     }
     if (pages.length < Number(options.minCandidates)) return
-    if (!pickModel(ctx)) {
+    if (!pickModel(ctx, lastAgent)) {
       log.warn?.('[personality] 没有可用的模型，自动巩固跳过')
       return
     }
@@ -392,7 +429,7 @@ export function createConsolidation(ctx, { cfg, dataDir, refresh, record, log })
       return false
     }
     if (pages.length < Number(options.minCandidates)) return false
-    if (!pickModel(ctx)) {
+    if (!pickModel(ctx, lastAgent)) {
       log.warn?.('[personality] 没有可用的模型，全局自动巩固跳过')
       return false
     }
@@ -458,7 +495,8 @@ export function createConsolidation(ctx, { cfg, dataDir, refresh, record, log })
   }
 
   /** 回合结束时调：三件事各自容错，一件失败不拖累另一件 */
-  function onTurnEnd() {
+  function onTurnEnd(agent) {
+    if (agent) lastAgent = agent
     try {
       autoUnfoldLegacy()
     } catch (error) {

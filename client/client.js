@@ -148,7 +148,7 @@ window.__ModuleLoader__.load({
       },
       {
         id: 'journal',
-        title: '日记与同步',
+        title: '记录与同步',
         hint: '事件流按设备分文件存在数据目录里，可选 git 自动提交和推送。',
         rows: [
           { key: 'journal.git', kind: 'switch', label: '用 git 记录', hint: '关闭后只写文件，不做提交', restart: true },
@@ -199,7 +199,7 @@ window.__ModuleLoader__.load({
         title: '用户模型整理',
         hint: '每 N 轮或空闲 M 分钟后，从最近对话里挑 0–3 条有用户原话的观察；第一次是低置信度，同一标签被不同原话再次支持才升级。每次最多 3 条、每天最多 2 次自动整理。',
         rows: [
-          { key: 'userReview.enabled', kind: 'switch', label: '自动整理观察', hint: '开着才会按轮次/空闲自动跑；关掉后仍可在「用户模型」页签的「关于你」卡片里手动点「整理一次」' },
+          { key: 'userReview.enabled', kind: 'switch', label: '自动整理观察', hint: '按轮次或空闲时间自动整理；关闭后仍可在上方「观察与关联记忆」卡片里点「整理一次」' },
           { key: 'userReview.everyTurns', kind: 'number', label: '每多少轮', hint: '距上次整理又聊了这么多轮就整理一次；0 表示不按轮次', unit: '轮', min: 0, max: 500, step: 1 },
           { key: 'userReview.idleMinutes', kind: 'number', label: '空闲多久后', hint: '对话安静这么久后整理一次；0 表示不按空闲', unit: '分钟', min: 0, max: 1440, step: 1 },
           { key: 'userReview.pruneEnabled', kind: 'switch', label: '自动清理观察', hint: '整理后顺手清掉重复和长期没有新原话支持的低置信度观察；较确定的不动，删除留事件可重放' },
@@ -217,7 +217,7 @@ window.__ModuleLoader__.load({
       {
         id: 'growth',
         title: '性格成长',
-        hint: '后台每 N 轮或空闲 M 分钟后，用当前会话的模型（取不到才用默认模型）从最近对话里找「长期成立」的性格证据。每次每根轴最多一条 ±0.03、一次最多六条、每天每轴最多 0.06；证据必须能在用户原话里逐字找到，找不到就不写。',
+        hint: '后台每 N 轮或空闲 M 分钟后，用「后台模型」卡片选的模型（默认跟随会话模型、推理强度取最低）从最近对话里找「长期成立」的性格证据。每次每根轴最多一条 ±0.03、一次最多六条、每天每轴最多 0.06；证据必须能在用户原话里逐字找到，找不到就不写。',
         rows: [
           { key: 'growthReview.enabled', kind: 'switch', label: '自动梳理性格', hint: '开着才会按轮次/空闲自动找成长证据；关掉后仍可在对话里用 persona_grow 手动记慢成长、persona_shift 记重大突变，或让助手用 persona_growth_review 立刻跑一次' },
           { key: 'growthReview.everyTurns', kind: 'number', label: '每多少轮', hint: '距上次整理又聊了这么多轮就整理一次；0 表示不按轮次', unit: '轮', min: 0, max: 500, step: 1 },
@@ -269,9 +269,9 @@ window.__ModuleLoader__.load({
       {
         id: 'distill',
         title: '自动巩固',
-        hint: '安静下来后，把放冷了的旧记忆压成一条摘要（用的是宿主当前默认模型，会花一点额度）。',
+        hint: '安静下来后，把放冷了的旧记忆压成一条摘要（用的是「后台模型」卡片选的模型，会花一点额度）。',
         rows: [
-          { key: 'distill.enabled', kind: 'switch', label: '自动巩固', hint: '安静下来后，把放冷了的旧记忆压成一条摘要（用的是宿主当前默认模型，会花一点额度）', restart: true },
+          { key: 'distill.enabled', kind: 'switch', label: '自动巩固', hint: '安静下来后，把放冷了的旧记忆压成一条摘要（用的是「后台模型」卡片选的模型，会花一点额度）', restart: true },
           { key: 'distill.idleMinutes', kind: 'number', label: '安静多久才动手', hint: '回合结束后超过这个时间没新动静才跑一次', unit: '分钟', min: 1, max: 240, step: 1 },
           { key: 'distill.maxPerDay', kind: 'number', label: '一天最多几次', hint: '0 表示不在后台跑，只在对话里手动整理', min: 0, max: 10, step: 1 },
         ],
@@ -336,32 +336,26 @@ window.__ModuleLoader__.load({
       },
     ]
 
-    // 页签内的小标题顺序。高级设置照着这个顺序排，找参数时和所在页签对得上。
-    const TAB_SECTIONS = [
-      ['basic', 'mood', 'relationship', 'prompt'],
-      ['userModel', 'review', 'growth'],
-      ['index', 'nudge', 'recall', 'fold', 'distill', 'basis'],
-      ['proactive'],
-      ['storage', 'journal'],
-    ]
-
-    // 字段只声明一次；高级项保留来源小标题，方便定位同类参数。
+    // 每个字段只归属一个功能；高级项跟着功能走。
+    const budgetKeys = new Set(['prompt.maxChars', 'prompt.userMaxChars', 'memory.indexMaxChars', 'memory.globalMaxChars'])
     function groupOf(id, title, hint, sections, open = false) {
       const rows = sections.flatMap((key) => {
         const section = SECTIONS.find((item) => item.id === key)
-        return section.rows.filter((row) => Boolean(row.advanced) === (id === 'advanced'))
-          .map((row) => ({ ...row, section: section.title }))
+        return section.rows.filter((row) => budgetKeys.has(row.key) === (id === 'models'))
+          .map((row) => id === 'models'
+            ? { ...row, advanced: false, section: key === 'index' ? '记忆索引预算' : '每轮注入预算' }
+            : { ...row, section: key === 'prompt' ? '表达偏好' : key === 'review' ? '观察整理' : section.title })
       })
       return { id, title, hint, rows, open }
     }
     const GROUPS = [
-      { id: 'overview', title: '概览', hint: '只读的当前提示词预览与记忆图谱；看完了再按页签改对应设置。', rows: [], open: false },
-      groupOf('basic', '格与心情', '启用、心情与关系成长速度和提示词补充。', TAB_SECTIONS[0], true),
-      groupOf('userModel', '用户模型', '「关于你」卡片、注入上限与自动整理节奏。', TAB_SECTIONS[1]),
-      groupOf('memory', '记忆', '记忆健康、记忆目录、写记忆提醒、历史对话检索、旧记忆整理和自动巩固。', TAB_SECTIONS[2]),
-      groupOf('proactive', '主动开口', '对话安静下来后，自己想起一件事说一句。', TAB_SECTIONS[3]),
-      groupOf('journal', '日记与同步', '格·记忆仓库放哪、记录哪些内容，以及是否用 Git 同步。', TAB_SECTIONS[4]),
-      groupOf('advanced', '高级设置', '调试、阈值、冷却和同步参数。', TAB_SECTIONS.flat()),
+      { id: 'overview', title: '概览', hint: '此刻的状态与积累。', rows: [], open: false },
+      groupOf('basic', '关于格', '它是什么样子，又如何慢慢改变。', ['basic', 'growth', 'mood', 'relationship', 'prompt'], true),
+      groupOf('userModel', '关于你', '它在相处中逐渐了解的你。', ['review']),
+      groupOf('memory', '记忆', '那些值得留下和重新想起的事。', ['index', 'nudge', 'recall', 'fold', 'distill', 'basis']),
+      groupOf('models', '模型与用量', '按字符限制上下文长度。索引包含在格·记忆块内，预览字数不是计费 Token。', ['prompt', 'userModel', 'index']),
+      groupOf('proactive', '主动开口', '什么时候，主动说些什么。主动开口会触发主会话回复。', ['proactive']),
+      groupOf('journal', '数据与同步', '数据存在哪里，如何带走。', ['storage', 'journal']),
     ]
 
     const ROW_INDEX = new Map([...GROUPS.flatMap((group) => group.rows), ...PERSONA_ROWS, THEME_ROW].map((row) => [row.key, row]))
@@ -796,8 +790,8 @@ window.__ModuleLoader__.load({
       return haystack.includes(needle)
     }
 
-    // 这两张卡片会修改数据，属于各自页签的设置；渲染在设置项上方。
-    const CARDS_FIRST = new Set(['basic', 'userModel', 'memory'])
+    // 可操作的卡片放在对应设置项上方。
+    const CARDS_FIRST = new Set(['basic', 'userModel', 'memory', 'models'])
 
     /**
      * 标签聚类布局（纯函数，供 GraphCard 与单测共用）：
@@ -887,11 +881,56 @@ window.__ModuleLoader__.load({
 
     function matchingGroups(needle) {
       if (!needle) return GROUPS
-      return GROUPS.map((group) => ({ ...group, rows: group.rows.filter((row) => rowMatches(row, needle)) }))
-        .filter((group) => group.rows.length)
+      return GROUPS.map((group) => ({
+        ...group,
+        showModelCard: group.id === 'models' && '后台模型 推理强度 模型与用量 辅助模型'.includes(needle),
+        rows: group.rows.filter((row) => rowMatches(row, needle)),
+      })).filter((group) => group.rows.length || group.showModelCard)
     }
 
-    function Card({ group, draft, changed, onToggle, filter = '', openSignal = 0, registerRef, alwaysOpen = false, wide = true, defaults = {} }) {
+    function AdvancedBar({ groupId, section, rows, changed, children, expandAll = false }) {
+      const storageKey = `dsh-personality:advanced:${groupId}:${section}`
+      const [individualOpen, setOpen] = React.useState(() => {
+        try { return window.localStorage?.getItem(storageKey) === '1' } catch { return false }
+      })
+      const open = expandAll || individualOpen
+      const [hover, setHover] = React.useState(false)
+      const summary = rows.map(row => row.label).join('、')
+      const toggle = () => {
+        setOpen(!open)
+        try { window.localStorage?.setItem(storageKey, open ? '0' : '1') } catch { /* 无存储权限仍可展开 */ }
+      }
+      return h('div', { style: {
+        minWidth: 0, margin: '6px 12px 10px', borderRadius: 11,
+        border: `1px solid ${hover || open ? `color-mix(in srgb, ${ACCENT} 38%, ${BORDER})` : BORDER}`,
+      } },
+        h('button', {
+          type: 'button', disabled: expandAll, 'aria-expanded': open,
+          title: expandAll ? '关闭「展开高级选项」后可单独折叠' : summary,
+          'aria-label': `${section}高级选项，${rows.length} 项${changed ? `，${changed} 项未保存` : ''}`,
+          onClick: toggle, onMouseEnter: () => setHover(true), onMouseLeave: () => setHover(false),
+          style: {
+            ...S.cardHeader, boxSizing: 'border-box', padding: '10px 12px', gap: 9,
+            ...(expandAll ? { cursor: 'default', opacity: 1 } : {}),
+            borderRadius: open ? '10px 10px 0 0' : 10, transition: 'background-color .15s ease',
+            backgroundColor: `color-mix(in srgb, ${ACCENT} ${hover ? 12 : open ? 8 : 5}%, ${alpha(3)})`,
+          },
+        },
+          h('span', { style: { display: 'flex', color: ACCENT } }, h(PersonalityNavIcon, { size: 16 })),
+          h('span', { style: { ...S.cardText, flex: '1 1 0' } },
+            h('span', { style: { display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '2px 9px' } },
+              h('span', { style: { fontSize: 13, fontWeight: 600 } }, '高级选项'),
+              changed ? h('span', { style: { ...S.cardCount, color: WARN_TEXT } }, `${changed} 项未保存`) : null),
+            !open ? h('span', { style: { ...S.cardHint, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, summary) : null),
+          h('span', { style: { ...S.cardCount, color: INK_2, background: alpha(6), borderRadius: 99, padding: '1px 8px' } }, `${rows.length} 项`),
+          !expandAll && h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', 'aria-hidden': true,
+            style: { ...S.caret, color: INK_2, flexShrink: 0, ...(open ? S.caretOpen : {}) } },
+            h('path', { d: 'M6 3.5 10.5 8 6 12.5', fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round' }))),
+        open ? children : null)
+    }
+
+    function Card({ group, draft, changedCount, onToggle, filter = '', openSignal = 0, registerRef, alwaysOpen = false, wide = true, defaults = {}, expandAll = false }) {
+      const changed = changedCount(group)
       const [open, setOpen] = React.useState(() => {
         try {
           const saved = window.localStorage?.getItem(`dsh-personality:card:${group.id}`)
@@ -919,12 +958,19 @@ window.__ModuleLoader__.load({
         }
       }
       if (needle && rows.length === 0) return null
-      const expanded = needle || alwaysOpen ? true : open
+      const forceOpen = alwaysOpen || Boolean(needle) || (expandAll && rows.some(row => row.advanced))
+      const expanded = forceOpen || open
+      const sections = new Map()
+      for (const row of rows) {
+        if (!sections.has(row.section)) sections.set(row.section, { common: [], advanced: [] })
+        sections.get(row.section)[row.advanced && !needle ? 'advanced' : 'common'].push(row)
+      }
+      const renderRow = row => h(Row, { key: row.key, row, value: draft[row.key], onChange: (value) => onToggle(row.key, value), compact: !wide, defaultValue: defaults[row.key] })
 
       return h(
         'section',
         { id: `dsh-personality-group-${group.id}`, ref: registerRef, style: S.card },
-        alwaysOpen || needle
+        forceOpen
           ? h(
               'div',
               { style: S.cardHeader },
@@ -952,12 +998,15 @@ window.__ModuleLoader__.load({
           ? h(
               'div',
               { style: S.body },
-              rows.map((row, index) => h(React.Fragment, { key: row.key },
-                row.section !== group.title && row.section !== rows[index - 1]?.section
+              Array.from(sections, ([section, { common, advanced }]) => h(React.Fragment, { key: section },
+                section !== group.title
                   ? h('h4', { style: S.sectionLabel },
                       h('span', { 'aria-hidden': true, style: S.sectionMark }),
-                      row.section) : null,
-                h(Row, { row, value: draft[row.key], onChange: (value) => onToggle(row.key, value), compact: !wide, defaultValue: defaults[row.key] }),
+                      section) : null,
+                ...common.map(renderRow),
+                advanced.length ? h(AdvancedBar, {
+                  groupId: group.id, section, rows: advanced, changed: changedCount({ rows: advanced }), expandAll,
+                }, advanced.map(renderRow)) : null,
               )),
             )
           : null,
@@ -1868,8 +1917,258 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * 卡片跟着页签走：概览只留只读的提示词预览与记忆图谱；
-     * 用户模型卡回到「用户模型」页签，记忆健康卡回到「记忆」页签，
+     * 后台整理用的模型：读写的还是 DSH 的 auxiliary-model-gezhi-background 偏好行，
+     * 只是把入口放到「格·记忆」页自己的概览里，别让用户跑去 DSH 的插件页改。
+     */
+    const BACKGROUND_MODEL_API = '/dsh-personality/background-model'
+
+    function modelChoiceKey(current, routeOptions) {
+      if (current === 'auxiliary') return 'auxiliary'
+      if (!current || current === 'primary') return 'primary'
+      if (typeof current === 'object') {
+        const index = routeOptions.findIndex((item) => item.provider === current.provider && item.model === current.model)
+        if (index >= 0) return `route:${index}`
+      }
+      return 'primary'
+    }
+
+    /**
+     * 主题化下拉菜单：原生 <select> 的弹层由系统画，深色主题下会变成白底蓝条，也和页面圆角不搭；
+     * 这里用页面自己的卡片样式画列表（分组、可搜索、可滚动、点外面或 Esc 关闭）。
+     */
+    function InlineMenu({ value, label, options, onChange, searchable = false, ariaLabel }) {
+      const [open, setOpen] = React.useState(false)
+      const [needle, setNeedle] = React.useState('')
+      const [hover, setHover] = React.useState('')
+      React.useEffect(() => {
+        if (!open || typeof document === 'undefined') return undefined
+        const close = () => setOpen(false)
+        const onKeyDown = (event) => { if (event.key === 'Escape') setOpen(false) }
+        document.addEventListener('mousedown', close)
+        document.addEventListener('keydown', onKeyDown)
+        return () => {
+          document.removeEventListener('mousedown', close)
+          document.removeEventListener('keydown', onKeyDown)
+        }
+      }, [open])
+      const query = needle.trim().toLowerCase()
+      const shown = query
+        ? options.filter((item) => `${item.label} ${item.group ?? ''}`.toLowerCase().includes(query))
+        : options
+      const groups = []
+      for (const item of shown) {
+        const key = item.group ?? ''
+        let group = groups[groups.length - 1]
+        if (!group || group.key !== key) {
+          group = { key, label: key, items: [] }
+          groups.push(group)
+        }
+        group.items.push(item)
+      }
+      const current = options.find((item) => item.value === value)
+      const close = () => { setOpen(false); setNeedle(''); setHover('') }
+      return h('div', { style: { position: 'relative', width: '100%', minWidth: 0 }, onMouseDown: (event) => event.stopPropagation() },
+        h('button', {
+          type: 'button',
+          'aria-haspopup': 'listbox', 'aria-expanded': open, 'aria-label': ariaLabel,
+          onClick: () => (open ? close() : setOpen(true)),
+          style: {
+            display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8,
+            width: '100%', boxSizing: 'border-box', padding: '6px 8px', borderRadius: 8,
+            border: `1px solid ${open ? `color-mix(in srgb, ${ACCENT} 45%, transparent)` : BORDER}`,
+            background: GLASS, color: 'inherit', font: 'inherit', fontSize: 12.5,
+            lineHeight: 1.5, textAlign: 'left', cursor: 'pointer', minWidth: 0,
+          },
+        },
+          h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 } }, label ?? current?.label ?? value),
+          h('span', { 'aria-hidden': 'true', style: { flex: '0 0 auto', fontSize: 10, color: INK_3 } }, '▾'),
+        ),
+        open ? h('div', {
+          role: 'listbox', 'aria-label': ariaLabel,
+          style: {
+            position: 'absolute', top: 'calc(100% + 6px)', left: 0, right: 0, zIndex: 60,
+            minWidth: 240, maxWidth: 'min(420px, 86vw)', boxSizing: 'border-box',
+            display: 'flex', flexDirection: 'column', gap: 4, padding: 6, borderRadius: 12,
+            border: `1px solid ${BORDER}`, background: 'var(--dsw-alias-bg-layer-2, #fff)',
+            boxShadow: '0 10px 28px rgba(0,0,0,.22)', color: 'var(--dsw-alias-label-primary, inherit)',
+          },
+        },
+          searchable ? h('input', {
+            type: 'search', value: needle, placeholder: '搜模型或提供方…',
+            'aria-label': '筛选模型', autoFocus: true,
+            onChange: (event) => setNeedle(event.target.value),
+            style: { width: '100%', boxSizing: 'border-box', padding: '5px 8px', borderRadius: 8, border: `1px solid ${BORDER}`, background: GLASS, color: 'inherit', font: 'inherit', fontSize: 12, textAlign: 'left' },
+          }) : null,
+          h('div', { style: { maxHeight: 280, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 1, paddingRight: 2 } },
+            shown.length === 0
+              ? h('div', { style: { padding: '8px', fontSize: 11.5, color: INK_3 } }, '没有匹配的模型')
+              : null,
+            ...groups.flatMap((group) => [
+              group.label ? h('div', { key: `h:${group.key}`, style: { padding: '6px 8px 2px', fontSize: 10.5, fontWeight: 600, letterSpacing: '.04em', color: INK_3 } }, group.label) : null,
+              ...group.items.map((item) => {
+                const active = item.value === value
+                return h('button', {
+                  key: item.value,
+                  type: 'button', role: 'option', 'aria-selected': active,
+                  onMouseEnter: () => setHover(item.value),
+                  onMouseLeave: () => setHover(''),
+                  onClick: () => { onChange(item.value); close() },
+                  style: {
+                    display: 'flex', alignItems: 'center', gap: 6, width: '100%', padding: '5px 8px',
+                    borderRadius: 7, border: 'none', textAlign: 'left', font: 'inherit', fontSize: 12,
+                    lineHeight: 1.5, cursor: 'pointer', color: 'inherit',
+                    background: active
+                      ? `color-mix(in srgb, ${ACCENT} 16%, transparent)`
+                      : (hover === item.value ? alpha(10) : 'transparent'),
+                    fontWeight: active ? 600 : 400,
+                  },
+                },
+                  h('span', { 'aria-hidden': 'true', style: { width: 12, flex: '0 0 auto', color: ACCENT } }, active ? '✓' : ''),
+                  h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, item.label),
+                )
+              }),
+            ]),
+          ),
+        ) : null,
+      )
+    }
+
+    function BackgroundModelCard({ defaultOpen = false }) {
+      const [open, setOpen] = React.useState(defaultOpen)
+      const [data, setData] = React.useState(null)
+      const [choice, setChoice] = React.useState('primary')
+      const [effort, setEffort] = React.useState('')
+      const [busy, setBusy] = React.useState(false)
+      const [error, setError] = React.useState('')
+      const [notice, setNotice] = React.useState('')
+
+      const routeOptions = []
+      for (const provider of data?.providers ?? []) {
+        for (const model of provider.models ?? []) {
+          routeOptions.push({
+            provider: provider.id,
+            model: model.id,
+            efforts: model.efforts ?? [],
+            group: provider.name || provider.id,
+            label: model.name && model.name !== model.id ? `${model.name} · ${model.id}` : model.id,
+          })
+        }
+      }
+      const modelOptions = [
+        { value: 'primary', label: '跟随会话模型（默认）' },
+        { value: 'auxiliary', label: '跟随共用辅助模型' },
+        ...routeOptions.map((item, index) => ({ value: `route:${index}`, label: item.label, group: item.group })),
+      ]
+
+      const apply = React.useCallback((payload) => {
+        setData(payload)
+        const routes = []
+        for (const provider of payload?.providers ?? []) {
+          for (const model of provider.models ?? []) routes.push({ provider: provider.id, model: model.id })
+        }
+        setChoice(modelChoiceKey(payload?.current?.model, routes))
+        setEffort(payload?.current?.reasoningEffort ?? '')
+      }, [])
+
+      const load = React.useCallback(() => {
+        fetch(BACKGROUND_MODEL_API, { headers: { accept: 'application/json' } })
+          .then(async (response) => {
+            const body = await response.json().catch(() => null)
+            if (!response.ok) throw new Error(body?.error ?? `HTTP ${response.status}`)
+            apply(body)
+            setError('')
+          })
+          .catch((err) => setError(String(err?.message ?? err)))
+      }, [apply])
+
+      React.useEffect(() => { load() }, [load])
+
+      const picked = choice.startsWith('route:') ? routeOptions[Number(choice.slice(6))] : null
+      const efforts = choice === 'primary' || choice === 'auxiliary'
+        ? (data?.efforts ?? [])
+        : (picked?.efforts ?? [])
+      const effectiveEffort = efforts.some((item) => item.id === effort) ? effort : ''
+      const savedChoice = modelChoiceKey(data?.current?.model, routeOptions)
+      const dirty = Boolean(data) && (choice !== savedChoice || effectiveEffort !== (data?.current?.reasoningEffort ?? ''))
+      const selectedModelLabel = modelOptions.find((item) => item.value === choice)?.label
+      const effortOptions = [
+        { value: '', label: efforts.length ? `默认（最低：${efforts[0]?.name ?? efforts[0]?.id}）` : '默认（不设）' },
+        ...efforts.map((item) => ({ value: item.id, label: item.name })),
+      ]
+
+      const save = async () => {
+        if (busy || !data?.editable || !dirty) return
+        setBusy(true)
+        setError('')
+        setNotice('')
+        try {
+          const model = choice === 'primary' || choice === 'auxiliary'
+            ? choice
+            : (picked ? { provider: picked.provider, model: picked.model } : 'primary')
+          const response = await fetch(BACKGROUND_MODEL_API, {
+            method: 'POST',
+            headers: { accept: 'application/json', 'content-type': 'application/json' },
+            body: JSON.stringify({ model, ...(effectiveEffort ? { reasoningEffort: effectiveEffort } : {}) }),
+          })
+          const body = await response.json().catch(() => null)
+          if (!response.ok) throw new Error(body?.error ?? `HTTP ${response.status}`)
+          apply(body)
+          setNotice('已保存，下一次后台调用生效。')
+        } catch (err) {
+          setError(String(err?.message ?? err))
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      const summary = data?.current
+        ? (data.current.model === 'primary' ? '跟随会话模型' : data.current.model === 'auxiliary' ? '跟随辅助模型' : `${data.current.model.provider}/${data.current.model.model}`)
+        : ''
+
+      return h('div', { style: { ...S.card, overflow: 'visible' } },
+        h('button', {
+          type: 'button', style: S.cardHeader, onClick: () => setOpen((value) => !value), 'aria-expanded': open,
+        },
+          h('span', { style: S.cardText },
+            h('span', { style: S.cardTitle }, '后台模型'),
+            h('span', { style: S.cardHint }, '用户模型整理、性格成长整理、自动巩固、依据核对共用；默认跟随会话模型，推理强度取最低。'),
+          ),
+          summary ? h('span', { style: S.cardCount }, summary) : null,
+          h('span', { style: { ...S.caret, ...(open ? S.caretOpen : null) } }, '▶'),
+        ),
+        open ? h('div', { style: { ...S.body, padding: '10px 14px 14px', gap: 10 } },
+          !data && !error ? h('p', { style: S.notice }, '正在读取当前模型与可用列表…') : null,
+          data && !data.editable ? h('p', { style: S.notice }, data.reason || '当前 DSH 不支持单独选择后台模型，后台整理跟随会话模型。') : null,
+          data && data.editable ? h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'flex-end' } },
+            h('div', { style: { display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11.5, color: INK_2, flex: '1 1 220px', minWidth: 0 } },
+              '模型',
+              h(InlineMenu, {
+                value: choice, label: selectedModelLabel, options: modelOptions, searchable: true, ariaLabel: '后台模型',
+                onChange: (next) => { setChoice(next); setNotice('') },
+              }),
+            ),
+            h('div', { style: { display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11.5, color: INK_2, flex: '0 1 180px', minWidth: 140 } },
+              '推理强度',
+              h(InlineMenu, {
+                value: effectiveEffort, options: effortOptions, ariaLabel: '后台模型推理强度',
+                onChange: (next) => { setEffort(next); setNotice('') },
+              }),
+            ),
+            h('button', {
+              type: 'button', disabled: busy || !dirty, onClick: () => void save(),
+              style: { ...S.button, ...(!dirty || busy ? S.buttonDisabled : null) },
+            }, busy ? '保存中…' : '保存模型'),
+          ) : null,
+          data?.primary ? h('p', { style: S.notice }, `「跟随会话模型」实际用当前会话选中的模型；预览的推理等级按默认主模型 ${data.primary.provider}/${data.primary.model} 列出。`) : null,
+          error ? h('p', { style: S.error, role: 'alert' }, error) : null,
+          notice ? h('p', { style: S.notice, role: 'status' }, notice) : null,
+        ) : null,
+      )
+    }
+
+    /**
+     * 概览只读，后台模型和字符预算放在一起；
+      * 观察卡在「关于你」页签，记忆健康卡在「记忆」页签，
      * 这两张放在各自页签的设置项上方（见下方 Section 的渲染顺序）。
      */
     function GroupCards({ groupId, snapshot, onChanged, wide = false }) {
@@ -1878,6 +2177,7 @@ window.__ModuleLoader__.load({
           h(PromptPreviewCard, { preview: snapshot?.preview, defaultOpen: wide }),
           h(GraphCard))
       }
+      if (groupId === 'models') return h(BackgroundModelCard, { defaultOpen: true })
       if (groupId === 'basic') return h(TraitsCard, { status: snapshot?.status, wide, onChanged })
       if (groupId === 'userModel') return h(UserModelCard)
       if (groupId === 'memory') {
@@ -1887,7 +2187,7 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * 性格卡：和心情一样用整行进度条展示六轴，放在「格与心情」页签的设置上方。
+     * 性格卡：和心情一样用整行进度条展示六轴，放在「关于格」页签的设置上方。
      * 宽屏默认展开，窄屏默认折叠，别挡住下面的设置项。
      * 每轴右侧一个「固定 / 解固」按钮，走 /dsh-personality/traits，落 pin 事件。
      */
@@ -2117,7 +2417,7 @@ window.__ModuleLoader__.load({
           h(
             'span',
             { style: S.cardText },
-            h('span', { style: S.cardTitle }, '关于你'),
+            h('span', { style: S.cardTitle }, '观察与关联记忆'),
             h('span', { style: S.cardHint }, '它眼里的你：观察必须带原话，删掉的留一条事件，重放能重建。'),
           ),
           h('span', { style: S.cardCount }, `${counts.observations ?? 0} 条观察 · ${counts.confident ?? 0} 条较确定 · ${counts.pages ?? 0} 条页`),
@@ -2366,6 +2666,9 @@ window.__ModuleLoader__.load({
       const [saveError, setSaveError] = React.useState(null)
       const [savedAt, setSavedAt] = React.useState(null)
       const [filter, setFilter] = React.useState('')
+      const [expandAll, setExpandAll] = React.useState(() => {
+        try { return window.localStorage?.getItem('dsh-personality:expand-all') === '1' } catch { return false }
+      })
       const [jump, setJump] = React.useState({ id: null, n: 0 })
       const [active, setActive] = React.useState(GROUPS[0].id)
       const initialConfig = React.useRef(null)
@@ -2486,7 +2789,7 @@ window.__ModuleLoader__.load({
         h('header', { style: S.pageHeading },
           h('div', { style: S.pageHeadingText },
             h('h1', { style: S.pageTitle }, '格·记忆'),
-            h('p', { style: S.pageHint }, '称呼、性格、记忆与日记同步都在这里改；保存后立即热重载，标了「重启」的项下次启动 DSH 生效。'),
+            h('p', { style: S.pageHint }, '在相处中认识你，也慢慢认识自己。'),
           ),
           h(ThemePicker, { value: draft['ui.theme'], onChange: (value) => change('ui.theme', value) }),
         ),
@@ -2508,14 +2811,21 @@ window.__ModuleLoader__.load({
 
         h(
           'div',
-          { style: { display: 'flex', alignItems: 'center', gap: 8 } },
+          { style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' } },
           h('input', {
             type: 'search',
             value: filter,
             placeholder: '搜配置项：标签 / 键名 / 说明',
             onChange: (event) => setFilter(event.target.value),
-            style: { ...S.input, flex: '1 1 auto', minWidth: 0, textAlign: 'left', padding: '7px 10px', boxSizing: 'border-box' },
+            style: { ...S.input, flex: '1 1 210px', minWidth: 0, textAlign: 'left', padding: '7px 10px', boxSizing: 'border-box' },
           }),
+          h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', marginLeft: 'auto' },
+            title: '展开所有页签的高级选项，关闭后恢复各分组原来的状态' },
+            h('label', { htmlFor: 'gezhi-expand-all', style: { fontSize: 13, cursor: 'pointer' } }, '展开高级选项'),
+            h(Switch, { id: 'gezhi-expand-all', checked: expandAll, onChange: next => {
+              setExpandAll(next)
+              try { window.localStorage?.setItem('dsh-personality:expand-all', next ? '1' : '0') } catch { /* 仅本次生效 */ }
+            } })),
         ),
 
         wide ? null : h(
@@ -2616,7 +2926,8 @@ window.__ModuleLoader__.load({
                                 if (node) cardsRef.current[group.id] = node
                                 else delete cardsRef.current[group.id]
                               },
-                              changed: changedCount(group),
+                              changedCount,
+                              expandAll,
                               onToggle: change,
                             })
                           : null,
@@ -2626,7 +2937,7 @@ window.__ModuleLoader__.load({
                 ),
               )
             : visibleGroups.map((group) => {
-                const cards = needle ? null : h(GroupCards, { groupId: group.id, snapshot, onChanged: refreshStatus, wide })
+                const cards = needle && !group.showModelCard ? null : h(GroupCards, { groupId: group.id, snapshot, onChanged: refreshStatus, wide })
                 const cardsFirst = CARDS_FIRST.has(group.id)
                 return h(React.Fragment, { key: group.id },
                   cardsFirst ? cards : null,
@@ -2642,7 +2953,8 @@ window.__ModuleLoader__.load({
                           if (node) cardsRef.current[group.id] = node
                           else delete cardsRef.current[group.id]
                         },
-                        changed: changedCount(group),
+                        changedCount,
+                        expandAll,
                         onToggle: change,
                       })
                     : null,
@@ -2679,7 +2991,7 @@ window.__ModuleLoader__.load({
                 disabled: !canSave,
                 onClick: () => void save(),
               },
-              saving ? '保存中…' : '保存',
+              saving ? '保存中…' : '保存设置',
             ),
           ),
         ),
@@ -2894,7 +3206,8 @@ window.__ModuleLoader__.load({
 
     // 纯逻辑给单测用；运行时形态不变（客户端拿不到本地模块，只能这样暴露）
     const __test = {
-      PersonaCard, PersonalityNavIcon, SettingsPage, moodPercent, nameError, renamePersona, Row, rowMatches, PromptPreviewCard, UserModelCard, GraphCard, HealthCard, TraitsCard, GroupCards, layoutNodes, projectPoint, flyAngles, matchingGroups, changesOf, saveStatus, mergeSavedDraft, restartNotice,
+      AdvancedBar, Card,
+      PersonaCard, PersonalityNavIcon, SettingsPage, moodPercent, nameError, renamePersona, Row, rowMatches, PromptPreviewCard, UserModelCard, GraphCard, HealthCard, TraitsCard, BackgroundModelCard, InlineMenu, GroupCards, layoutNodes, projectPoint, flyAngles, matchingGroups, changesOf, saveStatus, mergeSavedDraft, restartNotice,
       THEMES, themeVars, MOOD_COLORS, TRAIT_COLORS, CUSTOM_TEMPLATES, ThemePicker,
       groupOrder: () => GROUPS.map((group) => group.id),
       cardsGoFirst: (groupId) => CARDS_FIRST.has(groupId),

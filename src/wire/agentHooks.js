@@ -87,7 +87,7 @@ export function registerAgentHooks(ctx, deps) {
             } catch (error) {
               log.warn?.(`[personality] 回合结束时封情节失败：${error.message}`)
             }
-            getConsolidation()?.onTurnEnd()
+            getConsolidation()?.onTurnEnd(target)
             try {
               getUserReview?.()?.onTurnEnd?.(target)
             } catch (error) {

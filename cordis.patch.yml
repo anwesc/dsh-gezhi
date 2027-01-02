@@ -7,3 +7,7 @@
 - insert:
     - id: persona
       name: 'dsh-gezhi'
+    # 后台整理任务的模型偏好行（auxiliaryModel 槽位）：id 必须是 auxiliary-model-<任务 id>，
+    # 任务 id 见 src/wire/modelSlot.js 的 BACKGROUND_TASK（gezhi-background）。
+    - id: auxiliary-model-gezhi-background
+      name: '@deepseek-ai/dsh-auxiliary-model/slot'

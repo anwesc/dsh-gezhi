@@ -19,8 +19,10 @@ import { buildMemoryView } from '../memoryView.js'
 import { normalizeRename } from '../replay.js'
 import { AXES } from '../traits.js'
 import { buildPromptPreview } from './prompt.js'
+import { readBackgroundModelState, saveBackgroundModelChoice } from './backgroundModel.js'
 import {
-  installGraphApi, installMemoryApi, installSessionApi, installSettingsApi, installTraitsApi, installUserModelApi, mergeIntoFile,
+  installBackgroundModelApi, installGraphApi, installMemoryApi, installSessionApi, installSettingsApi, installTraitsApi,
+  installUserModelApi, mergeIntoFile,
 } from '../settings.js'
 
 /**
@@ -153,6 +155,15 @@ export function registerSettingsApis({
 
   installTraitsApi(ctx, {
     pin: (axis, pinned) => record({ kind: 'pin', axis, pinned }),
+    log,
+  })
+
+  installBackgroundModelApi(ctx, {
+    read: () => readBackgroundModelState(ctx),
+    save: async (body) => {
+      await saveBackgroundModelChoice(ctx, body)
+      return readBackgroundModelState(ctx)
+    },
     log,
   })
 

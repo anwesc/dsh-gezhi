@@ -41,6 +41,7 @@ import { createProjectId, findAgentIn, pickLogger, sessionCwd } from './src/wire
 import { bootstrapData } from './src/wire/bootstrap.js'
 import { registerRepoSkills } from './src/skills.js'
 import { SessionGate } from './src/sessions.js'
+import { bindBackgroundModelSlot } from './src/wire/modelSlot.js'
 
 export const name = 'persona'
 export const inject = ['tools', 'systemPrompt', 'agents']
@@ -82,6 +83,13 @@ export function apply(ctx, inlineConfig = {}) {
   const projectId = createProjectId(deviceId)
   /** 个人技能：<dataDir>/skills 交给 DSH 原生 skills 服务；没有该服务时自动跳过 */
   registerRepoSkills(ctx, { skillsDir: paths.skills, log })
+  /**
+   * 后台整理的模型槽位：登记到 DSH 的辅助模型机制，用户可在「插件 → 格·记忆」里
+   * 单独给整理任务选模型与推理强度；宿主没有这个能力时自动退回原逻辑。
+   */
+  if (bindBackgroundModelSlot(ctx, log)) {
+    log.info?.('[personality] 后台整理已接入辅助模型设置（默认跟随会话模型，推理强度取最低）')
+  }
 
   /**
    * 身份以可移植配置 cfg.name / cfg.userName 为准。旧 state.profile 第一次启动时迁进配置；
