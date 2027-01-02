@@ -15,7 +15,7 @@ export const WORKLOG = {
   minActions: 2,
   /** 一条日志最多列多少个动作 */
   maxActions: 12,
-  /** 日志正文上限，超出保留最近的 */
+  /** 日志正文上限，超出时分段摘要并保留最近的详情 */
   maxContentChars: 2400,
   /** 裁剪后保留的尾部长度 */
   keepChars: 1800,
@@ -179,12 +179,47 @@ export function buildWorklogSegment(actions, nowMs = Date.now(), limits = WORKLO
   return `- ${time} ${shown.join('；')}${more}`
 }
 
-/** 追加到已有的工作记录后面，超长时保留最近的部分。 */
-export function mergeWorklog(existing, segment, limits = WORKLOG) {
+// 每个阶段等距摘录首、中、尾的动作，不靠截断整段文本而只留下第一轮。
+function stageExcerpt(lines, budget) {
+  const count = Math.min(lines.length, Math.max(1, Math.floor(budget / 42)), 6)
+  const width = Math.floor((budget - (count - 1) * 3) / count)
+  return Array.from({ length: count }, (_, i) => {
+    const index = count === 1 ? 0 : Math.round(i * (lines.length - 1) / (count - 1))
+    return clip(lines[index].replace(/^- (\d\d:\d\d) /, '$1 '), width)
+  }).join(' · ')
+}
+
+// v2 只对溢出的旧行做确定性摘录。早期留首批，中期滚动；不把摘要再次当成动作。
+function stagedWorklog(text, { maxContentChars: cap, keepChars }) {
+  if (cap < 2) return '…'.slice(0, cap)
+  const lines = text.split('\n')
+  const early = lines[0]?.startsWith('早期摘要：') ? lines.shift() : ''
+  if (lines[0]?.startsWith('中期摘要：')) lines.shift()
+  if (lines[0] === '…') lines.shift()
+  const latest = lines.pop() ?? ''
+  if (latest.length > cap) return clip(latest, cap)
+  // keepChars 与总长相等时仍预留四分之一；最新一整行优先于摘要。
+  const budget = Math.min(keepChars, Math.floor(cap * 0.75))
+  let detail = latest
+  while (lines.length && detail.length + lines.at(-1).length + 1 <= budget) {
+    detail = `${lines.pop()}\n${detail}`
+  }
+  const room = cap - detail.length - 1
+  if (room < 12 || !lines.length) return detail
+  if (!early) return `早期摘要：${stageExcerpt(lines, room - 5)}\n${detail}`
+  if (room < 32) return `${clip(early, room)}\n${detail}`
+  const head = clip(early, Math.floor((room - 1) / 2))
+  const middle = `中期摘要：${stageExcerpt(lines, room - head.length - 6)}`
+  return `${head}\n${middle}\n${detail}`
+}
+
+/** 版本由写入事件决定；无版本的旧增量必须原样重放。 */
+export function mergeWorklog(existing, segment, limits = WORKLOG, version = 1) {
   const config = worklogLimits(limits)
   const head = String(existing ?? '').trimEnd()
   const next = head ? `${head}\n${segment}` : segment
   if (next.length <= config.maxContentChars) return next
+  if (version === 2) return stagedWorklog(next, config)
   const tail = next.slice(next.length - config.keepChars)
   const cut = tail.indexOf('\n')
   // 从半行中间切开就把那半行丢掉，保证每条记录都是一整行

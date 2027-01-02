@@ -16,7 +16,9 @@ export const FOLD_BUDGET = {
   /** 同范围至少几条整理页才值得合并 */
   minGroup: 2,
   /** 一个回合内最多合并几组，防止异常数据把回合拖死 */
-  maxRoundsPerRun: 8,
+  maxRoundsPerRun: 2,
+  minVisibleFolds: 20,
+  cooldownMs: 24 * 60 * 60 * 1000,
   lineChars: 60,
   maxLines: 6,
   /** 「工作记录」类整理页默认保留天数；0 表示不按时间归档 */
@@ -49,7 +51,14 @@ export function pickFoldMerge(state, nowMs = Date.now(), options = {}) {
   for (const page of Object.values(state?.pages ?? {})) {
     if (!isActive(page) || page.kind !== 'fold') continue
     if (page.salience === 1 || page.pinned) continue
-    const key = `${scopeKeyOf(pageScope(page, state.pages))}|${subjectOf(page)}`
+    if (protectFold(page) || strengthOf(page, nowMs) >= 0.5) continue
+    // 来源树中已有一层摘要，就是二代或更深；含环或来源失踪时也不再压缩。
+    if (page.sources?.some(path => {
+      const source = state.pages[path]
+      return !source || source.kind === 'fold' || source.source === 'digest' || source.sources?.length
+    })) continue
+    // 工作记录单独分组，避免合并后把非工作记录也按保留期归档。
+    const key = `${scopeKeyOf(pageScope(page, state.pages))}|${subjectOf(page)}|${isWorklogFold(page) ? 'work' : 'other'}`
     const list = buckets.get(key) ?? []
     list.push(page)
     buckets.set(key, list)
@@ -57,8 +66,9 @@ export function pickFoldMerge(state, nowMs = Date.now(), options = {}) {
   const groups = [...buckets.entries()]
     .filter(([, pages]) => pages.length >= Math.max(2, Number(cfg.minGroup) || 2))
     .map(([key, pages]) => ({
-      key: key.slice(0, key.lastIndexOf('|')),
-      subject: key.slice(key.lastIndexOf('|') + 1),
+      key: key.split('|')[0],
+      subject: key.split('|')[1],
+      work: isWorklogFold(pages[0]),
       pages: pages.sort((a, b) => {
         const left = strengthOf(a, nowMs)
         const right = strengthOf(b, nowMs)
@@ -66,7 +76,7 @@ export function pickFoldMerge(state, nowMs = Date.now(), options = {}) {
         return (Date.parse(a.updatedAt ?? a.at ?? '') || 0) - (Date.parse(b.updatedAt ?? b.at ?? '') || 0)
       }),
     }))
-    .sort((a, b) => b.pages.length - a.pages.length || a.key.localeCompare(b.key))
+    .sort((a, b) => Number(b.work) - Number(a.work) || b.pages.length - a.pages.length || a.key.localeCompare(b.key))
   const group = groups[0]
   if (!group) return null
   return { key: group.key, subject: group.subject, pages: group.pages.slice(0, Math.max(2, Number(cfg.maxPerRun) || 2)) }
@@ -83,16 +93,20 @@ export function foldMergeLines(pages, options = {}) {
     if (text.length < 2 || lines.includes(text)) return
     lines.push(text)
   }
-  for (const page of pages ?? []) {
+  const rows = (pages ?? []).map(page => {
     const content = String(page.content ?? '').trim()
     const raw = content ? content.split(/\r?\n/).map((line) => line.trim()).filter(Boolean) : []
-    if (raw.length) {
-      for (const line of raw) push(line)
-    } else {
-      push(`${page.title ?? page.path}：${page.gist ?? ''}`)
-    }
+    return raw.length ? raw : [`${page.title ?? page.path}：${page.gist ?? ''}`]
+  })
+  // 轮流取各页的一行，避免首个来源独占全部摘要行。
+  for (let i = 0; lines.length < cfg.maxLines && rows.some(row => i < row.length); i++) {
+    for (const row of rows) if (i < row.length) push(row[i])
   }
   return lines.slice(0, cfg.maxLines)
+}
+
+function protectFold(page) {
+  return subjectOf(page) === 'user' || (page.tags ?? []).some(tag => /偏好|约定|边界|习惯|preference|agreement/i.test(tag))
 }
 
 /** 是不是「工作记录」类整理页（自动生成的工作记录摘要）。 */
@@ -109,7 +123,7 @@ export function pickExpiredWorklogFolds(state, nowMs = Date.now(), options = {})
   const expired = []
   for (const page of Object.values(state?.pages ?? {})) {
     if (!isVisible(page) || !isWorklogFold(page)) continue
-    if (page.pinned || page.salience === 1) continue
+    if (page.pinned || page.salience === 1 || protectFold(page)) continue
     const anchor = Date.parse(page.updatedAt ?? page.at ?? '')
     if (!Number.isFinite(anchor)) continue
     if (nowMs - anchor < retainDays * DAY_MS) continue

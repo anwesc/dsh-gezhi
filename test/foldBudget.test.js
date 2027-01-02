@@ -35,6 +35,18 @@ const normal = (path, extra = {}) => ({
 })
 const stateWith = (pages) => ({ pages: Object.fromEntries(pages.map((page) => [page.path, page])) })
 
+test('foldBudget: 旧来源树只允许一代自动再合并，二代、缺页和循环不参与', () => {
+  const state = stateWith([
+    normal('raw', { supersededBy: 'old' }),
+    fold('old', WS_A, { sources: ['raw'], supersededBy: 'second' }),
+    fold('second', WS_A, { sources: ['old'] }),
+    fold('missing', WS_A, { sources: ['unknown'] }),
+    fold('cycle', WS_A, { sources: ['cycle'] }),
+    fold('first', WS_A, { sources: ['raw'] }), fold('legacy', WS_A),
+  ])
+  assert.deepEqual(pickFoldMerge(state, NOW).pages.map(p => p.path), ['first', 'legacy'])
+})
+
 test('foldBudget: 占比只看可见整理页，超阈值才闸住自动折叠', () => {
   const state = stateWith([
     fold('digest/a1', WS_A),
@@ -69,6 +81,17 @@ test('foldBudget: 只合并同一范围的整理页，优先最大组', () => {
   state.pages['digest/a2'].pinned = true
   state.pages['digest/a3'].salience = 1
   assert.equal(pickFoldMerge(state, NOW), null)
+})
+
+test('foldBudget: 工作摘要优先，不混入其它标签组，保护偏好、约定和关于用户的页', () => {
+  const state = stateWith([
+    fold('digest/first', WS_A), fold('digest/second', WS_A),
+    ...['偏好', '约定', '项目', '项目', '项目'].map((tag, i) => fold(`digest/item${i}`, WS_A, { tags: [tag] })),
+    fold('digest/preference', WS_A, { tags: ['工作记录', '个人偏好'] }),
+    fold('digest/user', WS_A, { subject: 'user' }),
+  ])
+  assert.deepEqual(pickFoldMerge(state, NOW).pages.map(p => p.path), ['digest/first', 'digest/second'])
+  assert.deepEqual(pickExpiredWorklogFolds(state, NOW, { digestRetainDays: 1 }).map(p => p.path), ['digest/first', 'digest/second'])
 })
 
 test('foldBudget: 规则合并保留各页内容行、去重并截断，不依赖模型', () => {

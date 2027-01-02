@@ -1,12 +1,12 @@
 /**
  * 落盘：state/state.json 是**缓存**，不是真源。
- * 读的时候先看缓存戳（journal 条数 + 最后一条 id）对不对得上；对不上就重放。
+ * 读的时候先看缓存戳（含去重、排序后的事件内容摘要）对不对得上；对不上就重放。
  * 写一律 tmp → rename，断电最多丢一次，不会留半截 JSON。
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { randomBytes } from 'node:crypto'
-import { localIso, scanEvents } from './journal.js'
+import { createHash, randomBytes } from 'node:crypto'
+import { localIso, scanEvents, journalFileStamp } from './journal.js'
 import { fold, STATE_VERSION } from './replay.js'
 import { resolveHalfLifeHours } from './mood.js'
 import { SKILLS_DIR_NAME } from './skills.js'
@@ -65,13 +65,25 @@ function cacheStamp(state) {
   return state?.meta?.journal ?? null
 }
 
+// 状态核心按序追加到原数组；重扫和乱序重放都会产生新数组。保存时只补算新增事件。
+const hashes = new WeakMap()
 function stampOf(scan) {
   const last = scan.events[scan.events.length - 1]
-  return { count: scan.events.length, lastId: last?.id ?? null, lastAt: last?.at ?? null }
+  let memo = hashes.get(scan.events)
+  if (!memo || memo.count > scan.events.length || memo.last !== scan.events[memo.count - 1]) {
+    memo = { hash: createHash('sha256'), count: 0 }
+    hashes.set(scan.events, memo)
+  }
+  while (memo.count < scan.events.length) {
+    memo.hash.update(JSON.stringify(scan.events[memo.count])).update('\n')
+    memo.count++
+  }
+  memo.last = last
+  return { count: scan.events.length, lastId: last?.id ?? null, lastAt: last?.at ?? null, digest: memo.hash.copy().digest('hex') }
 }
 
 function sameStamp(a, b) {
-  return Boolean(a && b && a.count === b.count && a.lastId === b.lastId && a.lastAt === b.lastAt)
+  return Boolean(a && b && a.count === b.count && a.lastId === b.lastId && a.lastAt === b.lastAt && a.digest === b.digest)
 }
 
 function sameFoldOptions(meta, halfLifeHours) {
@@ -84,7 +96,7 @@ function sameFoldOptions(meta, halfLifeHours) {
  */
 export function loadState(dataDir, { forceRebuild = false, halfLifeHours } = {}) {
   const paths = personaPaths(dataDir)
-  const scan = scanEvents(dataDir)
+  const scan = scanEvents(dataDir, { forceRebuild })
   const stamp = stampOf(scan)
   const hours = resolveHalfLifeHours(halfLifeHours)
 
@@ -117,11 +129,11 @@ export function saveState(dataDir, state, scan, { halfLifeHours } = {}) {
 }
 
 /**
- * journal 的廉价指纹：目录里每个 jsonl 的 名字 + 大小 + mtime。
+ * journal 的廉价指纹：目录里每个 jsonl 的名字、文件身份、大小和高精度时间。
  * 用来判断"外部有没有写过"（git pull、别的进程），比逐行扫描便宜得多；
  * 自己 append 之后也会刷新它，避免下一轮又全量扫一遍。
  */
-export function journalFingerprint(dataDir) {
+export function journalFingerprint(dataDir, files) {
   const root = journalDir(dataDir)
   const parts = []
   try {
@@ -132,8 +144,10 @@ export function journalFingerprint(dataDir) {
       for (const entry of readdirSync(dir, { withFileTypes: true })) {
         if (!entry.isFile() || !entry.name.endsWith('.jsonl')) continue
         try {
-          const info = statSync(join(dir, entry.name))
-          parts.push(`${device.name}/${entry.name}:${info.size}:${info.mtimeMs}`)
+          const file = join(dir, entry.name)
+          const stamp = journalFileStamp(file)
+          files?.set(file, stamp)
+          parts.push(`${device.name}/${entry.name}:${stamp}`)
         } catch {
           // 并发删除：忽略
         }

@@ -17,7 +17,7 @@ import { isAbsolute, resolve } from 'node:path'
 
 export const BASIS = {
   enabled: true,
-  checkMinutes: 60, // 多久巡一次（0 = 只在回合结束时巡）
+  checkMinutes: 120, // 距上次检查的分钟数（0 = 每回合结束只做本地检查）
   maxPerCheck: 20, // 一次最多看多少条
   minAgeMinutes: 30, // 刚写的不查（可能人还没写完代码）
   maxReviews: 1, // 一次最多让模型复核几条（花钱的地方）

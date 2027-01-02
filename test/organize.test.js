@@ -4,11 +4,12 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { createUsageLedger } from '../src/wire/usageLedger.js'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { createConsolidation } from '../src/wire/consolidate.js'
+import { completeWithMeta, createConsolidation } from '../src/wire/consolidate.js'
 import { applyEvent, emptyState } from '../src/replay.js'
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -64,6 +65,84 @@ const fakeModel = {
     return null
   },
 }
+
+test('维护：候选固定、关闭空闲或取消计时立即释放预留', t => {
+  const state = makeState(['a', 'b', 'c'].map(key => oldPage(key, { scope: 'global' })))
+  const distill = { idleMinutes: 30 }
+  const { consolidate, dataDir } = harness(fakeModel, state, { distill })
+  t.after(() => { consolidate.dispose(); rmSync(dataDir, { recursive: true, force: true }) })
+  assert.equal(consolidate.armDistill(), true)
+  assert.deepEqual(consolidate.maintenanceDue(), ['distill'])
+  state.pages.b.pinned = true
+  assert.deepEqual(consolidate.maintenanceDue(), [])
+  state.pages.b.pinned = false
+  distill.idleMinutes = 0
+  assert.deepEqual(consolidate.maintenanceDue(), [])
+  distill.idleMinutes = 30
+  consolidate.cancelIdle()
+  assert.deepEqual(consolidate.maintenanceDue(), [])
+})
+
+test('模型准备期间取消或关掉功能，不扣额度、不发起流', async () => {
+  for (const cancel of ['abort', 'disable']) {
+    let active = true
+    const controller = new AbortController()
+    const target = { slot: { resolve: route => ({ route }) }, llm: { prepareCall() {
+      if (cancel === 'abort') controller.abort()
+      else active = false
+      return { stream: () => assert.fail('不应发起请求') }
+    } } }
+    const ledger = { check() {}, begin: () => assert.fail('不应占额') }
+    await assert.rejects(completeWithMeta(target, { ledger, signal: controller.signal, isActive: () => active }), { name: 'AbortError' })
+  }
+})
+
+test('自动巩固：在途卸载、关闭、固定页均丢弃迟到结果，但保留发起次数和用量', async t => {
+  for (const action of ['dispose', 'disable', 'pin', 'normal']) {
+    const state = makeState(['a', 'b', 'c'].map(key => oldPage(key, { scope: 'global' })))
+    const distill = { enabled: true }
+    const ctx = { get(name) {
+      if (name !== 'llm') return fakeModel.get(name)
+      return { async *stream() {
+        yield { type: 'usage', usage: { inputTokens: 20, outputTokens: 4 } }
+        if (action === 'dispose') consolidate.dispose()
+        if (action === 'disable') distill.enabled = false
+        if (action === 'pin') state.pages.a.pinned = true
+        yield* fakeModel.get('llm').stream()
+      } }
+    } }
+    const { consolidate, drafts, dataDir } = harness(ctx, state, { distill })
+    t.after(() => { consolidate.dispose(); rmSync(dataDir, { recursive: true, force: true }) })
+    await consolidate.runDistill()
+    const snapshot = createUsageLedger({ dataDir }).snapshot()
+    assert.equal(snapshot.tasks.distill.auto, 1)
+    assert.equal(snapshot.tasks.distill.input, 20)
+    assert.equal(drafts.length, Number(action === 'normal'))
+    assert.equal(snapshot.trend.at(-1).effective, Number(action === 'normal'))
+  }
+})
+
+test('依据：频繁回合不会推迟检查；设为零时仅执行本地核对', (t) => {
+  const start = Date.now()
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: start })
+  const basis = { enabled: true, checkMinutes: 120 }
+  const state = makeState([oldPage('notes/test', { basis: { path: join(tmpdir(), 'missing-gezhi-basis.txt'), at: 1 } })])
+  const { consolidate, drafts, dataDir } = harness(fakeModel, state, { basis, distill: { enabled: false } })
+  t.after(() => { consolidate.dispose(); rmSync(dataDir, { recursive: true, force: true }) })
+  consolidate.onTurnEnd()
+  t.mock.timers.tick(90 * 60000)
+  consolidate.onTurnEnd()
+  assert.equal(drafts.length, 0)
+  t.mock.timers.tick(30 * 60000)
+  assert.equal(drafts.length, 1)
+  assert.equal(consolidate.status().basis.lastAt, new Date(start + 120 * 60000).toISOString())
+  basis.checkMinutes = 0
+  state.pages['notes/test'].basis.path = join(dataDir, 'runtime', 'maintenance.json')
+  consolidate.onTurnEnd()
+  assert.equal(consolidate.status().basis.reason, '仅本地检查')
+  assert.equal(drafts.at(-1).state, 'changed')
+  assert.deepEqual(consolidate.maintenanceDue(), [])
+})
 
 test('organizeScope: 没有模型时按范围做确定性合并，别的范围不动', async (t) => {
   const state = makeState([
@@ -160,7 +239,7 @@ async function until(check, timeoutMs = 1500) {
   return Boolean(check())
 }
 
-test('armGlobalDistill: 全局索引被字数挤出时用模型整理，只动全局，优先于确定性合并', async (t) => {
+test('全局溢出不抢跑：等空闲，用户发言取消，再次空闲后优先处理全局', async (t) => {
   const state = makeState([
     oldPage('notes/g1', { scope: 'global' }),
     oldPage('notes/g2', { scope: 'global' }),
@@ -169,7 +248,7 @@ test('armGlobalDistill: 全局索引被字数挤出时用模型整理，只动�
   ])
   const { consolidate, drafts, dataDir } = harness(fakeModel, state, {
     memory: { globalMaxChars: 10, hideBelow: 0, strongThreshold: 0, autoDefrag: true },
-    distill: { enabled: true, minCandidates: 3, maxPerDay: 2, idleMinutes: 0 },
+    distill: { enabled: true, minCandidates: 3, maxPerDay: 2, idleMinutes: 0.001 },
   })
   t.after(() => {
     consolidate.dispose()
@@ -177,7 +256,15 @@ test('armGlobalDistill: 全局索引被字数挤出时用模型整理，只动�
   })
 
   consolidate.onTurnEnd()
+  assert.deepEqual(consolidate.maintenanceDue(), ['distill'])
+  assert.equal(consolidate.status().distill.reason, '等待空闲')
+  consolidate.cancelIdle()
+  assert.deepEqual(consolidate.maintenanceDue(), [])
+  await new Promise(resolve => setTimeout(resolve, 80))
+  assert.equal(drafts.length, 0)
+  consolidate.onTurnEnd()
   assert.ok(await until(() => drafts.length === 1), '模型整理应该在后台落成一条折叠事件')
+  assert.equal(consolidate.status().distill.reason, '整理完成')
   const draft = drafts[0]
   assert.equal(draft.scope, 'global')
   assert.equal(draft.why, undefined, '走的是模型蒸馏而不是确定性合并')
@@ -188,7 +275,7 @@ test('armGlobalDistill: 全局索引被字数挤出时用模型整理，只动�
   assert.equal(counter.count, 1)
 })
 
-test('armGlobalDistill: 模型不可用或当日次数用完时不写事件；全局不排队时不触发', async (t) => {
+test('自动巩固: 模型不可用或当日次数用完时不写事件；空闲调度关闭时不触发', async (t) => {
   const pages = [
     oldPage('notes/g1', { scope: 'global' }),
     oldPage('notes/g2', { scope: 'global' }),
@@ -197,7 +284,7 @@ test('armGlobalDistill: 模型不可用或当日次数用完时不写事件；�
   const state = makeState(pages)
   const { consolidate, drafts, dataDir } = harness(null, state, {
     memory: { globalMaxChars: 10, hideBelow: 0, strongThreshold: 0, autoDefrag: false },
-    distill: { enabled: true, minCandidates: 3, maxPerDay: 2, idleMinutes: 0 },
+    distill: { enabled: true, minCandidates: 3, maxPerDay: 2, idleMinutes: 1 },
   })
   t.after(() => {
     consolidate.dispose()
@@ -211,18 +298,18 @@ test('armGlobalDistill: 模型不可用或当日次数用完时不写事件；�
   const limitState = makeState(pages)
   const limited = harness(fakeModel, limitState, {
     memory: { globalMaxChars: 10, hideBelow: 0, strongThreshold: 0, autoDefrag: false },
-    distill: { enabled: true, minCandidates: 3, maxPerDay: 2, idleMinutes: 0 },
+    distill: { enabled: true, minCandidates: 3, maxPerDay: 2, idleMinutes: 1 },
   })
   t.after(() => {
     limited.consolidate.dispose()
     rmSync(limited.dataDir, { recursive: true, force: true })
   })
-  const today = new Date()
-  const pad = (number) => String(number).padStart(2, '0')
-  const day = `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}`
-  mkdirSync(join(limited.dataDir, 'runtime'), { recursive: true })
-  writeFileSync(join(limited.dataDir, 'runtime', 'distill.json'), JSON.stringify({ day, count: 2 }), 'utf8')
+  const ledger = createUsageLedger({ dataDir: limited.dataDir, cfg: { distill: { maxPerDay: 2 } } })
+  ledger.begin('distill')({})
+  ledger.begin('distill')({})
   limited.consolidate.onTurnEnd()
+  assert.match(limited.consolidate.status().distill.reason, /上限/)
+  assert.deepEqual(limited.consolidate.maintenanceDue(), [])
   await new Promise((resolve) => setTimeout(resolve, 30))
   assert.equal(limited.drafts.length, 0)
 
@@ -241,7 +328,7 @@ test('armGlobalDistill: 模型不可用或当日次数用完时不写事件；�
   assert.equal(plenty.drafts.length, 0)
 })
 
-test('onTurnEnd: 整理页占比超预算时先合并同范围整理页，并闸住自动腾位与自动巩固', async (t) => {
+test('onTurnEnd: 整理页占比超预算但不足 20 页时不再合并，也不自动腾位与巩固', async (t) => {
   const oldAt = new Date(Date.now() - 90 * DAY_MS).toISOString()
   const foldOf = (path, workspace) => ({
     path, kind: 'fold', title: `摘要 ${path}`, content: `- ${path} 的约定`, gist: `${path} 的要点`,
@@ -273,6 +360,9 @@ test('onTurnEnd: 整理页占比超预算时先合并同范围整理页，并闸
   assert.equal(drafts.length, 0)
 
   consolidate.onTurnEnd()
+  assert.equal(drafts.length, 0)
+  for (let i = 0; i < 16; i++) state.pages[`digest/p${i}`] = { ...foldOf(`digest/p${i}`, WS_B), pinned: true }
+  consolidate.onTurnEnd()
   assert.equal(drafts.length, 1)
   const draft = drafts[0]
   assert.equal(draft.kind, 'fold')
@@ -287,7 +377,7 @@ test('onTurnEnd: 整理页占比超预算时先合并同范围整理页，并闸
   assert.equal(state.pages['digest/b1'].supersededBy ?? null, null)
 })
 
-test('onTurnEnd: 整理页超预算时同一回合内循环合并，直到降回 50% 以内', (t) => {
+test('onTurnEnd: 整理页超预算一天最多合并两组，冷却期间不再合并', (t) => {
   const oldAt = new Date(Date.now() - 90 * DAY_MS).toISOString()
   const foldOf = (path, workspace) => ({
     path, kind: 'fold', title: `摘要 ${path}`, content: `- ${path} 的约定`, gist: `${path} 的要点`,
@@ -300,6 +390,7 @@ test('onTurnEnd: 整理页超预算时同一回合内循环合并，直到降回
     foldOf('digest/b1', WS_B),
     foldOf('digest/b2', WS_B),
     foldOf('digest/b3', WS_B),
+    ...Array.from({ length: 16 }, (_, i) => foldOf(`digest/w${i}`, `other-${i}`)),
     oldPage('notes/g1', { scope: 'global' }),
     oldPage('notes/g2', { scope: 'global' }),
     oldPage('notes/g3', { scope: 'global' }),
@@ -322,10 +413,9 @@ test('onTurnEnd: 整理页超预算时同一回合内循环合并，直到降回
     drafts.map((draft) => [...draft.from].sort()).map((from) => from.join(',')),
     ['digest/a1,digest/a2,digest/a3', 'digest/b1,digest/b2,digest/b3'],
   )
-  // 6 条整理页 / 9 条可见页 → 合并 A(3→1) 后 4/7，再合并 B(3→1) 后 2/5
-  const pages = Object.values(state.pages).filter((page) => !page.forgottenAt && !page.supersededBy)
-  assert.equal(pages.filter((page) => page.kind === 'fold').length, 2)
-  assert.equal(pages.length, 5)
+  for (let i = 0; i < 3; i++) state.pages[`digest/m${i}`] = foldOf(`digest/m${i}`, WS_A)
+  consolidate.onTurnEnd()
+  assert.equal(drafts.length, 2)
 })
 
 test('autoArchiveWorklogFolds: 超期的可见工作记录整理页软删，其它不动', (t) => {

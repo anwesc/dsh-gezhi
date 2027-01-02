@@ -8,6 +8,7 @@ import { makeEvent } from '../src/journal.js'
 import { applyEvent, fold } from '../src/replay.js'
 import {
   buildGrowthReviewPrompt,
+  growthReadiness,
   growthReviewConfig,
   growthTodayTotal,
   growthTodayTotals,
@@ -242,7 +243,7 @@ test('growth: 今日累计与已用证据能从事件里算出来，配置越界
   assert.equal(cfg.everyTurns, 0)
   assert.equal(cfg.idleMinutes, 1440)
   assert.equal(cfg.maxPerRun, 6)
-  assert.equal(cfg.maxPerDay, 1)
+  assert.equal(cfg.maxPerDay, 0)
   assert.equal(cfg.messageMaxChars, 100)
 })
 
@@ -512,7 +513,36 @@ test('tools: persona_growth_review 转发手动整理结果与跳过原因', asy
   assert.match(text, /证据窗口：60 条用户消息/)
 })
 
-test('growth: 无计数文件时下一回合结束立即整理一次，之后按轮次门槛', async (t) => {
+test('growth: 新默认和自动整理前的门槛、锁定、额度及新原话检查', () => {
+  const options = growthReviewConfig({})
+  assert.deepEqual([options.everyTurns, options.idleMinutes, options.maxPerDay, options.recentMessages, options.maxAgeDays, options.messageMaxChars], [40, 60, 1, 60, 7, 200])
+  const state = agedState()
+  const now = Date.now()
+  const at = new Date(now).toISOString()
+  const events = Array.from({ length: 5 }, (_, n) => ({ kind: 'message', role: 'user', text: `请保持严谨${n}`, at }))
+  const ready = () => growthReadiness(state, events, { lastTurn: 20 }, options, now)
+  assert.equal(ready().pending, 5)
+  const history = Array.from({ length: 200 }, (_, i) => ({ kind: 'message', role: 'user', text: `早先交流记录${i}`, at }))
+  const sampled = selectGrowthWindow([...history, ...events], { nowMs: now, options, fresh: ready().fresh })
+  assert.equal(sampled.length, 60)
+  assert.deepEqual(sampled.slice(-5).map(m => m.text), events.map(m => m.text))
+  assert.equal(ready().code, undefined)
+  state.stats.userTurns = 19
+  assert.equal(ready().code, 'too-early')
+  state.stats.userTurns = 25
+  events[0].text = events[1].text
+  assert.equal(ready().code, 'insufficient-evidence')
+  events[0].text = '嗯'
+  assert.equal(ready().pending, 4)
+  for (const axis of Object.values(state.traits)) axis.pinned = true
+  assert.equal(ready().code, 'pinned')
+  state.traits.rigor.pinned = false
+  events[0].text = '喜欢仔细看资料'
+  events.push({ kind: 'growth', axis: 'rigor', delta: 0.06, at })
+  assert.equal(ready().code, 'daily-cap')
+})
+
+test('growth: 无计数文件只建立基线，之后按新证据和轮次门槛触发', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'persona-growth-auto-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   let state = agedState()
@@ -559,24 +589,29 @@ test('growth: 无计数文件时下一回合结束立即整理一次，之后按
 
   review.onTurnEnd()
   await wait(40)
-  assert.equal(calls, 1, '首次没有计数文件应视为欠一次整理，立刻跑')
-  assert.equal(recorded.length, 1)
+  assert.equal(calls, 0, '首次没有计数文件不能翻旧账')
+  assert.equal(recorded.length, 0)
+  assert.equal(review.status().lastAt, null)
   let counter = JSON.parse(readFileSync(join(dir, 'runtime', 'growth-review.json'), 'utf8'))
   assert.equal(counter.lastTurn, 25)
 
   review.onTurnEnd()
   await wait(20)
-  assert.equal(calls, 1, '同一回合数再触发：没有新对话，不再跑')
+  assert.equal(calls, 0, '同一回合数再触发：没有新对话，不再跑')
 
   state.stats.userTurns = 30
+  for (let n = 0; n < 5; n++) events.push({ kind: 'message', role: 'user', text: `请保持直接${n}`, at: new Date().toISOString(), id: `u${n}` })
+  assert.equal(review.status().pending, 5)
   review.onTurnEnd()
   await wait(20)
-  assert.equal(calls, 1, '新增 5 轮未到 30 轮门槛，不跑')
+  assert.equal(calls, 0, '新增 5 轮未到 30 轮门槛，不跑')
 
   state.stats.userTurns = 55
   review.onTurnEnd()
   await wait(40)
-  assert.equal(calls, 2, '累计满 30 轮在回合结束时触发')
+  assert.equal(calls, 1, '累计满 30 轮在回合结束时触发')
+  assert.equal(recorded.length, 1)
+  assert.equal(review.status().pending, 0)
   counter = JSON.parse(readFileSync(join(dir, 'runtime', 'growth-review.json'), 'utf8'))
   assert.equal(counter.lastTurn, 55)
 })

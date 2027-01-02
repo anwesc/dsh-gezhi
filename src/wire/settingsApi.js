@@ -32,7 +32,7 @@ import {
  */
 export function registerSettingsApis({
   ctx, cfg, inlineConfig, getCurrent, deviceId, dataDir, sessionGate, findAgent, refresh, record, log, onSaved, reviewUserModel,
-  projectId, organizeMemory,
+  projectId, organizeMemory, usage,
 }) {
   function reloadConfig() {
     Object.assign(cfg, loadConfig(inlineConfig))
@@ -69,6 +69,7 @@ export function registerSettingsApis({
   }
 
   installSettingsApi(ctx, {
+    usage,
     file: () => cfg.configFile,
     save: saveSettings,
     onSaved: typeof onSaved === 'function' ? onSaved : undefined,

@@ -233,6 +233,7 @@ export function applyEvent(state, event, opts = {}) {
           typeof prev.content === 'string' ? prev.content : '',
           event.append,
           worklogLimits(event.limits),
+          event.worklogVersion,
         )
       } else {
         content = typeof event.content === 'string' ? event.content : (prev.content ?? '')

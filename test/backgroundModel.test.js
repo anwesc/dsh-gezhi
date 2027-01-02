@@ -103,12 +103,32 @@ test('backgroundModel: 读状态列出提供方/模型/推理等级并预览默�
   assert.deepEqual(state.efforts, [{ id: 'low', name: '低' }, { id: 'high', name: '高' }])
 })
 
+test('backgroundModel: 两种跟随模式分别预览推理强度', async () => {
+  const editor = fakeConfigEditor({})
+  const auxiliary = { options: { id: 'auxiliary-model', config: { model: { provider: 'p', model: 'small' } } } }
+  editor.entries = () => [editor.entry, auxiliary]
+  const services = {
+    configEditor: editor,
+    agentDefaultModel: { currentSelection: () => ({ provider: 'p', model: 'big' }) },
+    llm: {
+      listProviders: () => [{ id: 'p' }],
+      listModels: () => [{ id: 'small' }, { id: 'big' }],
+      resolveModelInfo: (_, id) => ({ reasoning: { efforts: [{ id: id === 'small' ? 'off' : 'high' }] } }),
+    },
+  }
+  const state = await readBackgroundModelState({ get: key => services[key] })
+  assert.equal(state.effortByChoice.primary[0].id, 'high')
+  assert.equal(state.effortByChoice.auxiliary[0].id, 'off')
+  assert.deepEqual(state.efforts, state.effortByChoice.primary)
+})
+
 test('backgroundModel: 没有偏好行或 configEditor 时报告不可用', async () => {
   const ctx = { get: () => undefined }
   const choice = readBackgroundModelChoice(ctx)
   assert.equal(choice.editable, false)
   const state = await readBackgroundModelState(ctx)
   assert.equal(state.available, false)
+  assert.deepEqual(state.effortByChoice, { primary: [], auxiliary: [] })
   assert.match(state.reason, /辅助模型偏好行/)
   await assert.rejects(() => saveBackgroundModelChoice(ctx, { model: 'primary' }), /没有可用的模型偏好行/)
 })

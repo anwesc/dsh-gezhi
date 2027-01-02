@@ -7,18 +7,21 @@
  */
 import { readJson, writeJsonAtomic } from '../store.js'
 import { layoutPaths } from '../layout.js'
-import { autoReviewGate, nextReviewCounter } from '../userReview.js'
+import { nextReviewCounter } from '../userReview.js'
 import {
   buildGrowthReviewPrompt,
+  growthReadiness,
   growthReviewConfig,
   growthTodayTotals,
   parseGrowthReview,
   usedGrowthEvidence,
 } from '../growth.js'
 import { completeWithMeta, pickModel } from './consolidate.js'
+import { createUsageLedger } from './usageLedger.js'
 
-export function createGrowthReview(ctx, { cfg, dataDir, refresh, record, log }) {
+export function createGrowthReview(ctx, { cfg, dataDir, refresh, record, log, ledger = createUsageLedger({ cfg, dataDir, log }) }) {
   const counterFile = layoutPaths(dataDir).growthReview
+  const lifecycle = new AbortController()
   let timer = null
   let busy = false
   /** 最近一次触发整理的会话：优先用它的模型，别依赖可能没配好的默认模型。 */
@@ -34,21 +37,44 @@ export function createGrowthReview(ctx, { cfg, dataDir, refresh, record, log }) 
     }
   }
 
-  function readCounter(turns) {
+  let fallback = null
+  const latestUserId = events => events?.findLast(event => event.kind === 'message' && event.role === 'user')?.id
+  function readCounter(turns, initialize = false, events) {
     const raw = readJson(counterFile, null)
-    const current = options()
-    // 没有计数文件（首次启用 / 升级 / 计数被删）：把游标视为「已经欠了一次整理」，
-    // 让下一回合结束立刻整理一次；整理成功后写回真实回合数，之后才按轮次或空闲门槛走。
-    const gap = Math.max(1, Number(current.everyTurns) || 0)
-    if (raw && typeof raw === 'object') {
-      const lastTurn = Number(raw.lastTurn)
-      if (!Number.isFinite(lastTurn)) return { ...raw, lastTurn: turns - gap }
-      return { ...raw, lastTurn: lastTurn > turns ? 0 : lastTurn }
+    if (Number.isSafeInteger(raw?.lastTurn) && raw.lastTurn >= 0 && raw.lastTurn <= turns) return raw
+    if (fallback && fallback.lastTurn <= turns) return fallback
+    const baseline = { lastTurn: turns, lastMessageId: latestUserId(events), baselineAt: new Date().toISOString(), at: null }
+    if (initialize) {
+      fallback = baseline
+      try { writeJsonAtomic(counterFile, baseline) } catch (error) {
+        log.warn?.(`[personality] 性格成长基线保存失败：${error.message}`)
+      }
     }
-    return { day: null, count: 0, lastTurn: turns - gap, at: null }
+    return baseline
+  }
+
+  function readiness(snapshot, counter, current) {
+    const result = growthReadiness(snapshot.state, snapshot.scan?.events ?? [], counter, current)
+    if (result.code) return result
+    try { ledger.check('growthReview') } catch (error) {
+      return { ...result, code: 'budget', reason: error.message }
+    }
+    return result
+  }
+
+  function status() {
+    const snapshot = refresh()
+    const current = options()
+    const counter = readCounter(turnsOf(snapshot))
+    const ready = readiness(snapshot, counter, current)
+    const reason = busy ? '正在整理' : ready.reason ?? (timer ? '等待空闲' :
+      current.everyTurns > 0 && ready.since < current.everyTurns ? `等待轮次（${ready.since}/${current.everyTurns}）` :
+      !current.idleMinutes && !current.everyTurns ? '未启用自动触发条件' : '等待回合结束')
+    return { pending: ready.pending, reason, lastAt: counter.lastReview?.at ?? counter.at ?? null, oldestAt: ready.oldestAt }
   }
 
   function armIdle() {
+    if (lifecycle.signal.aborted) return
     clearTimer()
     const current = options()
     if (!current.enabled || !(current.idleMinutes > 0)) return
@@ -76,16 +102,17 @@ export function createGrowthReview(ctx, { cfg, dataDir, refresh, record, log }) 
   }
 
   function onTurnEnd(agent) {
+    if (lifecycle.signal.aborted) return
     try {
       if (agent) lastAgent = agent
       const current = options()
       if (!current.enabled) return
       const snapshot = refresh()
       const turns = turnsOf(snapshot)
-      const counter = readCounter(turns)
-      const gate = autoReviewGate(counter, { userTurns: turns, nowMs: Date.now(), options: current })
-      if (!gate.ok) return
-      if (current.everyTurns > 0 && gate.sinceTurns >= current.everyTurns) {
+      const counter = readCounter(turns, true, snapshot.scan?.events)
+      const ready = readiness(snapshot, counter, current)
+      if (ready.code) return
+      if (current.everyTurns > 0 && ready.since >= current.everyTurns) {
         void run({ trigger: 'turns' })
         return
       }
@@ -96,23 +123,29 @@ export function createGrowthReview(ctx, { cfg, dataDir, refresh, record, log }) 
   }
 
   async function run({ manual = false, trigger = 'manual', agent } = {}) {
+    const isActive = () => !lifecycle.signal.aborted && cfg.enabled !== false && (manual || (cfg.background?.enabled !== false && cfg.growthReview?.enabled !== false))
+    const cancelled = { ok: false, code: 'cancelled', reason: '成长整理已取消', silent: !manual }
+    if (!isActive()) return cancelled
     if (busy) return { ok: false, code: 'busy', reason: '正在整理性格，请稍后再试。' }
-    clearTimer()
+    if (!manual) clearTimer()
     if (agent) lastAgent = agent
 
     const now = Date.now()
     const current = options()
     const snapshot = refresh()
     const turns = turnsOf(snapshot)
-    const counter = readCounter(turns)
+    const counter = readCounter(turns, !manual, snapshot.scan?.events)
 
+    let fresh
     if (!manual) {
-      const gate = autoReviewGate(counter, { userTurns: turns, nowMs: now, options: current })
-      if (!gate.ok) return { ok: false, code: gate.reason, silent: true }
+      const ready = readiness(snapshot, counter, current)
+      fresh = ready.fresh
+      if (ready.code) return { ok: false, code: ready.code, reason: ready.reason, silent: true }
     }
 
     const events = Array.isArray(snapshot?.scan?.events) ? snapshot.scan.events : []
-    const prompt = buildGrowthReviewPrompt({ state: snapshot.state, events, nowMs: now, options: current })
+    const lastMessageId = latestUserId(events)
+    const prompt = buildGrowthReviewPrompt({ state: snapshot.state, events, nowMs: now, options: current, fresh })
     if (!prompt) return { ok: true, changed: 0, skipped: 0, message: '最近没有用户发言，没整理性格。', trigger }
 
     const target = pickModel(ctx, lastAgent)
@@ -126,6 +159,7 @@ export function createGrowthReview(ctx, { cfg, dataDir, refresh, record, log }) 
     try {
       let raw
       let meta = null
+      let startedAt
       try {
         meta = await completeWithMeta(target, {
           system: prompt.system,
@@ -133,20 +167,27 @@ export function createGrowthReview(ctx, { cfg, dataDir, refresh, record, log }) 
           maxTokens: 2400,
           temperature: 0,
           purpose: 'personality-growth',
+          ledger, task: 'growthReview', manual,
+          signal: lifecycle.signal, isActive, onStarted: ms => { startedAt = ms },
         })
         raw = meta.text
+        if (!isActive()) return cancelled
       } catch (error) {
+        if (!isActive()) return cancelled
+        if (error.code === 'BUDGET_BLOCKED') return { ok: false, code: 'budget', reason: error.message, silent: !manual }
         log.warn?.(`[personality] 性格成长整理失败（没改任何东西）：${error.message}`)
         return { ok: false, code: 'model-error', reason: `模型调用失败：${error.message}` }
       }
 
+      const latest = refresh()
+      const liveEvents = latest.scan?.events ?? events
       const { writes, skipped } = parseGrowthReview(raw, {
         window: prompt.window,
-        state: snapshot.state,
+        state: latest.state,
         options: current,
         nowMs: now,
-        usedEvidence: usedGrowthEvidence(events),
-        todayTotal: growthTodayTotals(events, now),
+        usedEvidence: usedGrowthEvidence(liveEvents),
+        todayTotal: growthTodayTotals(liveEvents, now),
       })
       for (const write of writes) {
         record({
@@ -157,6 +198,7 @@ export function createGrowthReview(ctx, { cfg, dataDir, refresh, record, log }) 
           gist: write.gist,
           why: 'auto-review',
         })
+        if (write === writes[0] && startedAt != null) ledger.markEffective?.('growthReview', startedAt)
       }
 
       const lastReview = {
@@ -174,10 +216,13 @@ export function createGrowthReview(ctx, { cfg, dataDir, refresh, record, log }) 
           ? { rawPreview: String(raw).replace(/\s+/g, ' ').trim().slice(0, 240) }
           : {}),
       }
+      const keepCursor = manual || skipped.some(item => item.reason === 'invalid-json')
       try {
         writeJsonAtomic(counterFile, {
-          // 只有真的写进了成长事件才占当天额度；零写入也推进回合游标，避免原地反复白跑。
-          ...nextReviewCounter(counter, { userTurns: turns, nowMs: now, counted: writes.length > 0 }),
+          // 旧计数仅反映有效成长，零写入也推进游标；请求额度已由账本扣除。
+          ...nextReviewCounter(counter, { userTurns: keepCursor ? counter.lastTurn : turns, nowMs: now, counted: writes.length > 0 }),
+          lastMessageId: keepCursor ? counter.lastMessageId : lastMessageId,
+          ...(keepCursor ? { at: counter.at ?? null, baselineAt: counter.baselineAt } : {}),
           lastReview,
         })
       } catch (error) {
@@ -202,5 +247,5 @@ export function createGrowthReview(ctx, { cfg, dataDir, refresh, record, log }) 
     }
   }
 
-  return { run, onTurnEnd, armIdle, dispose: clearTimer }
+  return { run, onTurnEnd, armIdle, status, cancelIdle: clearTimer, dispose() { lifecycle.abort(); clearTimer() } }
 }

@@ -11,14 +11,17 @@ import {
   buildUserReviewPrompt,
   nextReviewCounter,
   parseUserReview,
-  selectReviewWindow,
+  reviewBatch,
+  USER_REVIEW,
   userReviewConfig,
 } from '../userReview.js'
 import { planObservationCleanup } from '../observationCleanup.js'
 import { complete, pickModel } from './consolidate.js'
+import { createUsageLedger } from './usageLedger.js'
 
-export function createUserReview(ctx, { cfg, dataDir, refresh, record, log }) {
+export function createUserReview(ctx, { cfg, dataDir, refresh, record, log, ledger = createUsageLedger({ cfg, dataDir, log }) }) {
   const counterFile = layoutPaths(dataDir).userReview
+  const lifecycle = new AbortController()
   let timer = null
   let busy = false
   /** 最近一次触发整理的会话：优先用它的模型，别依赖可能没配好的默认模型。 */
@@ -26,6 +29,8 @@ export function createUserReview(ctx, { cfg, dataDir, refresh, record, log }) {
   // 还没有 user-review.json 时的内存游标：第一次 onTurnEnd 只记下当前回合数，不翻旧账；
   // 不能每次都取当前回合数，否则永远不会"比上次多聊了几轮"。
   let fallbackLastTurn = null
+  let fallbackLastId = null
+  let failureReason = ''
 
   const options = () => userReviewConfig(cfg.userReview)
   const turnsOf = (snapshot) => Number(snapshot?.state?.stats?.userTurns) || 0
@@ -37,16 +42,47 @@ export function createUserReview(ctx, { cfg, dataDir, refresh, record, log }) {
     }
   }
 
-  function readCounter(turns) {
+  function readCounter(turns, events, initialize = true) {
     const raw = readJson(counterFile, null)
     if (raw && typeof raw === 'object') {
       const lastTurn = Number(raw.lastTurn)
       if (!Number.isFinite(lastTurn)) return { ...raw, lastTurn: turns }
       // journal 被清空/重放后，旧游标会被裁掉
-      return { ...raw, lastTurn: lastTurn > turns ? 0 : lastTurn }
+      return lastTurn > turns ? { lastTurn: 0 } : raw
     }
-    if (fallbackLastTurn === null || turns < fallbackLastTurn) fallbackLastTurn = turns
-    return { day: null, count: 0, lastTurn: fallbackLastTurn, at: null }
+    if (initialize && (fallbackLastTurn === null || turns < fallbackLastTurn)) {
+      fallbackLastTurn = turns
+      fallbackLastId = events?.findLast(e => e.kind === 'message' && e.role === 'user')?.id ?? null
+    }
+    return { day: null, count: 0, lastTurn: fallbackLastTurn ?? turns, lastId: fallbackLastId, at: null }
+  }
+
+  function pendingBatch(snapshot, counter, current) {
+    const turns = Math.max(0, turnsOf(snapshot) - counter.lastTurn)
+    return reviewBatch(snapshot.scan?.events, current, { turns: turns + (counter.extraTurns || 0), id: counter.lastId,
+      at: counter.span ? null : counter.at, done: counter.done })
+  }
+
+  function status() {
+    const snapshot = refresh()
+    const current = options()
+    const turns = turnsOf(snapshot)
+    const counter = readCounter(turns, snapshot.scan?.events, false)
+    const { pending, oldestAt } = pendingBatch(snapshot, counter, current)
+    const lastAt = counter.at && Number.isFinite(Date.parse(counter.at)) ? new Date(counter.at).toISOString() : null
+    let reason
+    if (busy) reason = '正在整理'
+    else if (!current.enabled) reason = '自动整理已关闭'
+    else if (!pending) reason = '没有新的有效用户消息'
+    else if (!current.everyTurns && !current.idleMinutes) reason = '未启用自动触发'
+    else {
+      try { ledger.check('userReview') } catch (error) {
+        reason = error.code === 'BUDGET_BLOCKED' ? error.message : '预算不可用'
+      }
+      reason ||= failureReason || (timer ? '等待空闲' : current.idleMinutes && pending < USER_REVIEW.idleMinUsers
+        ? `空闲整理至少需要 ${USER_REVIEW.idleMinUsers} 条新消息` : '等待回合结束或轮次门槛')
+    }
+    return { pending, reason, lastAt, oldestAt }
   }
 
   /** 整理后顺手清掉重复 / 过期的低置信度观察；每次删除都写成 observation-drop 事件。 */
@@ -81,6 +117,7 @@ export function createUserReview(ctx, { cfg, dataDir, refresh, record, log }) {
   }
 
   function armIdle() {
+    if (lifecycle.signal.aborted) return
     clearTimer()
     const current = options()
     if (!current.enabled || !(current.idleMinutes > 0)) return
@@ -109,41 +146,51 @@ export function createUserReview(ctx, { cfg, dataDir, refresh, record, log }) {
   }
 
   function onTurnEnd(agent) {
+    if (lifecycle.signal.aborted) return
     try {
       if (agent) lastAgent = agent
       const current = options()
       if (!current.enabled) return
       const snapshot = refresh()
       const turns = turnsOf(snapshot)
-      const counter = readCounter(turns)
-      const gate = autoReviewGate(counter, { userTurns: turns, nowMs: Date.now(), options: current })
+      const counter = readCounter(turns, snapshot.scan?.events)
+      const gate = autoReviewGate({ lastTurn: counter.lastTurn }, { userTurns: turns, nowMs: Date.now(), options: current })
       if (!gate.ok) return
       if (current.everyTurns > 0 && gate.sinceTurns >= current.everyTurns) {
         void run({ manual: false, trigger: 'turns' })
         return
       }
-      if (current.idleMinutes > 0) armIdle()
+      if (current.idleMinutes > 0 && pendingBatch(snapshot, counter, current).pending >= USER_REVIEW.idleMinUsers) armIdle()
     } catch (error) {
       log.warn?.(`[personality] 用户模型整理计时失败：${error.message}`)
     }
   }
 
   async function run({ manual = false, trigger = 'manual', agent } = {}) {
+    const isActive = () => !lifecycle.signal.aborted && cfg.enabled !== false && (manual || (cfg.background?.enabled !== false && cfg.userReview?.enabled !== false))
+    const cancelled = { ok: false, code: 'cancelled', silent: !manual, reason: '观察整理已取消' }
+    if (lifecycle.signal.aborted) return cancelled
     if (busy) return { ok: false, code: 'busy', reason: '正在整理中，请稍后再试。' }
-    clearTimer()
+    if (!manual) clearTimer()
     if (agent) lastAgent = agent
 
     const now = Date.now()
     const current = options()
     const snapshot = refresh()
     const turns = turnsOf(snapshot)
-    const counter = readCounter(turns)
+    const counter = readCounter(turns, snapshot.scan?.events)
 
     if (!manual) {
-      const gate = autoReviewGate(counter, { userTurns: turns, nowMs: now, options: current })
+      // 旧计数含手动整理，只沿用对话游标；每日请求由账本统一限制。
+      const gate = autoReviewGate({ lastTurn: counter.lastTurn }, { userTurns: turns, nowMs: now, options: current })
       if (!gate.ok) return { ok: false, code: gate.reason, silent: true }
     }
 
+    const pending = pendingBatch(snapshot, counter, current)
+    const batch = manual ? reviewBatch(snapshot.scan?.events, current) : pending
+    if (!manual && trigger === 'idle' && batch.pending < USER_REVIEW.idleMinUsers) {
+      return { ok: false, code: 'insufficient-messages', silent: true }
+    }
     let cleared = pruneObservations(snapshot.state, current)
     const summarize = (result) => {
       if (!cleared.length) return { ...result, pruned: 0 }
@@ -154,14 +201,13 @@ export function createUserReview(ctx, { cfg, dataDir, refresh, record, log }) {
       }
     }
 
-    const events = Array.isArray(snapshot?.scan?.events) ? snapshot.scan.events : []
-    const window = selectReviewWindow(events, current)
-    if (!window.some((message) => message.role === 'user')) {
+    if (!batch.pending) {
       return summarize({ ok: true, added: 0, promoted: 0, skipped: 0, message: '最近没有用户发言，没整理。', trigger })
     }
 
     const target = pickModel(ctx, lastAgent)
     if (!target) {
+      failureReason = '没有可用的模型'
       const reason = '没有可用的模型（或还没选默认模型）'
       log.warn?.(`[personality] 用户模型整理跳过：${reason}`)
       return summarize({ ok: false, code: 'no-model', reason })
@@ -169,10 +215,13 @@ export function createUserReview(ctx, { cfg, dataDir, refresh, record, log }) {
 
     busy = true
     try {
-      const prompt = buildUserReviewPrompt({ state: snapshot.state, events, nowMs: now, options: current })
+      const state = cleared.length ? refresh().state : snapshot.state
+      const prompt = buildUserReviewPrompt({ state, batch, nowMs: now, options: current })
       if (!prompt) return summarize({ ok: true, added: 0, promoted: 0, skipped: 0, message: '最近没有用户发言，没整理。', trigger })
 
       let raw
+      let startedAt
+      if (!isActive()) return cancelled
       try {
         raw = await complete(target, {
           system: prompt.system,
@@ -180,18 +229,29 @@ export function createUserReview(ctx, { cfg, dataDir, refresh, record, log }) {
           maxTokens: 500,
           temperature: 0,
           purpose: 'personality-user-review',
+          ledger, task: 'userReview', manual,
+          signal: lifecycle.signal, isActive, onStarted: ms => { startedAt = ms },
         })
       } catch (error) {
+        if (!isActive()) return cancelled
+        if (error.code === 'BUDGET_BLOCKED') return summarize({ ok: false, code: 'budget', reason: error.message, silent: !manual })
+        failureReason = '上次模型调用失败'
         log.warn?.(`[personality] 用户模型整理失败（没写任何东西）：${error.message}`)
         return summarize({ ok: false, code: 'model-error', reason: `模型调用失败：${error.message}` })
       }
 
+      if (!isActive()) return cancelled
+      failureReason = ''
       const { writes, skipped } = parseUserReview(raw, {
         window: prompt.window,
-        state: snapshot.state,
+        state: refresh().state,
         options: current,
         source: manual ? 'manual' : 'auto',
       })
+      if (skipped.some(item => item.reason === 'invalid-json')) {
+        failureReason = '上次整理结果格式无效，未推进进度'
+        return summarize({ ok: false, code: 'invalid-json', reason: failureReason })
+      }
       let added = 0
       let promoted = 0
       for (const write of writes) {
@@ -205,16 +265,24 @@ export function createUserReview(ctx, { cfg, dataDir, refresh, record, log }) {
           why: write.why,
         }
         record(draft)
+        if (!added && !promoted && startedAt != null) ledger.markEffective?.('userReview', startedAt)
         if (isPromoted) promoted += 1
         else added += 1
       }
-      if (writes.length) cleared = cleared.concat(pruneObservations(refresh().state, current))
+      const remaining = current.pruneMaxPerRun - cleared.length
+      if (writes.length && remaining > 0) {
+        cleared = cleared.concat(pruneObservations(refresh().state, { ...current, pruneMaxPerRun: remaining }))
+      }
 
+      const progress = pending.progress(prompt.window)
       try {
-        writeJsonAtomic(counterFile, nextReviewCounter(counter, { userTurns: turns, nowMs: now }))
+        writeJsonAtomic(counterFile, {
+          ...nextReviewCounter(counter, { userTurns: Math.max(0, turns - progress.rest), nowMs: now }),
+          lastId: progress.lastId, done: progress.done, span: progress.span, extraTurns: progress.span - progress.rest,
+        })
         fallbackLastTurn = null
+        fallbackLastId = null
       } catch (error) {
-        fallbackLastTurn = turns
         log.warn?.(`[personality] 用户模型整理计数写入失败：${error.message}`)
       }
 
@@ -238,5 +306,5 @@ export function createUserReview(ctx, { cfg, dataDir, refresh, record, log }) {
     }
   }
 
-  return { run, onTurnEnd, armIdle, dispose: clearTimer }
+  return { run, onTurnEnd, armIdle, status, cancelIdle: clearTimer, dispose() { lifecycle.abort(); clearTimer() } }
 }

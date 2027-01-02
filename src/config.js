@@ -69,11 +69,14 @@ export const DEFAULT_CONFIG = {
     userOrder: 131,
     userMaxChars: 400,
   },
+  /** 仅限制自动后台模型请求；手动整理单独统计。每日上限设为 0 禁止自动调用。 */
+  background: { enabled: true, maxPerDay: 4 },
   /** 用户模型的后台整理：每 N 轮或空闲 M 分钟后，从最近对话里抽 0-3 条有原话的观察 */
   userReview: {
     enabled: true,
     everyTurns: USER_REVIEW.everyTurns,
     idleMinutes: USER_REVIEW.idleMinutes,
+    maxPerDay: USER_REVIEW.maxPerDay,
     pruneEnabled: USER_REVIEW.pruneEnabled,
     pruneStaleDays: USER_REVIEW.pruneStaleDays,
   },
@@ -82,6 +85,7 @@ export const DEFAULT_CONFIG = {
     enabled: GROWTH_REVIEW.enabled,
     everyTurns: GROWTH_REVIEW.everyTurns,
     idleMinutes: GROWTH_REVIEW.idleMinutes,
+    maxPerDay: GROWTH_REVIEW.maxPerDay,
   },
   memory: {
     /** 强度减半天数 */
@@ -136,7 +140,9 @@ export const DEFAULT_CONFIG = {
     maxMinutes: 120,
     /** 最后一条对话结束后，至少安静多少分钟才允许主动开口；0 = 不额外等待 */
     quietMinutes: 10,
-    /** 一次会话最多开口几次；0 = 不限，只受间隔和时段约束 */
+    /** 本机跨会话每日上限，0 不限；独立于后台调用预算。 */
+    maxPerDay: 2,
+    /** 一次会话最多开口几次；0 = 不限制单个会话 */
     maxPerSession: 0,
     /** 只在当地时间的这些时段里主动开口；空 = 全天，格式 HH:MM-HH:MM，可多段、可跨午夜 */
     timeWindow: '09:00-23:00',
@@ -162,13 +168,13 @@ export const DEFAULT_CONFIG = {
   distill: {
     enabled: true,
     /** 回合结束后多久没动静才动手（分钟） */
-    idleMinutes: 5,
+    idleMinutes: 30,
     /** 少于这么多条就不值得跑一次模型 */
     minCandidates: 3,
     /** 一次最多压几条 */
     maxPerRun: 10,
     /** 一天最多几次 */
-    maxPerDay: 2,
+    maxPerDay: 1,
     /** 至少放了这么多天 */
     minAgeDays: 7,
     /** 强度低于这个才算「冷」 */
@@ -178,9 +184,11 @@ export const DEFAULT_CONFIG = {
   basis: {
     enabled: true,
     /** 多久巡一次（分钟） */
-    checkMinutes: 60,
+    checkMinutes: 120,
     /** 一次最多让模型复核几条（花钱的地方） */
     maxReviews: 1,
+    /** 每日自动模型复核上限；不限制本地文件检查 */
+    maxPerDay: 1,
   },
   /** 情节层：把连续对话切成「一段事」，只存摘要（全文仍留在 message 事件里） */
   episode: {

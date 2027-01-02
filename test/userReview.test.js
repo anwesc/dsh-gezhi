@@ -11,6 +11,7 @@ import {
   findEvidenceMessage,
   nextReviewCounter,
   parseUserReview,
+  reviewBatch,
   selectReviewWindow,
   userReviewConfig,
 } from '../src/userReview.js'
@@ -18,7 +19,7 @@ import { createUserReview } from '../src/wire/userReview.js'
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
-test('userReview: 窗口只取最近的可读 user/assistant 消息', () => {
+test('userReview: 窗口只按可读用户消息计数，不取普通助手输出', () => {
   const events = [
     { kind: 'message', role: 'user', text: '第一条', at: '2026-12-19T10:00:00.000Z', id: 'a' },
     { kind: 'message', role: 'assistant', text: '好的', at: '2026-12-19T10:00:01.000Z', id: 'b' },
@@ -30,13 +31,77 @@ test('userReview: 窗口只取最近的可读 user/assistant 消息', () => {
     { kind: 'message', role: 'user', text: '周末喜欢爬山', at: '2026-12-19T10:00:07.000Z', id: 'h' },
   ]
   const window = selectReviewWindow(events, { recentMessages: 4 })
-  assert.deepEqual(window.map((item) => item.text), ['好的', '我晚上写代码', '收到', '周末喜欢爬山'])
-  assert.deepEqual(window.map((item) => item.role), ['assistant', 'user', 'assistant', 'user'])
+  assert.deepEqual(window.map((item) => item.text), ['第一条', '我晚上写代码', '周末喜欢爬山'])
+  assert.deepEqual(window.map((item) => item.role), ['user', 'user', 'user'])
 
   // 空白差异不算差异；助手转述不算用户原话
   assert.equal(findEvidenceMessage('晚上写 代码', window)?.id, 'e')
   assert.equal(findEvidenceMessage('我晚上写代码', [{ role: 'assistant', text: '我晚上写代码' }]), null)
   assert.equal(findEvidenceMessage('', window), null)
+})
+
+test('userReview: 20 条用户消息为一批，跨会话不串上下文，增量保留积压而手动取最近', () => {
+  const msg = (id, role, text, session = 'a') => ({ kind: 'message', id, role, text, session })
+  const events = [msg('start', 'user', '旧消息'), msg('ctx', 'assistant', '方案'.repeat(100)),
+    msg('other', 'assistant', '其他会话', 'b'), msg('yes', 'user', '就按第二个方案做')]
+  for (let n = 0; n < 25; n++) events.push(msg(`u${n}`, 'user', `用户发言${n}`), msg(`a${n}`, 'assistant', '长输出'))
+  const batch = reviewBatch(events, {}, { id: 'start', turns: 26 })
+  assert.equal(batch.pending, 26)
+  assert.equal(batch.rest, 6)
+  assert.equal(batch.window[0].id, 'ctx')
+  assert.equal(batch.window[0].text.length, 120)
+  assert.equal(batch.window.length, 21)
+  const progress = batch.progress(batch.window)
+  assert.equal(progress.lastId, 'u8')
+  assert.equal(batch.window.at(-1).id, 'u24')
+  const rest = reviewBatch(events, {}, { id: progress.lastId, turns: 6, done: progress.done })
+  assert.deepEqual(rest.window.filter(m => m.role === 'user').map(m => m.id), ['u9', 'u10', 'u11', 'u12', 'u13', 'u14'])
+  assert.equal(selectReviewWindow(events)[0].id, 'u5')
+  assert.equal(findEvidenceMessage('方案方案', batch.window), null)
+  assert.equal(reviewBatch([...events, msg('filtered', 'user', '[已过滤]')], {}, { turns: 1 }).pending, 0)
+})
+
+test('userReview: 手动最新窗口不吞历史，自动兼顾高价值和最新原话，关闭后不接收旧结果', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'persona-review-cursor-'))
+  const state = { stats: { userTurns: 0 }, observations: {} }
+  const events = []
+  const cfg = { userReview: { everyTurns: 20 } }
+  const recorded = []
+  let reply = '{"observations":[]}'
+  let close = () => {}
+  const llm = { async *stream() { close(); yield { type: 'text-delta', text: reply } } }
+  const ctx = { get: k => k === 'llm' ? llm : { currentSelection: () => ({ provider: 'fake', model: 'fake' }) } }
+  const review = createUserReview(ctx, { cfg, dataDir: dir, log: {}, refresh: () => ({ state, scan: { events } }), record: e => recorded.push(e) })
+  t.after(() => { review.dispose(); rmSync(dir, { recursive: true, force: true }) })
+  const add = i => events.push({ id: `u${i}`, kind: 'message', role: 'user', text: i === 23 ? '我习惯晚上写代码' : `普通对话${i}`, at: new Date().toISOString() })
+  add(0)
+  review.onTurnEnd()
+  for (let i = 1; i <= 60; i++) add(i)
+  state.stats.userTurns = 60
+  const batch = reviewBatch(events, {}, { id: 'u0' })
+  assert.ok(batch.window.some(m => m.id === 'u23'))
+  assert.equal(batch.window.at(-1).id, 'u60')
+  await review.run({ manual: true })
+  assert.equal(review.status().pending, 40)
+  assert.equal(review.status().oldestAt, events[1].at)
+  reply = 'broken'
+  assert.equal((await review.run()).code, 'invalid-json')
+  assert.equal(review.status().pending, 40)
+  reply = '{"observations":[{"key":"作息","value":"晚上写代码","evidence":"我习惯晚上写代码"}]}'
+  close = () => { cfg.userReview.enabled = false }
+  assert.equal((await review.run()).code, 'cancelled')
+  assert.equal(review.status().pending, 40)
+  close = () => review.dispose()
+  assert.equal((await review.run({ manual: true })).code, 'cancelled')
+  assert.equal(recorded.length, 0)
+})
+
+test('userReview: 60 条观察软阈值优先复查低置信度，不增加模型参考条数', () => {
+  const observations = Array.from({ length: 60 }, (_, i) => ({ key: `标签${i}`, value: '记录', confidence: i === 59 ? 0.4 : 0.8 }))
+  const prompt = buildUserReviewPrompt({ state: { observations }, events: [{ kind: 'message', role: 'user', text: '我习惯早起' }] })
+  assert.match(prompt.user, /标签59/)
+  assert.equal(prompt.user.match(/标签\d+/g).length, 30)
+  assert.match(prompt.system, /优先复查/)
 })
 
 test('userReview: prompt 带已有观察、最近对话与严格 JSON 要求', () => {
@@ -150,6 +215,7 @@ test('userReview: 自动门槛看开关、每日上限和是否有新用户回�
   const nowMs = new Date(2026, 11, 19, 12, 0, 0).getTime()
   const today = dayKey(nowMs)
   const options = { enabled: true, everyTurns: 20, idleMinutes: 10, maxPerDay: 2 }
+  assert.equal(autoReviewGate({ day: today, count: 0, lastTurn: 10 }, { userTurns: 11, nowMs, options: { ...options, maxPerDay: 0 } }).reason, 'daily-limit')
   assert.deepEqual(
     autoReviewGate({ day: today, count: 0, lastTurn: 10 }, { userTurns: 11, nowMs, options }),
     { ok: true, count: 0, sinceTurns: 1 },
@@ -380,6 +446,45 @@ test('userReview: 模型失败不写观察也不写计数', async (t) => {
   assert.equal(result.code, 'model-error')
   assert.equal(recorded.length, 0)
   assert.equal(existsSync(join(dir, 'runtime', 'user-review.json')), false)
+})
+
+test('userReview: 空闲至少五条新增有效消息，状态无正文，可取消；前后清理合计不超过三条', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'persona-review-idle-'))
+  const state = { stats: { userTurns: 0 }, observations: {} }
+  const events = []
+  const add = text => events.push({ kind: 'message', role: 'user', id: String(++state.stats.userTurns), text })
+  const transcript = []
+  const llm = { async *stream(opts) {
+    transcript.push(opts.messages[0].content[0].text)
+    yield { type: 'text-delta', text: '{"observations":[{"key":"作息","value":"晚上写代码","evidence":"我晚上写代码"}]}' }
+  } }
+  const ctx = { get: key => key === 'llm' ? llm : { currentSelection: () => ({ provider: 'fake', model: 'fake' }) } }
+  const review = createUserReview(ctx, { cfg: { userReview: { pruneMaxPerRun: 10 } }, dataDir: dir, log: {},
+    refresh: () => ({ state, scan: { events } }), record: draft => {
+      if (draft.kind === 'observation-drop') delete state.observations[draft.key]
+      else state.observations[draft.key] = draft
+    } })
+  t.after(() => { review.dispose(); rmSync(dir, { recursive: true, force: true }) })
+  add('旧发言不应出现')
+  review.onTurnEnd()
+  for (let i = 0; i < 4; i++) add('我晚上写代码')
+  add('[已过滤]')
+  review.onTurnEnd()
+  assert.equal(review.status().pending, 4)
+  assert.equal((await review.run({ trigger: 'idle' })).code, 'insufficient-messages')
+  assert.equal(transcript.length, 0)
+  add('我晚上写代码')
+  review.onTurnEnd()
+  assert.deepEqual(review.status(), { pending: 5, reason: '等待空闲', lastAt: null, oldestAt: null })
+  review.cancelIdle()
+  assert.notEqual(review.status().reason, '等待空闲')
+  for (let i = 0; i < 8; i++) state.observations[i] = { key: String(i), value: '重复记录', confidence: 0.2 }
+  const result = await review.run({ trigger: 'idle' })
+  assert.equal(result.pruned, 3)
+  assert.equal(result.added, 1)
+  assert.doesNotMatch(transcript[0], /旧发言不应出现/)
+  assert.equal(review.status().pending, 0)
+  assert.ok(review.status().lastAt)
 })
 
 test('userReview: 整理时自动去重并清掉过期的低置信度观察，较确定的不动', async (t) => {

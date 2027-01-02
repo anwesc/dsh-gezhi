@@ -16,7 +16,7 @@ import { ActivityTracker, ProactiveNudge } from '../proactive.js'
 export function registerAgentHooks(ctx, deps) {
   const {
     cfg, log, worklogBuffer, episodeBuffer, flushWorklog, writeEpisode, getConsolidation, getUserReview, getGrowthReview,
-    refresh, record, sessionGate, sessionCwd, setTracker,
+    refresh, record, sessionGate, sessionCwd, setTracker, claimDaily,
   } = deps
   const hookedAgents = new WeakSet()
   // 跨插件实例的挂载记录：热重载时新实例先解掉旧监听/旧定时器，再挂自己的一份
@@ -137,6 +137,7 @@ export function registerAgentHooks(ctx, deps) {
         agent.ctx.effect(() => {
           const nudge = new ProactiveNudge(agent, {
             readConfig: () => cfg.proactive,
+            claimDaily,
             getState: () => refresh().state,
             getMemory: () => cfg.memory,
             workspace: sessionCwd(agent) ?? null,

@@ -31,6 +31,7 @@ import { createGrowthReview } from './src/wire/growthReview.js'
 import { registerCommands } from './src/wire/commands.js'
 import { registerSettingsApis } from './src/wire/settingsApi.js'
 import { createConsolidation } from './src/wire/consolidate.js'
+import { createUsageLedger } from './src/wire/usageLedger.js'
 import { createPersistence, createVectorSync } from './src/wire/persist.js'
 import { createSessionIndex } from './src/wire/sessionIndex.js'
 import { registerPromptContexts } from './src/wire/prompt.js'
@@ -174,9 +175,12 @@ export function apply(ctx, inlineConfig = {}) {
   settleBond()
 
   // ── 用户模型整理：每 N 轮 / 空闲 M 分钟后，从最近对话里抽有原话的观察（见 src/wire/userReview.js）──
-  const userReview = createUserReview(ctx, { cfg, dataDir, refresh, record, log })
+  let consolidation
+  const ledger = createUsageLedger({ cfg, dataDir, log, maintenanceDue: () => consolidation?.maintenanceDue?.() ?? [] })
+  consolidation = createConsolidation(ctx, { cfg, dataDir, refresh, record, log, ledger })
+  const userReview = createUserReview(ctx, { cfg, dataDir, refresh, record, log, ledger })
   // ── 性格成长整理：每 N 轮 / 空闲 M 分钟后，从最近对话里找有原话证据的长期倾向（见 src/wire/growthReview.js）──
-  const growthReview = createGrowthReview(ctx, { cfg, dataDir, refresh, record, log })
+  const growthReview = createGrowthReview(ctx, { cfg, dataDir, refresh, record, log, ledger })
 
   // ── 对话索引（见 src/wire/sessionIndex.js）──────────────────────────
   const { recallFor, flushWorklog, recordMessage, writeEpisode } = createSessionIndex({
@@ -193,6 +197,7 @@ export function apply(ctx, inlineConfig = {}) {
 
   // ── 主动开口 / 回合收口（见 src/wire/agentHooks.js）──────────────────────
   registerAgentHooks(ctx, {
+    claimDaily: ledger.claimProactive,
     cfg, log, worklogBuffer, episodeBuffer, flushWorklog, writeEpisode,
     getConsolidation: () => consolidation, getUserReview: () => userReview, getGrowthReview: () => growthReview,
     refresh, record, sessionGate, sessionCwd,
@@ -205,6 +210,12 @@ export function apply(ctx, inlineConfig = {}) {
   // ── 设置页与客户端 API（见 src/wire/settingsApi.js）──────────────────
   registerSettingsApis({
     ctx, cfg, inlineConfig, getCurrent, deviceId, dataDir,
+    usage: () => {
+      const usage = ledger.snapshot()
+      if (!usage) return null
+      usage.status = { userReview: userReview.status(), growthReview: growthReview.status(), ...consolidation.status() }
+      return usage
+    },
     sessionGate, findAgent, refresh, record, log, projectId,
     reviewUserModel: () => userReview.run({ manual: true, trigger: 'manual' }),
     organizeMemory: (target) => consolidation.organizeScope(target),
@@ -214,10 +225,11 @@ export function apply(ctx, inlineConfig = {}) {
   })
 
   // ── 对话 → 心情（见 src/wire/conversation.js）──────────────────────────
-  registerConversation({ ctx, refresh, record, recordMessage, recallContext, noteCue, maybeNudge, settleBond, log })
-
-  // ── 自动巩固（basis / distill / defrag，见 src/wire/consolidate.js）──
-  const consolidation = createConsolidation(ctx, { cfg, dataDir, refresh, record, log })
+  registerConversation({ ctx, refresh, record, recordMessage, recallContext, noteCue, maybeNudge, settleBond, log,
+    cancelIdle() {
+      for (const task of [userReview, growthReview, consolidation]) task.cancelIdle()
+    },
+  })
 
   // ── 工具（见 src/wire/toolsWire.js）──────────────────────────────────
   const toolFactory = defineToolOverride ?? hostDefineTool ?? localDefineTool

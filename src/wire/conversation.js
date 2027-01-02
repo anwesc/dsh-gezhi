@@ -58,7 +58,7 @@ export function textOf(content) {
  *   log: any,
  * }} deps
  */
-export function registerConversation({ ctx, refresh, record, recordMessage, recallContext, noteCue, maybeNudge, settleBond, log }) {
+export function registerConversation({ ctx, refresh, record, recordMessage, recallContext, noteCue, maybeNudge, settleBond, cancelIdle, log }) {
   // 裂痕的缓和走对话本身：用户道歉/示好、或自己道歉，都会自动记一条 mend 事件，
   // 把热度一点点浇灭。不需要谁去点"修复"按钮，但也不会凭空自己好。
   function mendFrom(text, role) {
@@ -82,6 +82,7 @@ export function registerConversation({ ctx, refresh, record, recordMessage, reca
       if (event?.type !== 'user/message') return
       const data = event.data ?? {}
       if (data.source?.kind !== 'user') return
+      cancelIdle?.()
       const text = textOf(data.content)
       if (!text) return
       // 先取上一轮时间，再记录消息：否则记录本身会刷新 lastEventAt，把"隔了多久"的信号抹掉

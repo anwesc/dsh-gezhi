@@ -164,7 +164,13 @@ export async function readBackgroundModelState(ctx) {
       if (rows.length) providers.push({ id, name: String(provider?.name ?? id), models: rows })
     }
   }
-  const efforts = await previewEfforts(ctx, choice, catalog, defaultRoute)
+  const effortByChoice = {
+    primary: await previewEfforts(ctx, { model: 'primary' }, catalog, defaultRoute),
+    auxiliary: await previewEfforts(ctx, { model: 'auxiliary' }, catalog, defaultRoute),
+  }
+  const efforts = typeof choice.model === 'string'
+    ? effortByChoice[choice.model]
+    : await previewEfforts(ctx, choice, catalog, defaultRoute)
   return {
     ok: true,
     available: choice.editable,
@@ -175,6 +181,7 @@ export async function readBackgroundModelState(ctx) {
     taskId: choice.taskId,
     primary: defaultRoute,
     providers,
+    effortByChoice,
     efforts,
     defaults: { model: 'primary', effort: 'lowest' },
   }

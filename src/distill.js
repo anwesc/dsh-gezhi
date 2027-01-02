@@ -11,13 +11,13 @@ export const DISTILL = {
   /** 关着的话，只在对话里手动整理 */
   enabled: true,
   /** 回合结束后多久没动静才动手（分钟） */
-  idleMinutes: 5,
+  idleMinutes: 30,
   /** 少于这么多条就不值得跑一次模型 */
   minCandidates: 3,
   /** 一次最多压几条 */
   maxPerRun: 10,
   /** 一天最多几次 */
-  maxPerDay: 2,
+  maxPerDay: 1,
   /** 至少放了这么多天 */
   minAgeDays: 7,
   /** 强度低于这个才算"冷" */
@@ -88,7 +88,7 @@ export function pickCandidates(state, nowMs = Date.now(), options = {}) {
   const only = parseTargetScope(options.scope, options.workspace)
   let picked
   if (only) {
-    picked = groups.find((group) => group.scopeKey === only.key)?.list ?? []
+    picked = groups.filter(group => group.scopeKey === only.key).sort((a, b) => b.list.length - a.list.length)[0]?.list ?? []
   } else {
     groups.sort((a, b) => b.list.length - a.list.length || a.list[0].anchor - b.list[0].anchor)
     picked = groups[0]?.list ?? []

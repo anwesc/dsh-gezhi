@@ -26,6 +26,7 @@ import {
   writeConfigFile,
 } from '../src/settings.js'
 import { SessionGate } from '../src/sessions.js'
+import { DEFAULT_CONFIG, mergeConfig } from '../src/config.js'
 import { createStateCore } from '../src/wire/state.js'
 import { registerSettingsApis } from '../src/wire/settingsApi.js'
 import { buildInjection } from '../src/prompt.js'
@@ -97,6 +98,46 @@ function hostWithServer(deps) {
   installSettingsApi(ctx, deps)
   return hosted
 }
+
+test('后台预算：上限为整数、零可保存、设置热更新后返回最新用量，统计失败不阻断配置', async () => {
+  const limits = { background: 100, userReview: 50, growthReview: 10, distill: 10, basis: 100, proactive: 100 }
+  const patch = value => Object.fromEntries(Object.keys(limits).map(k => [k, { maxPerDay: value }]))
+  assert.deepEqual(Object.keys(limits).map(k => DEFAULT_CONFIG[k].maxPerDay), [4, 2, 1, 1, 1, 2])
+  assert.equal(DEFAULT_CONFIG.background.enabled, true)
+  assert.deepEqual(sanitizePatch(patch(-1)).patch, patch(0))
+  assert.equal(sanitizePatch(patch(0.5)).ok, false)
+  const capped = sanitizePatch(patch(999)).patch
+  for (const [key, max] of Object.entries(limits)) {
+    assert.equal(capped[key].maxPerDay, max)
+    assert.ok(!restartKeys().includes(`${key}.maxPerDay`))
+  }
+  let cfg = DEFAULT_CONFIG
+  let written
+  let broken = false
+  const { route } = hostWithServer({
+    getConfig: () => cfg, getDefaults: () => DEFAULT_CONFIG,
+    save: value => { written = value }, reload: () => { cfg = mergeConfig(cfg, written) },
+    usage() {
+      if (broken) throw new Error('账本不可用')
+      return { limit: cfg.background.maxPerDay, enabled: cfg.background.enabled }
+    },
+  })
+  const call = async body => {
+    const res = fakeResponse()
+    await route.handler(fakeRequest({ method: body ? 'POST' : 'GET', body }), res)
+    assert.equal(res.status, 200)
+    return res.json()
+  }
+  assert.deepEqual((await call()).usage, { limit: 4, enabled: true })
+  const values = patch(0)
+  values.background.enabled = false
+  const result = await call(values)
+  assert.deepEqual(result.usage, { limit: 0, enabled: false })
+  for (const key of Object.keys(limits)) assert.equal(result.config[key].maxPerDay, 0)
+  broken = true
+  assert.equal((await call()).usage, null)
+  assert.equal((await call({ background: { enabled: true } })).config.background.enabled, true)
+})
 
 test('settings: 仅已出生的人格可改名，日志重放与新提示词一致', async (t) => {
   const dataDir = mkdtempSync(join(tmpdir(), 'personality-rename-'))

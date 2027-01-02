@@ -17,15 +17,17 @@ import { dayKey } from './distill.js'
 export const USER_REVIEW = Object.freeze({
   enabled: true,
   everyTurns: 20,
-  idleMinutes: 10,
+  idleMinutes: 30,
   maxPerRun: 3,
   maxPerDay: 2,
-  recentMessages: 16,
+  recentMessages: 20,
+  idleMinUsers: 5,
+  reviewThreshold: 60,
   confidence: 0.45,
   promotedConfidence: 0.7,
   maxValueChars: 120,
   maxEvidenceChars: 200,
-  messageMaxChars: 800,
+  messageMaxChars: 400,
   existingMax: 30,
   /** 整理后顺手清理重复 / 过期低置信度观察 */
   pruneEnabled: true,
@@ -49,7 +51,7 @@ export function userReviewConfig(raw) {
     everyTurns: boundedInt(input.everyTurns, USER_REVIEW.everyTurns, 0, 500),
     idleMinutes: boundedInt(input.idleMinutes, USER_REVIEW.idleMinutes, 0, 1440),
     maxPerRun: boundedInt(input.maxPerRun, USER_REVIEW.maxPerRun, 1, 10),
-    maxPerDay: boundedInt(input.maxPerDay, USER_REVIEW.maxPerDay, 1, 50),
+    maxPerDay: boundedInt(input.maxPerDay, USER_REVIEW.maxPerDay, 0, 50),
     recentMessages: boundedInt(input.recentMessages, USER_REVIEW.recentMessages, 2, 60),
     confidence: USER_REVIEW.confidence,
     promotedConfidence: USER_REVIEW.promotedConfidence,
@@ -59,7 +61,7 @@ export function userReviewConfig(raw) {
     existingMax: USER_REVIEW.existingMax,
     pruneEnabled: input.pruneEnabled !== false,
     pruneStaleDays: boundedInt(input.pruneStaleDays, USER_REVIEW.pruneStaleDays, 0, 3650),
-    pruneMaxPerRun: boundedInt(input.pruneMaxPerRun, USER_REVIEW.pruneMaxPerRun, 1, 10),
+    pruneMaxPerRun: boundedInt(input.pruneMaxPerRun, USER_REVIEW.pruneMaxPerRun, 1, USER_REVIEW.pruneMaxPerRun),
   }
 }
 
@@ -77,18 +79,76 @@ function clipValue(value, max) {
   return clip(value, max)
 }
 
-/** 最近若干条可读对话（只挑 user/assistant 的正常消息，过滤敏感占位）。 */
-export function selectReviewWindow(events, options = {}) {
+/** 只计用户消息；短指代回复可带前一条同会话的简短上下文，不挤占用户名额。 */
+export function reviewBatch(events, options = {}, cursor = null) {
   const cfg = userReviewConfig(options)
-  const list = []
-  for (const event of Array.isArray(events) ? events : []) {
-    if (event?.kind !== 'message') continue
-    if (event.role !== 'user' && event.role !== 'assistant') continue
-    const text = String(event.text ?? '')
-    if (!text.trim() || text.trim().startsWith('[已过滤')) continue
-    list.push({ id: event.id, role: event.role, text, at: event.at, session: event.session ?? null })
+  const list = Array.isArray(events) ? events : []
+  const after = cursor?.id ? list.findLastIndex(e => e?.kind === 'message' && e.id === cursor.id) : -1
+  // 旧游标没有消息 ID；按新增回合数限制回溯范围，过滤占位也算一个回合。
+  const users = []
+  const done = new Set(Array.isArray(cursor?.done) ? cursor.done : [])
+  let remaining = after >= 0 ? Infinity : (cursor?.turns ?? Infinity)
+  for (let i = list.length - 1; i > after && remaining > 0; --i) {
+    const e = list[i]
+    if (e?.kind !== 'message' || e.role !== 'user') continue
+    --remaining
+    if (cursor?.at && after < 0 && Date.parse(e.at) < Math.floor(Date.parse(cursor.at) / 1000) * 1000) break
+    const text = String(e.text ?? '').trim()
+    if (!text || text.startsWith('[已过滤')) continue
+    users.push(i)
+    if (!cursor && users.length === cfg.recentMessages) break
   }
-  return list.slice(-Math.max(1, cfg.recentMessages))
+  users.reverse()
+  const queue = users.filter(i => !done.has(list[i].id))
+  const limit = cfg.recentMessages
+  const picked = new Set()
+  if (cursor && queue.length > limit && limit > 1) {
+    // 最新、最旧和高价值三路取样；缺额按最旧优先补足。只记录越过缺口的消息 ID。
+    for (const i of queue.slice(-Math.floor(limit / 2))) picked.add(i)
+    for (const i of queue.slice(0, Math.max(1, Math.floor(limit * 0.3)))) picked.add(i)
+    for (let n = queue.length - 1; n >= 0 && picked.size < limit; n--) {
+      const i = queue[n]
+      if (/习惯|偏好|喜欢|以后|不要再|记住|约定|不是.+而是|纠正|请一直|always|prefer|never/i.test(list[i].text)) picked.add(i)
+    }
+  }
+  for (const i of queue) {
+    if (picked.size >= limit) break
+    picked.add(i)
+  }
+  const selected = [...picked].sort((a, b) => a - b)
+  const window = []
+  for (const i of selected) {
+    const e = list[i]
+    const text = String(e.text).trim()
+    if (e.session && text.length <= 36 && /^(?:可以|好的?|行|是的?|就按|按[照这那第]|用[这那第]|选|第|同意|继续|对[，。！]|没错|不要|改成|那个|这个|照[这那]|确认|没问题|[a-d1-9](?:$|[，。 ]))/i.test(text)) {
+      for (let j = i - 1; j >= 0; --j) {
+        const prev = list[j]
+        if (prev?.kind !== 'message' || prev.session !== e.session) continue
+        const context = clip(prev.text, 120)
+        if (prev.role === 'assistant' && context && !context.startsWith('[已过滤')) {
+          window.push({ id: prev.id, role: 'assistant', text: context, at: prev.at, session: e.session })
+        }
+        break
+      }
+    }
+    window.push({ id: e.id, role: 'user', text, at: e.at, session: e.session ?? null })
+  }
+  const oldest = Date.parse(list[queue[0]]?.at)
+  return { window, pending: queue.length, rest: queue.length - selected.length,
+    oldestAt: Number.isFinite(oldest) ? new Date(oldest).toISOString() : null,
+    progress: processed => {
+      const ids = new Set(processed.filter(m => m.role === 'user' && m.id).map(m => m.id))
+      const remaining = queue.filter(i => !(processed === window ? picked.has(i) : ids.has(list[i].id)))
+      const gap = remaining[0] ?? list.length
+      const prefix = users.findLast(i => i < gap)
+      return { lastId: list[prefix]?.id ?? cursor?.id ?? null,
+        done: users.filter(i => i > gap && (done.has(list[i].id) || ids.has(list[i].id))).map(i => list[i].id),
+        rest: remaining.length, span: list.slice(gap).filter(e => e?.kind === 'message' && e.role === 'user').length }
+    } }
+}
+
+export function selectReviewWindow(events, options = {}) {
+  return reviewBatch(events, options).window
 }
 
 /** evidence 只认用户自己说过的原话（空白差异不算差异），助手转述不算。 */
@@ -102,12 +162,17 @@ export function findEvidenceMessage(evidence, window) {
   return null
 }
 
-export function buildUserReviewPrompt({ state, events = [], nowMs = Date.now(), options = {} } = {}) {
+export function buildUserReviewPrompt({ state, events = [], nowMs = Date.now(), options = {}, batch } = {}) {
   const cfg = userReviewConfig(options)
-  const window = selectReviewWindow(events, cfg)
+  const window = batch?.window ?? selectReviewWindow(events, cfg)
   if (!window.some((message) => message.role === 'user')) return null
 
-  const existing = observationList(state).slice(0, cfg.existingMax)
+  const observations = observationList(state)
+  // 软阈值只改变复查顺序，不因超量删除或额外调用模型。
+  if (observations.length >= USER_REVIEW.reviewThreshold) {
+    observations.sort((a, b) => Number(isConfidentObservation(a)) - Number(isConfidentObservation(b)))
+  }
+  const existing = observations.slice(0, cfg.existingMax)
   const existingText = existing.length
     ? existing.map((item) => `- ${item.key}：${item.value}（置信度 ${Math.round((item.confidence ?? 0) * 100)}%）`).join('\n')
     : '（还没有观察）'
@@ -125,7 +190,9 @@ export function buildUserReviewPrompt({ state, events = [], nowMs = Date.now(), 
     'evidence 必须是上面「用户」消息里逐字出现的一段原话（至少 4 个字），不能改写、不能拼接不同消息、不能用助手的转述。',
     '',
     '已有的观察如果已经比较确定（置信度 ≥ 50%），不要再提；如果还不太确定（低于 50%），且这次有新的、不重复的用户原话再次支持它，可以用同一个 key 再提一次，让它升级。',
-    '一次最多提 3 条；没有值得记的就返回空数组。宁缺毋滥。',
+    ...(observations.length >= USER_REVIEW.reviewThreshold ? ['优先复查已有的低置信度观察，避免为相同偏好新建标签。'] : []),
+    '助手消息只用于理解同会话的短回复，不能从简短同意推断长期偏好。',
+    `一次最多提 ${cfg.maxPerRun} 条；没有值得记的就返回空数组。宁缺毋滥。`,
     '',
     '只输出一个 JSON 对象，不要解释、不要 Markdown 代码围栏，格式严格如下：',
     '{"observations":[{"key":"作息","value":"通常下午才起床","evidence":"用户说的至少四个字原话"}]}',

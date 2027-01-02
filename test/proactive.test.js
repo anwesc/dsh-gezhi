@@ -14,17 +14,19 @@ import {
   pickRecallPage,
 } from '../src/proactive.js'
 import { DEFAULT_CONFIG } from '../src/config.js'
+import { createUsageLedger } from '../src/wire/usageLedger.js'
 
 const at = (iso) => new Date(iso)
 const NOW = at('2026-11-10T12:00:00+08:00').getTime()
 
-test('主动开口默认值：60–120 分钟、会话结束后安静 10 分钟、重提间隔 7 天、不限次数、09:00–23:00', () => {
+test('主动开口默认值：60–120 分钟、会话结束后安静 10 分钟、重提间隔 7 天、每日 2 次、09:00–23:00', () => {
   const value = DEFAULT_CONFIG.proactive
   assert.equal(value.minMinutes, 60)
   assert.equal(value.maxMinutes, 120)
   assert.equal(value.quietMinutes, 10)
   assert.equal(value.rementionDays, 7)
   assert.equal(value.maxPerSession, 0)
+  assert.equal(value.maxPerDay, 2)
   assert.equal(value.timeWindow, '09:00-23:00')
   assert.equal(PROACTIVE.timeWindow, value.timeWindow)
 })
@@ -139,6 +141,25 @@ function nudgeFor(agent, extra = {}) {
   })
   return { nudge, calls }
 }
+
+test('主动开口：本机跨会话、重启共享每日次数，0 不限，跨日重置，不占后台额度', t => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'gezhi-daily-'))
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }))
+  let clock = NOW
+  const open = () => createUsageLedger({ dataDir, now: () => clock })
+  assert.equal(open().claimProactive(2, () => ({ ok: false })).ok, false)
+  function run(maxPerDay = 2) {
+    const { agent, sent } = fakeAgent()
+    const { nudge } = nudgeFor(agent, { now: () => clock, claimDaily: open().claimProactive, config: { maxPerDay } })
+    nudge.nextAt = clock
+    nudge.onTurnStopped()
+    return sent.length
+  }
+  assert.deepEqual([run(), run(), run(), run(0)], [1, 1, 0, 1])
+  assert.equal(open().snapshot().trend.at(-1).auto, 0)
+  clock += 86400000
+  assert.equal(run(), 1)
+})
 
 test('ProactiveNudge：第一个空闲点只校准节奏，不立刻开口', () => {
   const { agent, sent } = fakeAgent()

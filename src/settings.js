@@ -44,12 +44,16 @@ export const EDITABLE = {
   'prompt.maxChars': { type: 'number', min: 200, max: 8000 },
   'prompt.userMaxChars': { type: 'number', min: 0, max: 4000 },
   'prompt.custom': { type: 'string', maxLength: 500 },
+  'background.enabled': { type: 'boolean' },
+  'background.maxPerDay': { type: 'number', min: 0, max: 100, integer: true },
   'userReview.enabled': { type: 'boolean' },
+  'userReview.maxPerDay': { type: 'number', min: 0, max: 50, integer: true },
   'userReview.everyTurns': { type: 'number', min: 0, max: 500 },
   'userReview.idleMinutes': { type: 'number', min: 0, max: 1440 },
   'userReview.pruneEnabled': { type: 'boolean' },
   'userReview.pruneStaleDays': { type: 'number', min: 0, max: 3650 },
   'growthReview.enabled': { type: 'boolean' },
+  'growthReview.maxPerDay': { type: 'number', min: 0, max: 10, integer: true },
   'growthReview.everyTurns': { type: 'number', min: 0, max: 500 },
   'growthReview.idleMinutes': { type: 'number', min: 0, max: 1440 },
   'memory.halfLifeDays': { type: 'number', min: 1, max: 365 },
@@ -84,6 +88,7 @@ export const EDITABLE = {
   'proactive.maxMinutes': { type: 'number', min: 0, max: 1440 },
   'proactive.quietMinutes': { type: 'number', min: 0, max: 1440 },
   'proactive.maxPerSession': { type: 'number', min: 0, max: 50 },
+  'proactive.maxPerDay': { type: 'number', min: 0, max: 100, integer: true },
   'proactive.timeWindow': {
     type: 'string',
     maxLength: 200,
@@ -105,8 +110,9 @@ export const EDITABLE = {
   'distill.idleMinutes': { type: 'number', min: 1, max: 240 },
   // distill.minCandidates / maxPerRun 是内部参数：配置文件能写，设置页不给，避免把巩固调乱
 
-  'distill.maxPerDay': { type: 'number', min: 0, max: 10 },
+  'distill.maxPerDay': { type: 'number', min: 0, max: 10, integer: true },
   'basis.enabled': { type: 'boolean', restart: true },
+  'basis.maxPerDay': { type: 'number', min: 0, max: 100, integer: true },
   'basis.checkMinutes': { type: 'number', min: 0, max: 1440 },
   'basis.maxReviews': { type: 'number', min: 0, max: 5 },
 }
@@ -205,6 +211,7 @@ export function sanitizePatch(patch) {
     }
     const value = Number(raw)
     if (!Number.isFinite(value)) return { ok: false, error: `${key} 需要数字` }
+    if (rule.integer && !Number.isInteger(value)) return { ok: false, error: `${key} 需要整数` }
     writePath(nested, key, Math.min(rule.max, Math.max(rule.min, value)))
   }
   return { ok: true, patch: nested }
@@ -350,7 +357,7 @@ export function configSnapshot({ file, config, defaults, status = {}, overridden
  */
 export function installSettingsApi(
   ctx,
-  { file, save, onSaved, getConfig, getDefaults, reload, status, overridden, preview, rename, log } = {},
+  { file, save, onSaved, getConfig, getDefaults, reload, status, overridden, preview, usage, rename, log } = {},
 ) {
   if (typeof ctx?.inject !== 'function') return false
   const currentFile = () => (typeof file === 'function' ? file() : file)
@@ -366,7 +373,14 @@ export function installSettingsApi(
         log?.warn?.(`[personality] 生成提示词预览失败：${error.message}`)
       }
     }
+    let usageValue = null
+    try {
+      usageValue = usage?.() ?? null
+    } catch (error) {
+      log?.warn?.(`[personality] 读取后台用量失败：${error?.message ?? error}`)
+    }
     const base = {
+      usage: usageValue,
       restartBaseline,
       ...configSnapshot({
       file: currentFile(),

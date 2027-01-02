@@ -64,6 +64,7 @@ export function createSessionIndex({ cfg, record, refresh, getCurrent, vectors, 
     try {
       record({
         kind: 'worklog-append',
+        worklogVersion: 2,
         path,
         title: `${day.slice(5)} · ${name}`,
         append: segment,

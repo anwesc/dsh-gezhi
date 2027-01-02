@@ -14,6 +14,33 @@ const path = 'worklog/2026-12-19/dsh-personality'
 const limits = { maxContentChars: 2400, keepChars: 1800 }
 const pageMeta = { path, title: '12-19 · dsh-personality', tags: ['工作记录'], salience: 3 }
 
+test('worklog-append v2：跨设备分段保留早期摘要和最近详情，旧事件维持原裁剪行为', () => {
+  const limits = { maxContentChars: 220, keepChars: 118 }
+  const events = Array.from({ length: 90 }, (_, i) => makeEvent('worklog-append', i % 2 ? 'a' : 'b', {
+    ...pageMeta, worklogVersion: 2, append: `- 08:00 改 module-${i}.js；跑 npm test`, limits,
+  }, at(i)))
+  const before = JSON.stringify(events)
+  const content = fold(events).state.pages[path].content
+  assert.ok(content.length <= limits.maxContentChars)
+  assert.match(content, /^早期摘要：08:00 改 module-0\.js/)
+  assert.equal(content.match(/中期摘要：/g)?.length, 1)
+  assert.ok(content.endsWith(events.at(-1).append))
+  assert.equal(fold(events).state.pages[path].content, content)
+  assert.equal(JSON.stringify(events), before)
+  assert.match(fold(events.map(e => ({ ...e, worklogVersion: undefined }))).state.pages[path].content, /^…\n/)
+})
+
+test('工作记录 v2：极小上限和超长单行均不越界，新旧交接不改变短记录', () => {
+  assert.equal(mergeWorklog('…\n旧页', '新记录', limits, 2), '…\n旧页\n新记录')
+  for (const maxContentChars of [1, 9, 20, 36, 85, 200, 2400]) {
+    let text = '…\n- 08:00 旧页'
+    for (const line of ['长'.repeat(3000), ...Array(60).fill('- 09:00 改 a.js')]) {
+      text = mergeWorklog(text, line, { maxContentChars, keepChars: maxContentChars }, 2)
+      assert.ok(text.length <= maxContentChars)
+    }
+  }
+})
+
 test('worklog-append：增量与旧 page 整页重放得到同一页，跨设备追加都保留', () => {
   const appends = [
     makeEvent(

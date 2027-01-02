@@ -778,15 +778,16 @@ test('client: 提示词预览展开后按人格块组成逐块显示字数与裁
 })
 
 test('client: 信息卡各归其位：概览只读，用户模型卡与记忆健康卡回到各自页签', () => {
-  const { GroupCards, BackgroundModelCard, PromptPreviewCard, UserModelCard, GraphCard, HealthCard, TraitsCard, groupOrder, cardsGoFirst } = loadClient().__test
+  const { GroupCards, BackgroundModelCard, UsageCard, PromptPreviewCard, UserModelCard, GraphCard, HealthCard, TraitsCard, groupOrder, cardsGoFirst } = loadClient().__test
 
   const overview = GroupCards({ groupId: 'overview', snapshot: { preview: { persona: '人格内容' } }, wide: true })
   assert.equal(overview.type, 'Fragment')
-  assert.deepEqual(overview.children.map((item) => item.type), [PromptPreviewCard, GraphCard])
-  assert.equal(GroupCards({ groupId: 'models' }).type, BackgroundModelCard)
-  assert.equal(overview.children[0].props.defaultOpen, true, '宽屏概览默认展开提示词预览')
+  assert.deepEqual(overview.children.map((item) => item.type), [UsageCard, PromptPreviewCard, GraphCard])
+  assert.equal(overview.children[0].props.compact, true)
+  assert.deepEqual(GroupCards({ groupId: 'models' }).children.map(item => item.type), [BackgroundModelCard, UsageCard])
+  assert.equal(overview.children[1].props.defaultOpen, true, '宽屏概览默认展开提示词预览')
   const narrowOverview = GroupCards({ groupId: 'overview', snapshot: { preview: { persona: '人格内容' } }, wide: false })
-  assert.equal(narrowOverview.children[0].props.defaultOpen, false, '窄屏预览保持折叠，别挡住下面的设置')
+  assert.equal(narrowOverview.children[1].props.defaultOpen, false, '窄屏预览保持折叠，别挡住下面的设置')
 
   const userModel = GroupCards({ groupId: 'userModel', snapshot: {} })
   assert.equal(userModel.type, UserModelCard, '用户模型卡回到用户模型页签')
@@ -839,6 +840,66 @@ function walkTree(node, visit) {
   visit(node)
   for (const child of node.children ?? []) walkTree(child, visit)
 }
+
+test('client: 调用预算的总限和分项归模型页，支持零额度和搜索', () => {
+  const { matchingGroups, changesOf } = loadClient().__test
+  const rows = matchingGroups('').find(g => g.id === 'models').rows.filter(r => r.section === '后台调用预算')
+  assert.deepEqual(rows.map(r => r.key), ['background.enabled', 'background.maxPerDay', 'userReview.maxPerDay', 'growthReview.maxPerDay', 'distill.maxPerDay', 'basis.maxPerDay'])
+  assert.deepEqual(rows.slice(1).map(r => r.max), [100, 50, 10, 10, 100])
+  assert.ok(rows.slice(2).every(r => r.advanced && r.min === 0))
+  assert.deepEqual(changesOf({ 'basis.maxPerDay': 2 }, { 'basis.maxPerDay': '0' }).patch, { basis: { maxPerDay: 0 } })
+  assert.ok(matchingGroups('token').some(g => g.showUsage))
+})
+
+test('client: 今日后台用量区分手动、失败、部分未知、完全未知和无快照，支持刷新', async () => {
+  const { UsageCard } = loadClient().__test
+  const empty = { auto: 0, manual: 0, limit: 2, failed: 0, input: 0, output: 0, missingInput: 0, missingOutput: 0 }
+  const usage = { date: '2027-01-02', limit: 1, enabled: true, tasks: {
+    userReview: { ...empty, auto: 1, input: 345, missingOutput: 1 },
+    growthReview: { ...empty, manual: 1, failed: 1, missingInput: 1, missingOutput: 1, cooldownUntil: Date.now() + 30000 },
+    distill: empty, basis: empty,
+  } }
+  let calls = 0
+  const tree = UsageCard({ usage, onChanged: () => { calls++ } })
+  const text = JSON.stringify(tree)
+  for (const label of ['345（另 1 次未知）', '输出 Token：未知', '手动 1 次 · 失败 1 次', '自动额度已用完', '自动调用暂停至', '观察整理', '性格成长', '自动巩固', '依据复核']) assert.ok(text.includes(label), label)
+  const compact = JSON.stringify(UsageCard({ usage, compact: true }))
+  assert.doesNotMatch(compact, /观察整理/)
+  assert.match(compact, /345（另 1 次未知）/)
+  assert.match(JSON.stringify(UsageCard({ usage: null })), /暂时无法读取/)
+  const history = JSON.stringify(UsageCard({ usage: { ...usage, meteredSince: usage.date,
+    trend: [{ ...empty, date: '2027-01-01' }, { ...empty, auto: 3, date: usage.date, tracked: 2, effective: 1 }],
+    status: { userReview: { pending: 1, oldestAt: '2027-01-02T09:00:00Z' } },
+    lastEffectiveAt: { userReview: '2027-01-02T10:00:00Z' },
+  } }))
+  for (const label of ['首次计量 2027-01-02', '2027-01-01 · 未计量', '50.0%（1/2）', '最早待处理', '上次有效整理']) assert.ok(history.includes(label), label)
+  const blank = UsageCard({ compact: true, usage: { ...usage, tasks: {
+    userReview: empty, growthReview: empty, distill: empty, basis: empty,
+  } }, onChanged: () => {} })
+  assert.match(JSON.stringify(blank), /今天尚未记录到后台请求/)
+  assert.match(JSON.stringify(blank), /—/)
+  assert.equal(blank.children[0].props.style.width, 'auto')
+  assert.equal(blank.children[0].children.at(-1).props.style.flex, '0 0 auto')
+  await tree.children[0].children.at(-1).props.onClick()
+  assert.equal(calls, 1)
+})
+
+test('client: 整理状态、预留和七日趋势兼容旧快照并区分未知值', () => {
+  const { UsageCard, matchingGroups } = loadClient().__test
+  const empty = { auto: 0, manual: 0, failed: 0, input: 0, output: 0, missingInput: 0, missingOutput: 0, limit: 2 }
+  const usage = { enabled: true, limit: 4, reserved: true, date: '2027-01-07',
+    tasks: { userReview: { ...empty, auto: 2 }, growthReview: { ...empty, auto: 1 }, distill: empty, basis: empty },
+    status: { userReview: { pending: 7, reason: '等待空闲', lastAt: '2027-01-07T11:00:00+08:00' }, basis: { pending: 0, reason: '没有变化', lastAt: null } },
+    trend: Array.from({ length: 7 }, (_, n) => ({ ...empty, date: `2027-01-0${n+1}`, auto: n, input: n * 10, missingInput: n ? 1 : 0, missingOutput: n })) }
+  const text = JSON.stringify(UsageCard({ usage }))
+  for (const label of ['待处理 7 条', '等待空闲', '上次整理 —', '最后 1 次自动额度预留', '近七日趋势', '分日明细', '输入 60（另 1 次未知） · 输出 未知', '输入 — · 输出 —']) assert.ok(text.includes(label), label)
+  assert.doesNotMatch(JSON.stringify(UsageCard({ usage, compact: true })), /近七日趋势|待处理 7 条/)
+  assert.doesNotMatch(JSON.stringify(UsageCard({ usage: { ...usage, status: null, trend: [null, {}] } })), /近七日趋势|Invalid Date/)
+  assert.ok(matchingGroups('整理状态').some(g => g.showUsage))
+  const rows = matchingGroups('').flatMap(g => g.rows)
+  assert.equal(rows.find(r => r.key === 'proactive.maxPerDay').max, 100)
+  assert.match(rows.find(r => r.key === 'basis.checkMinutes').hint, /每回合结束/)
+})
 
 test('client: 记忆健康展开后显示各范围索引，点「整理」只提交那个工作区', async () => {
   const health = { score: 82, grade: 'B', checks: [], freshness: {}, size: { pages: 3, observations: 2, chars: 999 }, stale: [] }
@@ -1082,6 +1143,16 @@ test('client: 后台模型卡片用主题化菜单列出可选模型和推理强
   const save = buttons.find((button) => button.children?.[0] === '保存模型')
   assert.ok(save)
   assert.equal(save.props.disabled, true, '没改动时保存按钮不可用')
+  data.effortByChoice = { primary: data.efforts, auxiliary: [{ id: 'off', name: '关闭' }] }
+  const switched = loadClient({ react: reactWithStates([true, data, 'auxiliary', 'high', false, '', '']) })
+  const options = []
+  walkTree(switched.__test.BackgroundModelCard({ defaultOpen: true }), node => {
+    if (node.props?.ariaLabel === '后台模型推理强度') {
+      assert.equal(node.props.value, '')
+      options.push(...node.props.options.map(item => item.value))
+    }
+  })
+  assert.deepEqual(options, ['', 'off'])
 })
 
 test('client: 主题化下拉菜单按提供方分组，选中项打勾，可搜索可滚动', () => {

@@ -23,7 +23,8 @@ export const PROACTIVE = {
   maxMinutes: 120,
   /** 最后一条对话结束（用户或助手说话）后，至少安静多少分钟才允许主动开口；0 = 不额外等待 */
   quietMinutes: 10,
-  /** 一次会话最多主动开口几次；0 = 不限，只受间隔和时段约束 */
+  maxPerDay: 2,
+  /** 一次会话最多主动开口几次；0 = 不限制单个会话 */
   maxPerSession: 0,
   /** 只在当地时间的这些时段里主动开口；空 = 全天，格式 HH:MM-HH:MM，可多段、可跨午夜 */
   timeWindow: '09:00-23:00',
@@ -245,6 +246,7 @@ export class ProactiveNudge {
     this.tracker = options.tracker
     this.logger = options.logger
     this.lockPath = options.lockPath
+    this.claimDaily = options.claimDaily
     this.pollIntervalMs = options.pollIntervalMs ?? PROACTIVE.pollIntervalMs
     this.now = options.now ?? (() => Date.now())
     this.sent = 0
@@ -342,13 +344,15 @@ export class ProactiveNudge {
     const page = pickRecallPage(state, now, { ...config, memory: this.getMemory?.() ?? {}, workspace: this.workspace })
     if (!page) return
 
-    const claim = claimProactiveLock({
+    const lock = () => claimProactiveLock({
       path: this.lockPath,
       speaker: 'personality',
       cooldownSeconds: config.cooldownSeconds,
       now,
     })
+    const claim = this.claimDaily ? this.claimDaily(config.maxPerDay, lock) : lock()
     if (!claim.ok) {
+      if (claim.dailyLimit || claim.unavailable) return
       this.logger?.info?.(`[personality] 主动开口让给 ${claim.deferredBy}，下一轮再试`)
       return
     }

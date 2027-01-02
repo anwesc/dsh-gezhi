@@ -127,7 +127,24 @@ window.__ModuleLoader__.load({
     ]
 
     /** 字段表：一行一个可配项。`key` 与服务端 EDITABLE 白名单一一对应。 */
+    const usageTasks = [
+      { key: 'userReview.maxPerDay', label: '观察整理', max: 50 },
+      { key: 'growthReview.maxPerDay', label: '性格成长', max: 10 },
+      { key: 'distill.maxPerDay', label: '自动巩固', max: 10 },
+      { key: 'basis.maxPerDay', label: '依据复核', max: 100 },
+    ]
     const SECTIONS = [
+      {
+        id: 'background', title: '后台调用预算',
+        rows: [
+          { key: 'background.enabled', kind: 'switch', label: '允许后台自动调用模型', hint: '仅控制下列四类自动请求。手动整理仍可调用模型并产生用量，不占自动额度。' },
+          { key: 'background.maxPerDay', kind: 'number', label: '每日自动请求总上限', hint: '本机每天共用，0 为禁止。发起即占额度，失败或未写入也计次；失败后该任务暂停自动调用 15 分钟。', unit: '次', min: 0, max: 100, step: 1 },
+          ...usageTasks.map(({ key, label, max }) => ({
+            key, kind: 'number', label: `${label}每日上限`, advanced: true,
+            hint: '与每日总上限同时生效；0 为禁止此任务自动调用模型。', unit: '次', min: 0, max, step: 1,
+          })),
+        ],
+      },
       {
         id: 'basic',
         title: '基本',
@@ -197,11 +214,11 @@ window.__ModuleLoader__.load({
       {
         id: 'review',
         title: '用户模型整理',
-        hint: '每 N 轮或空闲 M 分钟后，从最近对话里挑 0–3 条有用户原话的观察；第一次是低置信度，同一标签被不同原话再次支持才升级。每次最多 3 条、每天最多 2 次自动整理。',
+        hint: '每 N 轮或空闲 M 分钟后，从最近对话里挑 0–3 条有用户原话的观察；第一次是低置信度，同一标签被不同原话再次支持才升级。每日上限见「模型与用量」。',
         rows: [
           { key: 'userReview.enabled', kind: 'switch', label: '自动整理观察', hint: '按轮次或空闲时间自动整理；关闭后仍可在上方「观察与关联记忆」卡片里点「整理一次」' },
           { key: 'userReview.everyTurns', kind: 'number', label: '每多少轮', hint: '距上次整理又聊了这么多轮就整理一次；0 表示不按轮次', unit: '轮', min: 0, max: 500, step: 1 },
-          { key: 'userReview.idleMinutes', kind: 'number', label: '空闲多久后', hint: '对话安静这么久后整理一次；0 表示不按空闲', unit: '分钟', min: 0, max: 1440, step: 1 },
+          { key: 'userReview.idleMinutes', kind: 'number', label: '空闲多久后', hint: '至少有 5 条新增有效用户消息，且安静达到这个时长后才尝试整理；0 表示不按空闲', unit: '分钟', min: 0, max: 1440, step: 1 },
           { key: 'userReview.pruneEnabled', kind: 'switch', label: '自动清理观察', hint: '整理后顺手清掉重复和长期没有新原话支持的低置信度观察；较确定的不动，删除留事件可重放' },
           { key: 'userReview.pruneStaleDays', kind: 'number', label: '低置信度保留天数', hint: '低置信度观察多久没有新原话支持就清理；0 表示不按时间清理', unit: '天', min: 0, max: 3650, step: 1 },
         ],
@@ -221,7 +238,7 @@ window.__ModuleLoader__.load({
         rows: [
           { key: 'growthReview.enabled', kind: 'switch', label: '自动梳理性格', hint: '开着才会按轮次/空闲自动找成长证据；关掉后仍可在对话里用 persona_grow 手动记慢成长、persona_shift 记重大突变，或让助手用 persona_growth_review 立刻跑一次' },
           { key: 'growthReview.everyTurns', kind: 'number', label: '每多少轮', hint: '距上次整理又聊了这么多轮就整理一次；0 表示不按轮次', unit: '轮', min: 0, max: 500, step: 1 },
-          { key: 'growthReview.idleMinutes', kind: 'number', label: '空闲多久后', hint: '对话安静这么久后整理一次；0 表示不按空闲', unit: '分钟', min: 0, max: 1440, step: 1 },
+          { key: 'growthReview.idleMinutes', kind: 'number', label: '空闲多久后', hint: '安静达到这个时长后检查新增证据和成长条件，符合时才调用模型；0 表示不按空闲', unit: '分钟', min: 0, max: 1440, step: 1 },
         ],
       },
       {
@@ -272,8 +289,7 @@ window.__ModuleLoader__.load({
         hint: '安静下来后，把放冷了的旧记忆压成一条摘要（用的是「后台模型」卡片选的模型，会花一点额度）。',
         rows: [
           { key: 'distill.enabled', kind: 'switch', label: '自动巩固', hint: '安静下来后，把放冷了的旧记忆压成一条摘要（用的是「后台模型」卡片选的模型，会花一点额度）', restart: true },
-          { key: 'distill.idleMinutes', kind: 'number', label: '安静多久才动手', hint: '回合结束后超过这个时间没新动静才跑一次', unit: '分钟', min: 1, max: 240, step: 1 },
-          { key: 'distill.maxPerDay', kind: 'number', label: '一天最多几次', hint: '0 表示不在后台跑，只在对话里手动整理', min: 0, max: 10, step: 1 },
+          { key: 'distill.idleMinutes', kind: 'number', label: '安静多久才动手', hint: '候选充足并达到空闲时长才巩固；全局索引排队也会等待', unit: '分钟', min: 1, max: 240, step: 1 },
         ],
       },
       {
@@ -282,7 +298,7 @@ window.__ModuleLoader__.load({
         hint: '挂了代码位置的记忆，定时看看还成不成立。',
         rows: [
           { key: 'basis.enabled', kind: 'switch', label: '依据核对', hint: '挂了代码位置的记忆，定时看看还成不成立', restart: true },
-          { key: 'basis.checkMinutes', kind: 'number', label: '多久查一次', hint: '0 表示不在后台查', unit: '分钟', min: 0, max: 1440, step: 30 },
+          { key: 'basis.checkMinutes', kind: 'number', label: '多久查一次', hint: '从上次检查起算；0 表示每回合结束时在本机检查。关闭检查请用「依据核对」开关', unit: '分钟', min: 0, max: 1440, step: 30 },
           { key: 'basis.maxReviews', kind: 'number', label: '每次复核几条', hint: '查出来变了的，交给模型判留还是丢；0 表示只标记不复核', min: 0, max: 5, step: 1 },
         ],
       },
@@ -310,7 +326,8 @@ window.__ModuleLoader__.load({
           { key: 'proactive.minMinutes', kind: 'number', label: '最短间隔', hint: '两次主动开口之间至少隔多久', unit: '分钟', min: 0, max: 1440, step: 5 },
           { key: 'proactive.maxMinutes', kind: 'number', label: '最长间隔', hint: '实际间隔在这两个值之间随机', unit: '分钟', min: 0, max: 1440, step: 5 },
           { key: 'proactive.quietMinutes', kind: 'number', label: '会话结束后等待', hint: '最后一条对话（你或助手说话）结束后至少安静这么久才允许主动开口；0 表示不额外等待', unit: '分钟', min: 0, max: 1440, step: 5 },
-          { key: 'proactive.maxPerSession', kind: 'number', label: '主动开口上限', hint: '一次会话最多主动几次；0 表示不限', unit: '次', min: 0, max: 50, step: 1 },
+          { key: 'proactive.maxPerDay', kind: 'number', label: '每日主动开口上限', hint: '按本机自然日计算，默认 2 次；0 表示不限。主动开口使用主会话，不占后台整理额度', unit: '次', min: 0, max: 100, step: 1 },
+          { key: 'proactive.maxPerSession', kind: 'number', label: '每会话主动开口上限', hint: '与每日上限同时生效；0 表示不限制单个会话', unit: '次', min: 0, max: 50, step: 1 },
           { key: 'proactive.cooldownSeconds', kind: 'number', label: '跨插件冷却', hint: '别的插件刚说过话就让一让', unit: '秒', min: 0, max: 3600, step: 30, advanced: true },
           { key: 'proactive.minStrength', kind: 'number', label: '最低记忆强度', hint: '太弱的旧事不主动提', unit: '0–1', min: 0, max: 1, step: 0.05, advanced: true },
           { key: 'proactive.rementionDays', kind: 'number', label: '重提间隔', hint: '同一条记忆隔多少天才能再主动提', unit: '天', min: 0, max: 365, step: 1 },
@@ -341,6 +358,7 @@ window.__ModuleLoader__.load({
     function groupOf(id, title, hint, sections, open = false) {
       const rows = sections.flatMap((key) => {
         const section = SECTIONS.find((item) => item.id === key)
+        if (key === 'background') return section.rows.map(row => ({ ...row, section: section.title }))
         return section.rows.filter((row) => budgetKeys.has(row.key) === (id === 'models'))
           .map((row) => id === 'models'
             ? { ...row, advanced: false, section: key === 'index' ? '记忆索引预算' : '每轮注入预算' }
@@ -353,7 +371,7 @@ window.__ModuleLoader__.load({
       groupOf('basic', '关于格', '它是什么样子，又如何慢慢改变。', ['basic', 'growth', 'mood', 'relationship', 'prompt'], true),
       groupOf('userModel', '关于你', '它在相处中逐渐了解的你。', ['review']),
       groupOf('memory', '记忆', '那些值得留下和重新想起的事。', ['index', 'nudge', 'recall', 'fold', 'distill', 'basis']),
-      groupOf('models', '模型与用量', '按字符限制上下文长度。索引包含在格·记忆块内，预览字数不是计费 Token。', ['prompt', 'userModel', 'index']),
+      groupOf('models', '模型与用量', '自动调用按请求次数限制。注入和索引按字符限制，不是计费 Token。', ['background', 'prompt', 'userModel', 'index']),
       groupOf('proactive', '主动开口', '什么时候，主动说些什么。主动开口会触发主会话回复。', ['proactive']),
       groupOf('journal', '数据与同步', '数据存在哪里，如何带走。', ['storage', 'journal']),
     ]
@@ -884,8 +902,9 @@ window.__ModuleLoader__.load({
       return GROUPS.map((group) => ({
         ...group,
         showModelCard: group.id === 'models' && '后台模型 推理强度 模型与用量 辅助模型'.includes(needle),
+        showUsage: group.id === 'models' && '今日后台用量 输入 token 输出 token 模型与用量 整理状态 待处理 上次整理 跳过原因 近七日趋势 近7天 分日明细 预留'.includes(needle),
         rows: group.rows.filter((row) => rowMatches(row, needle)),
-      })).filter((group) => group.rows.length || group.showModelCard)
+      })).filter((group) => group.rows.length || group.showModelCard || group.showUsage)
     }
 
     function AdvancedBar({ groupId, section, rows, changed, children, expandAll = false }) {
@@ -2084,11 +2103,11 @@ window.__ModuleLoader__.load({
       React.useEffect(() => { load() }, [load])
 
       const picked = choice.startsWith('route:') ? routeOptions[Number(choice.slice(6))] : null
+      const savedChoice = modelChoiceKey(data?.current?.model, routeOptions)
       const efforts = choice === 'primary' || choice === 'auxiliary'
-        ? (data?.efforts ?? [])
+        ? (data?.effortByChoice?.[choice] ?? (choice === savedChoice ? data?.efforts ?? [] : []))
         : (picked?.efforts ?? [])
       const effectiveEffort = efforts.some((item) => item.id === effort) ? effort : ''
-      const savedChoice = modelChoiceKey(data?.current?.model, routeOptions)
       const dirty = Boolean(data) && (choice !== savedChoice || effectiveEffort !== (data?.current?.reasoningEffort ?? ''))
       const selectedModelLabel = modelOptions.find((item) => item.value === choice)?.label
       const effortOptions = [
@@ -2144,7 +2163,11 @@ window.__ModuleLoader__.load({
               '模型',
               h(InlineMenu, {
                 value: choice, label: selectedModelLabel, options: modelOptions, searchable: true, ariaLabel: '后台模型',
-                onChange: (next) => { setChoice(next); setNotice('') },
+                onChange: (next) => {
+                  if (next !== choice) setEffort(next === savedChoice ? data.current?.reasoningEffort ?? '' : '')
+                  setChoice(next)
+                  setNotice('')
+                },
               }),
             ),
             h('div', { style: { display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11.5, color: INK_2, flex: '0 1 180px', minWidth: 140 } },
@@ -2159,27 +2182,137 @@ window.__ModuleLoader__.load({
               style: { ...S.button, ...(!dirty || busy ? S.buttonDisabled : null) },
             }, busy ? '保存中…' : '保存模型'),
           ) : null,
-          data?.primary ? h('p', { style: S.notice }, `「跟随会话模型」实际用当前会话选中的模型；预览的推理等级按默认主模型 ${data.primary.provider}/${data.primary.model} 列出。`) : null,
+          choice === 'primary' && data?.primary ? h('p', { style: S.notice }, `「跟随会话模型」实际用当前会话选中的模型；预览的推理等级按默认主模型 ${data.primary.provider}/${data.primary.model} 列出。`) : null,
           error ? h('p', { style: S.error, role: 'alert' }, error) : null,
           notice ? h('p', { style: S.notice, role: 'status' }, notice) : null,
         ) : null,
       )
     }
 
-    /**
-     * 概览只读，后台模型和字符预算放在一起；
-      * 观察卡在「关于你」页签，记忆健康卡在「记忆」页签，
-     * 这两张放在各自页签的设置项上方（见下方 Section 的渲染顺序）。
-     */
-    function GroupCards({ groupId, snapshot, onChanged, wide = false }) {
+    function usageTokens(item, key) {
+      if (!item.auto && !item.manual) return '—'
+      const missing = key === 'input' ? item.missingInput : item.missingOutput
+      if (missing && missing >= item.auto + item.manual) return '未知'
+      const known = item[key].toLocaleString('zh-CN')
+      return missing ? `${known}（另 ${missing} 次未知）` : known
+    }
+
+    function usageTime(value) {
+      const at = value ? new Date(value) : null
+      return at && Number.isFinite(at.getTime())
+        ? at.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }) : '—'
+    }
+
+    function usageStatus(status, lastEffectiveAt) {
+      if (!status) return null
+      return h('div', { style: { ...S.rowHint, overflowWrap: 'anywhere' } },
+        h('div', { style: { color: INK, fontWeight: 500 } }, status.reason || '状态未知'),
+        `待处理 ${Number.isSafeInteger(status.pending) ? status.pending : '—'} 条 · 上次整理 ${usageTime(status.lastAt)}`,
+        status.pending && status.oldestAt ? h('div', null, `最早待处理 ${usageTime(status.oldestAt)}`) : null,
+        h('div', null, `上次有效整理 ${usageTime(lastEffectiveAt)}`))
+    }
+
+    function usageTrend(trend, meteredSince) {
+      if (!Array.isArray(trend) || !trend.length) return null
+      const days = trend.slice(-7).filter(day => typeof day?.date === 'string' &&
+        ['auto', 'manual', 'failed', 'input', 'output', 'missingInput', 'missingOutput'].every(k => Number.isSafeInteger(day[k]) && day[k] >= 0))
+      if (!days.length) return null
+      const peak = Math.max(1, ...days.map(d => d.auto + d.manual))
+      const tracked = days.reduce((sum, d) => sum + (d.tracked ?? 0), 0)
+      const effective = days.reduce((sum, d) => sum + (d.effective ?? 0), 0)
+      const unmetered = d => meteredSince === null || d.date < meteredSince
+      return h('div', { style: { ...S.body, padding: '12px 14px', gap: 10, fontVariantNumeric: 'tabular-nums' } },
+        h('div', { style: S.cardTitle }, '近七日趋势 · 请求次数'),
+        h('div', { style: S.rowHint }, meteredSince ? `首次计量 ${meteredSince} · 此前未计量` : '暂无计量起始记录'),
+        h('div', { style: S.cardTitle }, `近七日有效整理率：${tracked ? `${(100 * effective / tracked).toFixed(1)}%（${effective}/${tracked}）` : '暂无样本'}`),
+        h('div', { style: S.rowHint }, '有效写入或有效复核的请求数 / 已跟踪结果的请求数，含手动和失败，不含旧版未跟踪记录。'),
+        h('div', { style: { display: 'grid', gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))`, gap: 3 } },
+          ...days.map(d => {
+            const count = d.auto + d.manual
+            return h('div', { key: d.date, title: unmetered(d) ? `${d.date} · 未计量` : `${d.date} · 自动 ${d.auto} · 手动 ${d.manual} · 失败 ${d.failed}`,
+              style: { ...S.rowHint, textAlign: 'center', fontSize: 11 } },
+              h('strong', { style: { color: INK } }, unmetered(d) ? '—' : count),
+              h('div', { style: { height: 40, display: 'flex', alignItems: 'end', justifyContent: 'center', margin: '3px 0', borderBottom: `1px solid ${HAIRLINE}` } },
+                h('div', { style: { background: CTA_GRADIENT, width: '55%', maxWidth: 32, height: `${100 * count / peak}%`, minHeight: count ? 2 : 0, borderRadius: '4px 4px 0 0' } })),
+              d.date.slice(5).replace('-', '/'))
+          })),
+        h('details', null,
+          h('summary', { style: { ...S.rowHint, cursor: 'pointer', color: INK, padding: '4px 0' } }, '分日明细 · 请求与 Token'),
+          ...days.slice().reverse().map(d => unmetered(d) ? h('div', { key: d.date, style: S.rowHint }, `${d.date} · 未计量`) : h('div', { key: d.date, style: { ...S.row, ...S.rowHint, justifyContent: 'space-between', padding: '8px 0', gap: 5 } },
+            h('div', null, h('strong', { style: { color: INK } }, d.date), ` · 自动 ${d.auto} · 手动 ${d.manual} · 失败 ${d.failed}`),
+            h('div', { style: { overflowWrap: 'anywhere' } }, `输入 ${usageTokens(d, 'input')} · 输出 ${usageTokens(d, 'output')}`)))))
+    }
+
+    function UsageCard({ usage, compact = false, onChanged }) {
+      const [busy, setBusy] = React.useState(false)
+      const [error, setError] = React.useState(false)
+      const refresh = async () => {
+        setBusy(true)
+        try { setError(await onChanged() === false) } catch { setError(true) } finally { setBusy(false) }
+      }
+      const header = h('div', { style: { ...S.cardHeader, width: 'auto', boxSizing: 'border-box', cursor: 'default' } },
+        h('div', { style: { flex: '1 1 0', minWidth: 0, display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', gap: '2px 10px' } },
+          h('span', { style: S.cardTitle }, '今日后台用量'),
+          h('span', { style: { ...S.cardHint, whiteSpace: 'nowrap' } }, usage?.date),
+          error ? h('span', { role: 'alert', style: { ...S.cardHint, color: WARN_TEXT } }, '刷新失败') : null),
+        onChanged ? h('button', { type: 'button', 'aria-label': '刷新今日后台用量', style: { ...S.miniButton, flex: '0 0 auto' }, onClick: refresh, disabled: busy }, busy ? '刷新中…' : '刷新') : null)
+      const rows = usageTasks.map(({ key, label }) => {
+        const id = key.split('.')[0]
+        return { id, label, item: usage?.tasks?.[id] }
+      })
+      const total = { auto: 0, manual: 0, failed: 0, input: 0, output: 0, missingInput: 0, missingOutput: 0 }
+      for (const { item } of rows) {
+        for (const key of Object.keys(total)) {
+          if (!Number.isSafeInteger(item?.[key])) return h('section', { style: S.card }, header,
+            h('div', { style: { ...S.row, ...S.cardHint } }, '暂时无法读取本机用量。'))
+          total[key] += item[key]
+        }
+      }
+      const state = !usage.enabled || !usage.limit ? '自动调用已关闭' : total.auto >= usage.limit ? '自动额度已用完' : ''
+      const metrics = [
+        ['后台请求', `${total.auto + total.manual} 次`], ['自动 / 上限', `${total.auto} / ${usage.limit}`],
+        ['输入 Token', usageTokens(total, 'input')], ['输出 Token', usageTokens(total, 'output')],
+      ]
+      return h('section', { style: S.card }, header,
+        h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 128px), 1fr))', gap: 8, padding: '0 14px 10px' } },
+          ...metrics.map(([label, value]) => h('div', { key: label, style: { background: alpha(4), borderRadius: 10, padding: '7px 10px' } },
+            h('div', { style: S.cardHint }, label),
+            h('strong', { style: { fontSize: 15, fontVariantNumeric: 'tabular-nums', overflowWrap: 'anywhere' } }, value)))),
+        h('div', { style: { ...S.chips, ...S.rowHint, padding: '0 14px 10px' } },
+          `手动 ${total.manual} 次 · 失败 ${total.failed} 次`,
+          state ? h('span', { style: { ...S.chip, color: WARN_TEXT } }, state) : usage.reserved
+            ? h('span', { style: S.chip }, '最后 1 次自动额度预留给巩固或依据复核') : null,
+          compact ? h('span', null, '明细见「模型与用量」') : null),
+        !total.auto && !total.manual ? h('div', { style: { ...S.rowHint, padding: '0 14px 12px' } },
+          '今天尚未记录到后台请求。只统计启用计量后的后台整理，不含普通对话，也不补算之前的用量。') : null,
+        !compact && usage.status && h('div', { style: { ...S.cardTitle, padding: '5px 14px 8px' } }, '整理状态'),
+        !compact && rows.map(({ id, label, item }) => h('div', { key: id, style: { ...S.row, gap: 6 } },
+          h('div', { style: S.rowMain },
+            h('strong', { style: { fontSize: 13 } }, label),
+            usageStatus(usage.status?.[id], usage.lastEffectiveAt?.[id]),
+            h('span', { style: S.rowHint }, `自动 ${item.auto} / ${item.limit} · 手动 ${item.manual} · 失败 ${item.failed}`),
+            item.cooldownUntil > Date.now() ? h('span', { style: { ...S.rowHint, color: WARN_TEXT } },
+              `自动调用暂停至 ${new Date(item.cooldownUntil).toLocaleTimeString('zh-CN')}`) : null),
+          h('div', { style: { ...S.rowHint, fontVariantNumeric: 'tabular-nums', overflowWrap: 'anywhere' } },
+            h('div', null, `输入 Token：${usageTokens(item, 'input')}`),
+            h('div', null, `输出 Token：${usageTokens(item, 'output')}`)))),
+        !compact && usageTrend(usage.trend, usage.meteredSince),
+        !compact && h('div', { style: { ...S.row, ...S.rowHint } },
+          '按本机自然日统计，限额以已保存设置为准。不含主会话、主动开口和向量检索。输入含缓存，输出不重复计入推理；模型未回报的部分标为未知。'))
+    }
+
+    function GroupCards({ groupId, snapshot, onChanged, wide = false, search }) {
       if (groupId === 'overview') {
         return h(React.Fragment, null,
+          h(UsageCard, { usage: snapshot?.usage, compact: true, onChanged }),
           h(PromptPreviewCard, { preview: snapshot?.preview, defaultOpen: wide }),
           h(GraphCard))
       }
-      if (groupId === 'models') return h(BackgroundModelCard, { defaultOpen: true })
+      if (groupId === 'models') return h(React.Fragment, null,
+        (!search || search.showModelCard) && h(BackgroundModelCard, { defaultOpen: true }),
+        (!search || search.showUsage) && h(UsageCard, { usage: snapshot?.usage, onChanged }))
       if (groupId === 'basic') return h(TraitsCard, { status: snapshot?.status, wide, onChanged })
-      if (groupId === 'userModel') return h(UserModelCard)
+      if (groupId === 'userModel') return h(UserModelCard, { onChanged })
       if (groupId === 'memory') {
         return h(HealthCard, { health: snapshot?.status?.health, onChanged })
       }
@@ -2309,7 +2442,7 @@ window.__ModuleLoader__.load({
      * 用户模型：把「关于用户」的东西摊开看、能删。
      * 删除走宿主的事件接口（不是直接改文件），所以 journal 里留痕、重放能重建。
      */
-    function UserModelCard() {
+    function UserModelCard({ onChanged } = {}) {
       const [model, setModel] = React.useState(null)
       const [error, setError] = React.useState('')
       const [notice, setNotice] = React.useState('')
@@ -2353,6 +2486,8 @@ window.__ModuleLoader__.load({
           setError(String(err?.message ?? err))
         } finally {
           setBusy('')
+          // 请求失败也可能已经消耗额度；更新共享快照而不影响设置草稿。
+          if (mark === 'review') void onChanged?.()
         }
       }
 
@@ -2723,10 +2858,11 @@ window.__ModuleLoader__.load({
         try {
           const response = await fetch(API, { headers: { accept: 'application/json' } })
           const payload = await response.json().catch(() => null)
-          if (!response.ok) return
-          setSnapshot((prev) => (prev ? { ...prev, status: payload?.status ?? prev.status } : prev))
+          if (!response.ok || !payload) return false
+          setSnapshot((prev) => (prev ? { ...prev, status: payload.status ?? prev.status, usage: payload.usage } : prev))
+          return true
         } catch {
-          /* 状态刷新失败不打扰，下次保存/刷新会带上 */
+          return false
         }
       }, [])
 
@@ -2937,7 +3073,7 @@ window.__ModuleLoader__.load({
                 ),
               )
             : visibleGroups.map((group) => {
-                const cards = needle && !group.showModelCard ? null : h(GroupCards, { groupId: group.id, snapshot, onChanged: refreshStatus, wide })
+                const cards = needle && !group.showModelCard && !group.showUsage ? null : h(GroupCards, { groupId: group.id, snapshot, onChanged: refreshStatus, wide, search: needle ? group : null })
                 const cardsFirst = CARDS_FIRST.has(group.id)
                 return h(React.Fragment, { key: group.id },
                   cardsFirst ? cards : null,
@@ -3206,7 +3342,7 @@ window.__ModuleLoader__.load({
 
     // 纯逻辑给单测用；运行时形态不变（客户端拿不到本地模块，只能这样暴露）
     const __test = {
-      AdvancedBar, Card,
+      AdvancedBar, Card, UsageCard,
       PersonaCard, PersonalityNavIcon, SettingsPage, moodPercent, nameError, renamePersona, Row, rowMatches, PromptPreviewCard, UserModelCard, GraphCard, HealthCard, TraitsCard, BackgroundModelCard, InlineMenu, GroupCards, layoutNodes, projectPoint, flyAngles, matchingGroups, changesOf, saveStatus, mergeSavedDraft, restartNotice,
       THEMES, themeVars, MOOD_COLORS, TRAIT_COLORS, CUSTOM_TEMPLATES, ThemePicker,
       groupOrder: () => GROUPS.map((group) => group.id),

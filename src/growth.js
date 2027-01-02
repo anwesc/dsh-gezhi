@@ -9,7 +9,7 @@
  * - growth 是日常磨出来的，慢、小、自动；后台整理负责提，护栏负责挡。
  * - shift 是某件事真的改变了什么，大、稀有、由对话里的模型显式调工具。
  */
-import { AXES, AXIS_LABELS, GROWTH, checkGrowth, isAxis } from './traits.js'
+import { AXES, AXIS_LABELS, GROWTH, checkGrowth, growthGate, isAxis } from './traits.js'
 import { hasSensitive } from './remind.js'
 import { dayKey } from './distill.js'
 import { findEvidenceMessage, parseJsonObject } from './userReview.js'
@@ -17,19 +17,19 @@ import { findEvidenceMessage, parseJsonObject } from './userReview.js'
 export const GROWTH_REVIEW = Object.freeze({
   enabled: true,
   /** 距上次整理又聊了这么多轮就整理一次 */
-  everyTurns: 20,
+  everyTurns: 40,
   /** 对话安静这么久后整理一次 */
-  idleMinutes: 20,
+  idleMinutes: 60,
   /** 一次最多提几条（每根轴最多一条，默认六根轴都能各提一条） */
   maxPerRun: 6,
   /** 一天最多自动整理几次 */
-  maxPerDay: 2,
+  maxPerDay: 1,
   /** 喂给模型的用户消息条数上限（窗口内超出时均匀抽样） */
   recentMessages: 60,
   /** 只看最近这么多天的用户消息 */
   maxAgeDays: 7,
   /** 每条消息截断字数 */
-  messageMaxChars: 300,
+  messageMaxChars: 200,
   /** 证据至少这么长（防止一句「嗯」当证据） */
   minEvidenceChars: 4,
   /** 证据最多存这么长 */
@@ -53,7 +53,7 @@ export function growthReviewConfig(raw) {
     everyTurns: boundedInt(input.everyTurns, GROWTH_REVIEW.everyTurns, 0, 500),
     idleMinutes: boundedInt(input.idleMinutes, GROWTH_REVIEW.idleMinutes, 0, 1440),
     maxPerRun: boundedInt(input.maxPerRun, GROWTH_REVIEW.maxPerRun, 1, AXES.length),
-    maxPerDay: boundedInt(input.maxPerDay, GROWTH_REVIEW.maxPerDay, 1, 10),
+    maxPerDay: boundedInt(input.maxPerDay, GROWTH_REVIEW.maxPerDay, 0, 10),
     recentMessages: boundedInt(input.recentMessages, GROWTH_REVIEW.recentMessages, 2, 200),
     maxAgeDays: boundedInt(input.maxAgeDays, GROWTH_REVIEW.maxAgeDays, 1, 60),
     messageMaxChars: boundedInt(input.messageMaxChars, GROWTH_REVIEW.messageMaxChars, 100, 4000),
@@ -144,19 +144,36 @@ function formatStamp(at) {
  * 条数超出时在整段时间里均匀抽样（保留最早和最晚），避免窗口被最近一小串技术对话占满。
  * @returns {Array<{id:string, role:'user', text:string, at:string, session:string|null}>}
  */
-export function selectGrowthWindow(events = [], { nowMs = Date.now(), options = {} } = {}) {
+export function selectGrowthWindow(events = [], { nowMs = Date.now(), options = {}, fresh } = {}) {
   const cfg = growthReviewConfig(options)
   const cutoff = nowMs - cfg.maxAgeDays * 86400000
   const users = []
   for (const event of Array.isArray(events) ? events : []) {
     if (event?.kind !== 'message' || event.role !== 'user') continue
     const text = String(event.text ?? '')
-    if (!text.trim() || text.trim().startsWith('[已过滤')) continue
+    if (!text.trim() || text.trim().startsWith('[已过滤') || hasSensitive(text)) continue
     const at = Date.parse(event.at)
     if (!Number.isFinite(at) || at > nowMs || at < cutoff) continue
     users.push({ id: event.id, role: 'user', text, at: event.at, session: event.session ?? null })
   }
   const limit = cfg.recentMessages
+  if (fresh?.size) {
+    const unique = new Map()
+    const used = usedGrowthEvidence(events)
+    for (const message of users) {
+      const quote = squash(clip(message.text.trim(), cfg.messageMaxChars))
+      if (!used.has(quote)) unique.set(quote, message)
+    }
+    const pool = users.filter(m => unique.get(squash(clip(m.text.trim(), cfg.messageMaxChars))) === m)
+    const recent = pool.filter(m => fresh.has(squash(clip(m.text.trim(), cfg.messageMaxChars))))
+    const chosen = new Set(recent.slice(-Math.min(limit, Math.max(5, Math.floor(limit / 3)))))
+    const preference = pool.filter(m => !chosen.has(m) && /希望|习惯|喜欢|总是|以后|别再|直接|严谨|主动|温柔|简短|详细|prefer|always/i.test(m.text))
+    for (const m of preference.slice(-Math.max(1, Math.floor(limit / 6)))) if (chosen.size < limit) chosen.add(m)
+    const history = pool.filter(m => !chosen.has(m))
+    const count = Math.min(limit - chosen.size, history.length)
+    for (let i = 0; i < count; i++) chosen.add(history[Math.floor(i * (history.length - 1) / Math.max(1, count - 1))])
+    return pool.filter(m => chosen.has(m))
+  }
   if (users.length <= limit) return users
   const picked = []
   for (let index = 0; index < limit; index += 1) {
@@ -166,9 +183,44 @@ export function selectGrowthWindow(events = [], { nowMs = Date.now(), options = 
   return picked
 }
 
-export function buildGrowthReviewPrompt({ state, events = [], nowMs = Date.now(), options = {} } = {}) {
+// 只用新增消息判断是否值得自动发起请求；真正整理仍保留跨天的完整抽样窗口。
+export function growthReadiness(state, events, counter, options, nowMs = Date.now()) {
+  const gate = growthGate(state)
+  const since = Math.max(0, (state.stats?.userTurns ?? 0) - counter.lastTurn)
+  const cursor = Date.parse(counter.at ?? counter.baselineAt)
+  const fresh = new Map()
+  let seen = 0
+  for (let i = events.length - 1; i >= 0 && seen < since; i--) {
+    const event = events[i]
+    if (event.kind !== 'message' || event.role !== 'user') continue
+    seen++
+    const at = Date.parse(event.at)
+    if (counter.lastMessageId && event.id === counter.lastMessageId) break
+    // 事件时间精确到秒；同秒新消息按上次消息 ID 与轮次区分。
+    if (!Number.isFinite(at) || at < Math.floor(cursor / 1000) * 1000 || at > nowMs || nowMs - at > options.maxAgeDays * 86400000) continue
+    const text = String(event.text ?? '').trim()
+    if (text.startsWith('[已过滤') || hasSensitive(text)) continue
+    const quote = squash(clip(text, options.messageMaxChars))
+    if (quote.length >= options.minEvidenceChars && !fresh.has(quote)) fresh.set(quote, at)
+  }
+  if (fresh.size) for (const quote of usedGrowthEvidence(events)) fresh.delete(quote)
+  const pending = fresh.size
+  const info = { pending, oldestAt: pending ? new Date([...fresh.values()].at(-1)).toISOString() : null }
+  if (!options.enabled) return { ...info, code: 'disabled', reason: '自动成长已关闭' }
+  if (!gate.ok) return { ...info, code: gate.code, reason: gate.message }
+  const movable = AXES.filter(axis => !state.traits?.[axis]?.pinned)
+  if (!movable.length) return { ...info, code: 'pinned', reason: '全部性格轴已锁定' }
+  const min = Math.min(5, options.everyTurns || 5, options.recentMessages)
+  if (pending < min) return { ...info, code: 'insufficient-evidence', reason: `新证据候选不足（${pending}/${min} 条）` }
+  if (movable.every(axis => growthTodayTotal(events, axis, nowMs) >= GROWTH.maxDaily - 1e-9)) {
+    return { ...info, code: 'daily-cap', reason: '未锁定的轴均已达到今日成长上限' }
+  }
+  return { ...info, since, fresh }
+}
+
+export function buildGrowthReviewPrompt({ state, events = [], nowMs = Date.now(), options = {}, fresh } = {}) {
   const cfg = growthReviewConfig(options)
-  const window = selectGrowthWindow(events, { nowMs, options: cfg })
+  const window = selectGrowthWindow(events, { nowMs, options: cfg, fresh })
   if (!window.length) return null
 
   const todayTotals = growthTodayTotals(events, nowMs)
